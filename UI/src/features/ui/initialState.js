@@ -23,6 +23,11 @@ const initialState = {
         default: "card",
     },
     theme: "light",
+    player: {
+        // the sound of the last player used, which the next one starts with
+        volume: 1,
+        muted: false,
+    },
     scrollPosition: {},
     uploads: {
         items: [

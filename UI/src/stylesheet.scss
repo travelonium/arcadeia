@@ -18,313 +18,1233 @@
  *
  */
 
- @use "bootstrap-icons/font/bootstrap-icons.css";
- @use "video.js/dist/video-js.css";
- @use "animate.css/animate.css";
+@use "bootstrap-icons/font/bootstrap-icons.css";
+@use "video.js/dist/video-js.css";
+@use "animate.css/animate.css";
 
-// Your variable overrides can go here, e.g.:
-// $h1-font-size: 3rem;
+// the brand colors of the logo
+$brand-blue: #1871b9;
+$brand-red: #e34220;
+$brand-yellow: #f4ce0c;
+$brand-green: #17b152;
+
+// the bootstrap variable overrides
+$primary: #1f74d4;
+$info: $primary;
+$font-family-sans-serif: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif;
+$body-bg: #f6f7f9;
+$body-color: #14181f;
+$body-bg-dark: #0d0f14;
+$body-color-dark: #e7e9ee;
+$border-radius: 0.625rem;
+$border-radius-sm: 0.5rem;
+$border-radius-lg: 0.875rem;
+$border-radius-xl: 1.25rem;
+$headings-font-weight: 600;
+$btn-font-weight: 500;
+$enable-shadows: false;
+$enable-gradients: false;
 $dropdown-link-active-bg: transparent;
 $dropdown-link-active-color: var(--bs-dropdown-color);
 
-@import "bootswatch/dist/spacelab/variables.scss";
 @import "bootstrap/scss/bootstrap.scss";
-@import "bootswatch/dist/spacelab/bootswatch.scss";
 
 $upload-zone-overlay-z-index: $zindex-modal + 1;
 
+// the design tokens every component below is built from
+:root,
+[data-bs-theme="light"] {
+    --arc-bg: #{$body-bg};
+    --arc-surface: #ffffff;
+    --arc-text: #{$body-color};
+    --arc-muted: #667085;
+    --arc-hairline: rgba(20, 24, 31, 0.09);
+    --arc-hover: rgba(20, 24, 31, 0.055);
+    --arc-accent: #{$primary};
+    --arc-accent-soft: rgba(31, 116, 212, 0.1);
+    --arc-accent-ring: rgba(31, 116, 212, 0.28);
+    --arc-placeholder: #e9ecf1;
+    --arc-shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05);
+    --arc-shadow-md: 0 6px 20px -6px rgba(16, 24, 40, 0.14), 0 1px 2px rgba(16, 24, 40, 0.05);
+    --arc-shadow-lg: 0 24px 48px -16px rgba(16, 24, 40, 0.22), 0 2px 6px rgba(16, 24, 40, 0.06);
+    --arc-wash: 0.17;
+}
+
+[data-bs-theme="dark"] {
+    --arc-bg: #{$body-bg-dark};
+    --arc-surface: #171a21;
+    --arc-text: #{$body-color-dark};
+    --arc-muted: #9aa3b2;
+    --arc-hairline: rgba(255, 255, 255, 0.09);
+    --arc-hover: rgba(255, 255, 255, 0.07);
+    --arc-accent: #5aa4f2;
+    --arc-accent-soft: rgba(90, 164, 242, 0.16);
+    --arc-accent-ring: rgba(90, 164, 242, 0.4);
+    --arc-placeholder: #1d212a;
+    --arc-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --arc-shadow-md: 0 8px 24px -8px rgba(0, 0, 0, 0.6), 0 1px 2px rgba(0, 0, 0, 0.4);
+    --arc-shadow-lg: 0 24px 48px -16px rgba(0, 0, 0, 0.7), 0 2px 6px rgba(0, 0, 0, 0.4);
+    --arc-wash: 0.09;
+}
+
+:root {
+    overflow: hidden;
+    --arc-radius: 0.875rem;
+    --arc-pill: 999px;
+    --arc-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+    --bs-border-color: var(--arc-hairline);
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--arc-text) 22%, transparent) transparent;
+}
+
+body {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    // a faint wash of the brand colors behind the header, painted once and never repainted
+    background:
+        radial-gradient(56rem 22rem at 8% -6rem, rgba($brand-blue, var(--arc-wash)), transparent 70%),
+        radial-gradient(44rem 20rem at 52% -8rem, rgba($brand-yellow, var(--arc-wash)), transparent 70%),
+        radial-gradient(52rem 22rem at 96% -6rem, rgba($brand-red, calc(var(--arc-wash) * 0.8)), transparent 70%),
+        var(--arc-bg);
+}
+
+h1, h2, h3, h4, h5, h6 {
+    letter-spacing: -0.015em;
+}
+
 .logo-text {
 
-    $blue: #1871b9;
-    $red: #e34220;
-    $yellow: #f4ce0c;
-    $green: #17b152;
-
-    /* fill: $green; */
-
-    .a-1 {
-        fill: $red;
+    .a-1, .r {
+        fill: $brand-red;
     }
 
-    .r {
-        fill: $red;
+    .c, .a-2 {
+        fill: $brand-yellow;
     }
 
-    .c {
-        fill: $yellow;
+    .d, .e {
+        fill: $brand-green;
     }
 
-    .a-2 {
-        fill: $yellow;
-    }
-
-    .d {
-        fill: $green;
-    }
-
-    .e {
-        fill: $green;
-    }
-
-    .i {
-        fill: $blue;
-    }
-
-    .a-3 {
-        fill: $blue;
+    .i, .a-3 {
+        fill: $brand-blue;
     }
 }
 
-.breadcrumb {
-    border: 1px solid rgba($secondary, .25);
-    border-radius: var(--bs-border-radius);
+//
+// the shared surfaces: menus, dialogs, cards, forms and tooltips
+//
+
+.dropdown-menu {
+    --bs-dropdown-bg: var(--arc-surface);
+    --bs-dropdown-border-color: var(--arc-hairline);
+    --bs-dropdown-border-radius: 0.875rem;
+    --bs-dropdown-padding-y: 0.375rem;
+    --bs-dropdown-padding-x: 0.375rem;
+    --bs-dropdown-item-padding-y: 0.5rem;
+    --bs-dropdown-item-padding-x: 0.625rem;
+    --bs-dropdown-link-hover-bg: var(--arc-hover);
+    --bs-dropdown-divider-bg: var(--arc-hairline);
+    padding: var(--bs-dropdown-padding-y) var(--bs-dropdown-padding-x);
+    box-shadow: var(--arc-shadow-lg);
+
+    .dropdown-item {
+        border-radius: 0.5rem;
+    }
 }
 
-@include color-mode(light) {
+.modal {
+    --bs-modal-bg: var(--arc-surface);
+    --bs-modal-border-width: 0;
+    --bs-modal-border-radius: 1.25rem;
+    --bs-modal-inner-border-radius: 1.25rem;
+    --bs-modal-header-border-color: var(--arc-hairline);
+    --bs-modal-header-border-width: 1px;
+    --bs-modal-box-shadow: var(--arc-shadow-lg);
 
-    .media-container {
+    .modal-content {
+        box-shadow: var(--arc-shadow-lg);
+        overflow: hidden;
+    }
+
+    .modal-title {
+        font-size: 1.05rem;
+        font-weight: 600;
+    }
+
+    &.modal-fullscreen, .modal-fullscreen {
+        .modal-content {
+            border-radius: 0;
+        }
+    }
+}
+
+.modal-backdrop {
+    --bs-backdrop-bg: #0a0c10;
+    --bs-backdrop-opacity: 0.55;
+}
+
+.card {
+    --bs-card-bg: var(--arc-surface);
+    --bs-card-border-color: var(--arc-hairline);
+    --bs-card-border-radius: var(--arc-radius);
+    --bs-card-inner-border-radius: calc(var(--arc-radius) - 1px);
+    --bs-card-cap-bg: transparent;
+}
+
+.list-group {
+    --bs-list-group-bg: transparent;
+    --bs-list-group-border-color: var(--arc-hairline);
+}
+
+.form-control,
+.form-select {
+    background-color: var(--arc-surface);
+    border-color: var(--arc-hairline);
+
+    &:focus {
+        border-color: var(--arc-accent);
+        box-shadow: 0 0 0 0.2rem var(--arc-accent-ring);
+    }
+}
+
+.input-group-text {
+    background-color: var(--arc-hover);
+    border-color: var(--arc-hairline);
+}
+
+.tooltip {
+    --bs-tooltip-bg: #14181f;
+    --bs-tooltip-color: #ffffff;
+    --bs-tooltip-opacity: 1;
+    --bs-tooltip-font-size: 0.78rem;
+    --bs-tooltip-padding-x: 0.55rem;
+    --bs-tooltip-padding-y: 0.3rem;
+    --bs-tooltip-border-radius: 0.5rem;
+    font-weight: 500;
+}
+
+.progress {
+    --bs-progress-bg: var(--arc-hover);
+    --bs-progress-bar-bg: var(--arc-accent);
+}
+
+.nav-pills {
+    --bs-nav-pills-border-radius: 0.625rem;
+    --bs-nav-pills-link-active-bg: var(--arc-accent-soft);
+    --bs-nav-pills-link-active-color: var(--arc-accent);
+    --bs-nav-link-color: var(--arc-text);
+    --bs-nav-link-hover-color: var(--arc-text);
+
+    .nav-link {
+        font-weight: 500;
+
+        &:not(.active):hover {
+            background-color: var(--arc-hover);
+        }
+    }
+}
+
+.nav-tabs {
+    --bs-nav-tabs-border-color: var(--arc-hairline);
+    --bs-nav-tabs-link-active-bg: transparent;
+    --bs-nav-tabs-link-active-color: var(--arc-accent);
+    --bs-nav-tabs-link-active-border-color: transparent transparent var(--arc-accent);
+    --bs-nav-tabs-link-hover-border-color: transparent;
+    --bs-nav-link-color: var(--arc-muted);
+    --bs-nav-link-hover-color: var(--arc-text);
+    --bs-nav-tabs-border-radius: 0;
+
+    .nav-link {
+        font-weight: 500;
+
+        &.active {
+            border-bottom-width: 2px;
+        }
+    }
+}
+
+//
+// the app bar: the brand, the search and the global actions
+//
+
+.app-bar {
+    display: grid;
+    grid-template-columns: minmax(max-content, 1fr) minmax(0, 42rem) minmax(max-content, 1fr);
+    align-items: center;
+    column-gap: 1rem;
+    padding: 0.75rem 1.75rem 0.5rem;
+    flex-shrink: 0;
+
+    .brand {
+        display: inline-flex;
+        align-items: center;
+        justify-self: start;
+        gap: 0.5rem;
+        padding: 0.25rem;
+        margin-left: -0.25rem;
+        border-radius: 0.625rem;
+        text-decoration: none;
+
+        .logo-emblem {
+            transition: transform 0.6s var(--arc-ease);
+        }
+
+        &:hover .logo-emblem {
+            transform: rotate(90deg);
+        }
+    }
+
+    .search {
+        display: flex;
+        align-items: center;
+        gap: 0.625rem;
+        height: 2.75rem;
+        padding: 0 0.5rem 0 1rem;
+        border-radius: var(--arc-pill);
+        border: 1px solid var(--arc-hairline);
+        background-color: var(--arc-surface);
+        box-shadow: var(--arc-shadow-sm);
+        color: var(--arc-muted);
+        cursor: text;
+        transition: box-shadow 0.2s var(--arc-ease), border-color 0.2s var(--arc-ease);
+
         &:hover {
-            .card {
-                border: 1px solid rgba($black, 0.25);
-                box-shadow: 0 .125rem .25rem rgba($black, .075);
+            box-shadow: var(--arc-shadow-md);
+        }
+
+        &:focus-within {
+            border-color: var(--arc-accent);
+            box-shadow: 0 0 0 0.25rem var(--arc-accent-ring), var(--arc-shadow-md);
+            color: var(--arc-accent);
+        }
+
+        &.disabled {
+            opacity: 0.5;
+            pointer-events: none;
+        }
+
+        input {
+            flex: 1 1 auto;
+            min-width: 0;
+            height: 100%;
+            border: 0;
+            outline: 0;
+            padding: 0;
+            color: var(--arc-text);
+            background: transparent;
+            font-size: 1rem;
+
+            &::placeholder {
+                color: var(--arc-muted);
             }
         }
 
-        &.selected {
-            .card {
-                border: 2px solid rgba(#3498db, 0.8);
-                background-color: rgba(#3498db, 0.05);
+        kbd {
+            flex-shrink: 0;
+            min-width: 1.5rem;
+            padding: 0.15rem 0.4rem;
+            border-radius: 0.375rem;
+            border: 1px solid var(--arc-hairline);
+            background: transparent;
+            color: var(--arc-muted);
+            font-family: inherit;
+            font-size: 0.75rem;
+            text-align: center;
+        }
+
+        .clear {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+            width: 1.75rem;
+            height: 1.75rem;
+            border: 0;
+            border-radius: 50%;
+            color: var(--arc-muted);
+            background: transparent;
+
+            &:hover {
+                color: var(--arc-text);
+                background-color: var(--arc-hover);
             }
         }
     }
 
-    .editable-text {
-        &:hover {
-            -webkit-box-shadow: inset 0px -3px 0px rgba($black, 0.1);
-            -moz-box-shadow: inset 0px -3px 0px rgba($black, 0.1);
-            box-shadow: inset 0px -3px 0px rgba($black, 0.1);
-
-            .underline {
-                background-color: rgba($black, 0.1);
-            }
-        }
-
-        &.editing {
-
-            .underline {
-                background-color: rgba(#3498db, 1.0);
-            }
-        }
+    .actions {
+        display: flex;
+        align-items: center;
+        justify-self: end;
+        gap: 0.125rem;
     }
 
-    .sort-dropdown {
+    @include media-breakpoint-down(md) {
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        column-gap: 0.5rem;
+        padding-left: 0.75rem;
+        padding-right: 0.75rem;
 
-        &.overridden {
-            .dropdown-toggle {
-                color: black;
-            }
+        .brand .logo-text {
+            display: none;
         }
-    }
 
-    .view-dropdown {
-
-        &.overridden {
-            .dropdown-toggle {
-                color: black;
-            }
+        .search kbd {
+            display: none;
         }
     }
 }
 
-@include color-mode(dark) {
-    .breadcrumb {
-        .breadcrumb-item {
-            a {
-                &:hover {
-                    color: rgba($white, 0.7);
+//
+// the icon buttons and menus of the app bar and the library bar
+//
+
+.toolbar {
+
+    .btn {
+        --bs-btn-color: var(--arc-muted);
+        --bs-btn-bg: transparent;
+        --bs-btn-hover-color: var(--arc-text);
+        --bs-btn-hover-bg: var(--arc-hover);
+        --bs-btn-active-color: var(--arc-text);
+        --bs-btn-active-bg: var(--arc-hover);
+        --bs-btn-disabled-color: var(--arc-muted);
+        --bs-btn-disabled-bg: transparent;
+        --bs-btn-focus-shadow-rgb: #{red($primary)}, #{green($primary)}, #{blue($primary)};
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.4rem;
+        min-width: 2.375rem;
+        height: 2.375rem;
+        padding: 0 0.625rem;
+        border-radius: var(--arc-pill);
+        font-size: 0.9rem;
+        line-height: 1;
+
+        &.show {
+            color: var(--arc-text);
+            background-color: var(--arc-hover);
+        }
+
+        &.dropdown-toggle::after {
+            display: none;
+        }
+    }
+
+    .flag,
+    .icon,
+    .button i {
+        font-size: 1.15rem;
+        font-style: normal;
+        line-height: 1;
+        position: relative;
+    }
+
+    .label {
+        font-weight: 500;
+    }
+
+    // a sort or a view that only applies to the current folder
+    .overridden > .btn {
+        color: var(--arc-accent);
+    }
+
+    .button {
+        .badge {
+            position: absolute;
+            font-size: 0.62rem;
+            padding: 0.2em 0.45em;
+
+            &.bottom-right {
+                top: unset;
+                bottom: 0;
+                right: 0;
+            }
+
+            &.bottom-left {
+                top: unset;
+                bottom: 0;
+                left: 0;
+            }
+        }
+    }
+
+    .dropdown-menu {
+        .icon {
+            font-size: 1rem;
+            color: var(--arc-accent);
+        }
+    }
+}
+
+//
+// the library bar: where you are, what you are filtering by and how it is shown
+//
+
+.library-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 0.75rem;
+    row-gap: 0.25rem;
+    min-height: 2.75rem;
+    padding: 0.125rem 1.75rem 0.5rem;
+
+    @include media-breakpoint-down(md) {
+        padding-left: 0.75rem;
+        padding-right: 0.75rem;
+    }
+
+    .path {
+        min-width: 0;
+
+        .breadcrumb {
+            --bs-breadcrumb-divider: "\203A";
+            --bs-breadcrumb-divider-color: var(--arc-muted);
+            --bs-breadcrumb-item-padding-x: 0.45rem;
+            --bs-breadcrumb-item-active-color: var(--arc-text);
+            flex-wrap: nowrap;
+            align-items: center;
+            margin: 0;
+            font-size: 1.05rem;
+            white-space: nowrap;
+            overflow: hidden;
+
+            .breadcrumb-item {
+                overflow: hidden;
+                text-overflow: ellipsis;
+                font-weight: 600;
+                color: var(--arc-text);
+
+                a {
+                    color: var(--arc-muted);
+                    font-weight: 500;
+                    transition: color 0.15s;
+
+                    &:hover {
+                        color: var(--arc-text);
+                    }
+                }
+
+                // the folder you are in is the last one, whether it is a link or not
+                &:last-child a {
+                    color: var(--arc-text);
+                    font-weight: 600;
                 }
             }
         }
     }
 
-    .media-container {
-        &:hover {
-            .card {
-                border: 1px solid rgba($white, 0.25);
-                box-shadow: 0 .125rem .75rem rgba($white, 0.075);
-            }
-        }
-
-        &.selected {
-            .card {
-                border: 2px solid rgba(#3498db, 0.9);
-                background-color: rgba(#3498db, 0.15);
-            }
-        }
+    .statistics {
+        color: var(--arc-muted);
+        font-size: 0.85rem;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
     }
 
-    .editable-text {
+    .library-toolbar {
+        display: flex;
+        align-items: center;
+        gap: 0.375rem;
+        margin-left: auto;
+        min-width: 0;
 
-        &:hover {
-            -webkit-box-shadow: inset 0px -3px 0px rgba($white, 0.1);
-            -moz-box-shadow: inset 0px -3px 0px rgba($white, 0.1);
-            box-shadow: inset 0px -3px 0px rgba($white, 0.1);
-
-            .underline {
-                background-color: rgba($black, 0.1);
-            }
+        .divider {
+            width: 1px;
+            height: 1.25rem;
+            margin: 0 0.25rem;
+            background-color: var(--arc-hairline);
         }
 
-        &.editing {
-
-            .underline {
-                background-color: rgba(#3498db, 1.0);
-            }
+        .chips {
+            display: flex;
+            align-items: center;
+            gap: 0.375rem;
         }
+
     }
 
-    .sort-dropdown {
+    // without the room for everything on one line, the actions stay beside the path and the filters go below
+    @include media-breakpoint-down(lg) {
+        .library-toolbar {
+            display: contents;
 
-        &.overridden {
-            .dropdown-toggle {
-                color: white;
+            .divider {
+                display: none;
             }
-        }
-    }
 
+            .sort-dropdown {
+                margin-left: auto;
+            }
 
-    .view-dropdown {
-
-        &.overridden {
-            .dropdown-toggle {
-                color: white;
+            .chips {
+                order: 1;
+                flex: 1 1 100%;
+                flex-wrap: wrap;
             }
         }
     }
 }
 
-@mixin flag-styles {
-    -moz-osx-font-smoothing: grayscale;
-    -webkit-font-smoothing: antialiased;
-    text-shadow: 0 0 1px $black;
-    font-style: normal;
-    font-variant: normal;
-    font-weight: normal;
-    font-size: large;
+.chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    height: 2.125rem;
+    padding: 0 0.8rem;
+    border-radius: var(--arc-pill);
+    border: 1px solid var(--arc-hairline);
+    background-color: var(--arc-surface);
+    color: var(--arc-muted);
+    font-size: 0.875rem;
+    font-weight: 500;
     line-height: 1;
-    margin-right: 5px;
+    white-space: nowrap;
+    transition: color 0.15s, background-color 0.15s, border-color 0.15s;
+
+    i {
+        font-size: 0.95rem;
+    }
+
+    &:hover {
+        color: var(--arc-text);
+        border-color: color-mix(in srgb, var(--arc-text) 22%, transparent);
+    }
+
+    &:focus-visible {
+        outline: 0;
+        box-shadow: 0 0 0 0.2rem var(--arc-accent-ring);
+    }
+
+    &.active {
+        color: var(--arc-accent);
+        border-color: var(--arc-accent-ring);
+        background-color: var(--arc-accent-soft);
+    }
+}
+
+//
+// the grid and what floats above it
+//
+
+.grid-wrapper {
+    .grid {
+        overflow-x: hidden !important;
+    }
+
+    // The tiles fade in as they're scrolled to and the ones there when the items arrive also rise,
+    // one after the other. Both are the one animation, told apart by the variables the library sets,
+    // as changing the animation of a tile would run it again.
+    .grid-item {
+        padding: 0.25rem;
+        animation: tile-in 0.4s var(--arc-ease) backwards;
+        animation-delay: calc(var(--i, 0) * 28ms);
+    }
+
+    .loading {
+        inset: 0;
+
+        .loading-status {
+            color: var(--arc-muted) !important;
+            letter-spacing: 0.08em;
+            font-size: 0.8rem !important;
+        }
+    }
+}
+
+.selection-bar {
+    position: absolute;
+    left: 50%;
+    bottom: 1.25rem;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    max-width: calc(100% - 1rem);
+    padding: 0.375rem 0.375rem 0.375rem 1.125rem;
+    border-radius: var(--arc-pill);
+    border: 1px solid var(--arc-hairline);
+    background-color: var(--arc-surface);
+    box-shadow: var(--arc-shadow-lg);
+    transform: translateX(-50%);
+    animation: selection-bar-in 0.25s var(--arc-ease);
+    white-space: nowrap;
+
+    .count {
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .size {
+        margin: 0 0.5rem 0 0.375rem;
+        color: var(--arc-muted);
+        font-size: 0.875rem;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .btn {
+        --bs-btn-color: var(--arc-text);
+        --bs-btn-hover-bg: var(--arc-hover);
+        --bs-btn-hover-color: var(--arc-text);
+        --bs-btn-active-bg: var(--arc-hover);
+        --bs-btn-active-color: var(--arc-text);
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+        height: 2.25rem;
+        padding: 0 0.85rem;
+        border: 0;
+        border-radius: var(--arc-pill);
+        font-size: 0.875rem;
+
+        &.delete {
+            --bs-btn-color: #ffffff;
+            --bs-btn-bg: #{$danger};
+            --bs-btn-hover-color: #ffffff;
+            --bs-btn-hover-bg: #{darken($danger, 6%)};
+            --bs-btn-active-color: #ffffff;
+            --bs-btn-active-bg: #{darken($danger, 10%)};
+        }
+    }
+
+    @include media-breakpoint-down(sm) {
+        .size, .btn .label {
+            display: none;
+        }
+    }
+}
+
+@keyframes selection-bar-in {
+    from {
+        opacity: 0;
+        transform: translate(-50%, 0.75rem);
+    }
+}
+
+.scroll-to-top {
+    right: 1.25rem;
+    bottom: 1.25rem;
+    z-index: 4;
+    width: auto;
+    padding: 0;
+    opacity: 0;
+
+    button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 2.75rem;
+        height: 2.75rem;
+        padding: 0;
+        opacity: 0;
+        border-radius: 50%;
+        border: 1px solid var(--arc-hairline);
+        background-color: var(--arc-surface);
+        box-shadow: var(--arc-shadow-md);
+        color: var(--arc-text);
+        font-size: 1.1rem;
+
+        &:hover, &:active, &:focus-visible {
+            border-color: var(--arc-hairline) !important;
+            background-color: var(--arc-surface) !important;
+            color: var(--arc-accent) !important;
+        }
+    }
+}
+
+//
+// the tiles
+//
+
+@mixin flag-styles {
+    display: none;
     position: relative;
     cursor: pointer;
-    display: none;
-    opacity: .4;
+    color: #ffffff;
+    font-size: 1.2rem;
+    font-style: normal;
+    line-height: 1;
+    opacity: 0.85;
+    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55));
+    transition: transform 0.15s var(--arc-ease), opacity 0.15s, color 0.15s;
+
+    &:hover {
+        opacity: 1;
+        transform: scale(1.15);
+    }
 
     &.set {
         opacity: 1;
     }
 
-    &:hover {
-        opacity: 1;
-    }
-
     &.favorite {
-        opacity: 1;
 
-        &.set {
-            color: yellow;
-
-            &:hover {
-                color: white;
-            }
-        }
-
-        &:hover {
-            color: yellow;
+        &.set, &:hover {
+            color: #ffc233;
         }
     }
 
     &.expand {
         display: unset;
         font-size: unset;
+        color: inherit;
+        filter: none;
     }
 }
 
-.toolbar {
+.media-container {
+    display: block;
+    height: 100%;
 
-    .flag,
-    .icon,
-    .button i {
-        -moz-osx-font-smoothing: grayscale;
-        -webkit-font-smoothing: antialiased;
-        text-shadow: none;
-        font-style: normal;
-        font-variant: normal;
-        font-weight: normal;
-        font-size: x-large;
-        position: relative;
-        line-height: 1;
-    }
+    // unset the bootstrap/theme anchor styles for the card element
+    @at-root a#{&} {
+        color: unset;
+        text-decoration: unset;
+        background-color: unset;
 
-    .flag,
-    .icon {
-        &:not(.set) {
-            opacity: 0.3;
-        }
-
-        &.disabled {
-            color: $btn-link-disabled-color;
-            opacity: $btn-disabled-opacity;
+        &:hover {
+            color: unset;
+            text-decoration: unset;
         }
     }
 
-    :disabled {
+    .card {
+        --bs-card-bg: transparent;
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+        border: 0;
+        cursor: pointer;
+        // size the labels relative to the tile rather than the viewport
+        container-type: inline-size;
+        transition: background-color 0.18s var(--arc-ease), box-shadow 0.18s var(--arc-ease);
 
-        .flag,
-        .icon {
-            opacity: $btn-disabled-opacity;
-            color: $btn-link-disabled-color;
+        .thumbnail-container {
+            position: relative;
+            flex: 1 1 auto;
+            min-height: 0;
+            overflow: hidden;
+            border-radius: 0.75rem;
+            background-color: var(--arc-placeholder);
+            transition: box-shadow 0.18s var(--arc-ease);
+
+            .thumbnail {
+                width: 100%;
+                height: 100%;
+
+                .thumbnail-icon {
+                    font-size: 4.5rem;
+                    color: color-mix(in srgb, var(--arc-muted) 45%, transparent);
+                }
+
+                .card-img {
+                    position: absolute;
+                    width: 100%;
+                    height: 100%;
+                    object-fit: cover;
+                    border-radius: 0;
+                    transition: transform 0.25s var(--arc-ease);
+                }
+
+                // the pile of what a folder contains
+                .card-img:nth-child(n + 3) {
+                    border: 4px solid #ffffff;
+                    border-radius: 0.375rem;
+                    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+                }
+
+                .card-img:nth-child(3) {
+                    transform: scale(0.8) rotate(-4deg);
+                }
+
+                .card-img:nth-child(4) {
+                    transform: scale(0.7) rotate(4deg);
+                }
+
+                .card-img:nth-child(5) {
+                    transform: scale(0.6) rotate(-8deg);
+                }
+
+                .card-img:nth-child(6) {
+                    transform: scale(0.5) rotate(8deg);
+                }
+
+                // the position of the animated thumbnail within the video
+                .progress {
+                    position: absolute;
+                    left: 0;
+                    bottom: 0;
+                    width: 100%;
+                    height: 2px;
+                    border-radius: 0;
+                    background-color: rgba(255, 255, 255, 0.25);
+
+                    .progress-bar {
+                        background-color: rgba(255, 255, 255, 0.9) !important;
+                        transition: none;
+                    }
+                }
+            }
+
+            .flags {
+                position: absolute;
+                top: 0.5rem;
+                left: 0.5rem;
+                right: 0.5rem;
+                z-index: 2;
+                display: flex;
+                align-items: center;
+                pointer-events: none;
+
+                > * {
+                    pointer-events: auto;
+                }
+
+                .favorite {
+                    margin-left: auto;
+                }
+            }
+
+            .flag {
+                @include flag-styles;
+
+                // touch devices not supporting a real hover effect
+                @media not all and (hover: hover) {
+                    display: unset;
+                }
+
+                &.set {
+                    display: unset;
+                }
+            }
+
+            .properties {
+                position: absolute;
+                left: 0.5rem;
+                right: 0.5rem;
+                bottom: 0.5rem;
+                z-index: 2;
+                display: flex;
+                flex-wrap: wrap-reverse;
+                align-items: center;
+                gap: 0.25rem;
+                pointer-events: none;
+
+                .spacer {
+                    flex: 1 1 auto;
+                }
+
+                .property {
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 0.25rem;
+                    padding: 0.2rem 0.4rem;
+                    border-radius: 0.375rem;
+                    background-color: rgba(10, 12, 16, 0.68);
+                    color: #ffffff;
+                    font-size: 0.7rem;
+                    font-weight: 600;
+                    font-variant-numeric: tabular-nums;
+                    letter-spacing: 0.02em;
+                    line-height: 1.15;
+                }
+
+                .extension {
+                    text-transform: uppercase;
+                }
+
+                // the only property that does something when clicked
+                .duplicates {
+                    pointer-events: auto;
+                    cursor: pointer;
+                    background-color: #f5a524;
+                    color: #1f1400;
+
+                    &:hover {
+                        background-color: #ffb83d;
+                    }
+                }
+
+                .type {
+                    color: #ffffff;
+                    font-size: 1.05rem;
+                    line-height: 1;
+                    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55));
+                }
+            }
+        }
+
+        // in case of drives, servers and folders, hide the type icon when they have no children with thumbnails
+        @at-root .drive, .server, .folder {
+
+            .card.childless {
+
+                .type {
+                    display: none;
+                }
+            }
+        }
+
+        .content-container {
+            flex: 0 0 auto;
+            min-width: 0;
+
+            // one line each, whether shown or being edited
+            .editable-text {
+                flex: 0 0 auto;
+                height: 1.4em;
+                box-sizing: content-box;
+            }
+
+            .name {
+                margin: 0;
+                font-size: 0.95rem;
+                font-weight: 600;
+                line-height: 1.4;
+                letter-spacing: -0.005em;
+            }
+
+            .description {
+                margin: 0;
+                color: var(--arc-muted);
+                font-size: 0.82rem;
+                font-weight: 400;
+                line-height: 1.4;
+            }
+
+            .meta {
+                display: flex;
+                align-items: center;
+                gap: 0.375rem;
+                overflow: hidden;
+                color: var(--arc-muted);
+                font-size: 0.78rem;
+                font-variant-numeric: tabular-nums;
+                line-height: 1.5;
+                white-space: nowrap;
+
+                span + span::before {
+                    content: "\00B7";
+                    margin-right: 0.375rem;
+                }
+            }
+        }
+
+        .select {
+            display: none;
+            align-items: center;
+            justify-content: center;
+            // a target larger than the icon, a miss would open the item instead
+            width: 2rem;
+            height: 2rem;
+            margin: -0.375rem;
+            padding: 0;
+            border: 0;
+            background: transparent;
+            color: #ffffff;
+            font-size: 1.25rem;
+            line-height: 1;
+            opacity: 0.85;
+            filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55));
+            transition: transform 0.15s var(--arc-ease), opacity 0.15s;
+
+            &:hover {
+                opacity: 1;
+                transform: scale(1.15);
+            }
+
+            // touch devices not supporting a real hover effect
+            @media not all and (hover: hover) {
+                display: inline-flex;
+            }
+        }
+
+        // non-touch devices supporting a real hover effect
+        @media all and (hover: hover) {
+            &:hover {
+                .flag, .select {
+                    display: inline-flex;
+                }
+            }
         }
     }
 
-    .button {
-        .badge {
-
-            &.bottom-right {
-                top: unset;
-                bottom: 3px;
-                right: 3px;
+    &.selected {
+        .card {
+            .select {
+                display: inline-flex;
+                opacity: 1;
+                color: var(--arc-accent);
+                filter: none;
+                // a white disc behind the check so it reads on any thumbnail
+                background: radial-gradient(circle, #ffffff 34%, transparent 37%);
+                border-radius: 50%;
             }
 
-            &.bottom-middle {
-                top: unset;
-                bottom: -2px;
-                left: 13px;
+            .thumbnail-container {
+                box-shadow: 0 0 0 3px var(--arc-accent);
+            }
+        }
+    }
+
+    //
+    // the cards: the thumbnail with the name and the details below it
+    //
+
+    &.card-view {
+        .card {
+            padding: 0.5rem;
+            border-radius: 1.125rem;
+
+            .content-container {
+                display: flex;
+                flex-direction: column;
+                height: 4.5rem;
+                padding: 0.5rem 0.125rem 0;
             }
 
-            &.bottom-left {
-                top: unset;
-                bottom: 3px;
-                left: 3px;
+            .properties .resolution {
+                display: none;
             }
 
-            &.top-right {
-                top: 0px;
-                right: 0px;
+            @media all and (hover: hover) {
+                &:hover {
+                    background-color: var(--arc-surface);
+                    box-shadow: var(--arc-shadow-md);
+
+                    // a file leans in a little, a folder fans out what it holds
+                    .thumbnail .card-img:only-of-type {
+                        transform: scale(1.04);
+                    }
+
+                    .thumbnail .card-img:nth-child(3) {
+                        transform: scale(0.8) rotate(-6deg);
+                    }
+
+                    .thumbnail .card-img:nth-child(4) {
+                        transform: scale(0.7) rotate(6deg);
+                    }
+                }
+            }
+        }
+
+        &.selected .card {
+            background-color: var(--arc-accent-soft);
+        }
+    }
+
+    //
+    // the thumbnails: nothing but the image until you hover it
+    //
+
+    &.thumbnail-view {
+
+        .card {
+
+            .thumbnail-container {
+                border-radius: 0.625rem;
             }
 
-            &.top-middle {
-                top: -2px;
-                left: 13px;
+            .thumbnail .card-img:nth-child(3) {
+                transform: scale(0.82) rotate(-3deg);
             }
 
-            &.top-left {
-                top: 0px;
-                left: 0px;
+            .thumbnail .card-img:nth-child(4) {
+                transform: scale(0.74) rotate(3deg);
+            }
+
+            .content-container {
+                position: absolute;
+                left: 0;
+                right: 0;
+                bottom: 0;
+                padding: 2.5rem 0.625rem 2.1rem;
+                border-radius: 0 0 0.625rem 0.625rem;
+                background: linear-gradient(to top, rgba(10, 12, 16, 0.78), rgba(10, 12, 16, 0));
+                color: #ffffff;
+                pointer-events: none;
+                transition: opacity 0.18s var(--arc-ease);
+
+                > * {
+                    pointer-events: auto;
+                }
+
+                .description, .meta {
+                    display: none !important;
+                }
+            }
+
+            // the properties wrap onto a second row on narrow tiles, keep the name clear of them
+            @container (max-width: 300px) {
+                .content-container {
+                    padding-bottom: 3.4rem;
+                }
+            }
+
+            // non-touch devices supporting a real hover effect
+            @media all and (hover: hover) {
+
+                &:not(:hover) {
+
+                    // in case of media files, hide the name unless hovered, a folder always says what it is
+                    @at-root .photo#{&}, .video#{&}, .audio#{&} {
+                        .content-container {
+                            opacity: 0;
+                        }
+                    }
+                }
+
+                &:hover {
+                    .thumbnail-container {
+                        box-shadow: var(--arc-shadow-md);
+                    }
+                }
+            }
+        }
+
+        &.selected .card .thumbnail-container {
+            box-shadow: 0 0 0 3px var(--arc-accent);
+        }
+
+        // a folder with nothing to show is its name on a quiet tile
+        @at-root .drive#{&}, .server#{&}, .folder#{&} {
+            .card.childless .content-container {
+                background: none;
+                color: var(--arc-text);
+                text-align: center;
+                padding-bottom: 1rem;
             }
         }
     }
 }
+
+// center the thumbnail icon in its container
+.thumbnail {
+
+    .thumbnail-icon-wrapper {
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+    }
+}
+
+//
+// the media viewer
+//
 
 .media-viewer {
+
+    .modal-content {
+        background-color: var(--arc-surface);
+    }
+
+    .modal-body {
+        padding: 0;
+        background-color: #000000;
+    }
 
     .flags {
         top: 5px;
@@ -332,10 +1252,6 @@ $upload-zone-overlay-z-index: $zindex-modal + 1;
         right: 5px;
         position: absolute;
         vertical-align: middle;
-
-        .flag {
-            color: white;
-        }
     }
 
     .flag {
@@ -347,6 +1263,64 @@ $upload-zone-overlay-z-index: $zindex-modal + 1;
     .modal-body:hover {
         .flag {
             display: unset;
+        }
+    }
+}
+
+.upload-zone {
+
+    label {
+        .upload-zone-overlay-badge {
+            animation-duration: 150ms;
+            border: 1px solid var(--arc-hairline);
+            border-radius: 1.25rem;
+            box-shadow: var(--arc-shadow-lg);
+        }
+
+        .upload-zone-overlay.dragging {
+            display: flex;
+            position: absolute;
+            border: 2px dashed var(--arc-accent);
+            pointer-events: none;
+            border-radius: 1.25rem;
+            height: calc(100% - 1rem);
+            z-index: $upload-zone-overlay-z-index;
+            background-color: color-mix(in srgb, var(--arc-bg) 60%, transparent);
+        }
+
+        .upload-zone-content.dragging {
+            opacity: .3;
+        }
+
+        .upload-zone-box {
+            width: 100px;
+            height: 100px;
+            border-radius: 20px;
+            border: 2px dashed $dark;
+        }
+    }
+}
+
+.sort-dropdown {
+
+    .dropdown-menu {
+        min-width: 13rem;
+
+        .dropdown-item {
+            &.active:hover {
+                background-color: var(--bs-dropdown-link-hover-bg);
+            }
+        }
+    }
+}
+
+.selection-menu {
+
+    .dropdown-menu {
+        min-width: 12rem;
+
+        .dropdown-item i {
+            color: var(--arc-muted);
         }
     }
 }
@@ -408,30 +1382,6 @@ $upload-zone-overlay-z-index: $zindex-modal + 1;
     }
 }
 
-// the padding between the grid items and when hovered
-.grid-wrapper {
-    .grid {
-        overflow-x: hidden !important;
-    }
-
-    .grid-item {
-        padding: 0.5rem;
-        -webkit-transition: all .15s ease-out;
-        -moz-transition: all .15s ease-out;
-        transition: all .15s ease-out;
-        --animate-duration: 0.5s;
-
-        @media all and (hover: hover) {
-            &:hover {
-                transform: scale(1.015);
-            }
-        }
-    }
-
-    .loading {
-        inset: 0;
-    }
-}
 
 .settings {
 
@@ -476,442 +1426,6 @@ $upload-zone-overlay-z-index: $zindex-modal + 1;
     }
 }
 
-.upload-zone {
-
-    label {
-        .upload-zone-overlay-badge {
-            animation-duration: 150ms;
-            border: 1px solid $gray-400;
-        }
-
-        .upload-zone-overlay.dragging {
-            display: flex;
-            position: absolute;
-            border: 1px dashed;
-            pointer-events: none;
-            border-radius: .25rem;
-            height: calc(100% - 1rem);
-            z-index: $upload-zone-overlay-z-index;
-            background-color: rgba($body-bg, 0.55);
-        }
-
-        .upload-zone-content.dragging {
-            opacity: .3;
-        }
-
-        .upload-zone-box {
-            width: 100px;
-            height: 100px;
-            border-radius: 20px;
-            border: 2px dashed $dark;
-        }
-    }
-}
-
-.media-container {
-    height: 100%;
-
-    // unset the bootstrap/theme anchor styles for the card element
-    @at-root a#{&} {
-        color: unset;
-        text-decoration: unset;
-        background-color: unset;
-
-        &:hover {
-            color: unset;
-            text-decoration: unset;
-        }
-    }
-
-    .card {
-        border: 1px solid rgba(0, 0, 0, 0.125);
-        margin-bottom: 15px;
-        cursor: pointer;
-        height: 100%;
-
-        // non-touch devices supporting a real hover effect
-        @media all and (hover: hover) {
-            &:hover {
-                .thumbnail-container {
-                    .flag {
-                        display: unset;
-                    }
-                }
-            }
-        }
-
-        // in case of drives, servers and folders, hide the type icon when they have no children with thumbnails
-        @at-root .drive, .server, .folder {
-
-            .card.childless {
-
-                .type {
-                    opacity: 0;
-                }
-            }
-        }
-
-        .thumbnail-container {
-            width: 100%;
-            height: 56.25%; // 9:16
-            position: absolute;
-            overflow: hidden;
-
-            .flags {
-                top: 5px;
-                left: 5px;
-                right: 5px;
-                position: absolute;
-                vertical-align: middle;
-
-                .flag {
-                    color: white;
-                }
-            }
-
-            .flag {
-                @include flag-styles;
-
-                // touch devices not supporting a real hover effect
-                @media not all and (hover: hover) {
-                    display: unset;
-                }
-
-                &.set {
-                    display: unset;
-                }
-            }
-
-            .thumbnail {
-                width: 100%;
-                height: 100%;
-
-                .thumbnail-icon-wrapper {
-                    top: 0;
-                    left: 0;
-                    right: 0;
-                    bottom: 0;
-
-                    .thumbnail-icon {
-                        font-size: 7rem;
-                    }
-                }
-            }
-
-            .properties {
-                bottom: 0.5rem;
-                padding-left: 0.5rem;
-                padding-right: 0.5rem;
-                position: absolute;
-
-                .extension {
-                    &.badge {
-                        text-transform: uppercase;
-                    }
-                }
-            }
-
-            .type {
-                color: $white;
-                text-shadow: 0 0 1px $black;
-                position: absolute;
-                bottom: 7px;
-                left: 10px;
-            }
-        }
-
-        .content-container {
-            width: 100%;
-            top: 56.25%; // 9:16
-            bottom: 0px;
-            position: absolute;
-            overflow: hidden;
-            transition: all .15s ease-in-out;
-        }
-
-        .card-img {
-            width: 100%;
-            height: 100%;
-        }
-
-        .card-body {
-            padding: 0.5rem;
-
-            .card-title {
-                flex-grow: 1;
-                flex-shrink: 2;
-                overflow: hidden;
-                max-height: 1.7em;
-                text-overflow: ellipsis;
-                white-space: normal;
-                -webkit-transition: all .15s ease-out;
-                -moz-transition: all .15s ease-out;
-                transition: all .15s ease-out;
-                margin-bottom: 0.5rem;
-
-                &.editing {
-                    flex-shrink: 0.5;
-                    max-height: 2.8em;
-                }
-            }
-
-            .card-text {
-                opacity: 0.8;
-                flex-grow: 1;
-                flex-shrink: 1;
-                overflow: hidden;
-                max-height: 2.9em;
-                text-overflow: ellipsis;
-                white-space: normal;
-                -webkit-transition: all .15s ease-out;
-                -moz-transition: all .15s ease-out;
-                transition: all .15s ease-out;
-            }
-        }
-
-        .card-footer {
-            border-top: none;
-            background-color: unset;
-        }
-
-        .progress {
-            left: 0px;
-            bottom: 0px;
-            width: 100%;
-            height: 2px;
-            position: absolute;
-            border-radius: unset;
-        }
-    }
-
-    &.card-view {
-        .card {
-            // size the labels relative to the tile rather than the viewport
-            container-type: inline-size;
-
-            // there's only room for the name and the footer below the thumbnail on narrow cards
-            @container (max-width: 300px) {
-                .card-body {
-                    .card-title {
-                        flex-shrink: 0;
-                    }
-
-                    // overrides the d-flex of the EditableText
-                    .card-text {
-                        display: none !important;
-                    }
-                }
-            }
-
-            .thumbnail-container {
-                .thumbnail {
-                    .card-img {
-                        position: absolute;
-                        transition: all .15s ease-in-out;
-                    }
-
-                    .card-img:nth-child(2) {
-                        border-bottom-left-radius: 0%;
-                        border-bottom-right-radius: 0%;
-                        transform: scale(1) rotate(0deg);
-                    }
-
-                    .card-img:nth-child(3) {
-                        border: 5px solid $white;
-                        transform: scale(0.8) rotate(-4deg);
-                    }
-
-                    .card-img:nth-child(4) {
-                        border: 5px solid $white;
-                        transform: scale(0.7) rotate(4deg);
-                    }
-
-                    .card-img:nth-child(5) {
-                        border: 5px solid $white;
-                        transform: scale(0.6) rotate(-8deg);
-                    }
-
-                    .card-img:nth-child(6) {
-                        border: 5px solid $white;
-                        transform: scale(0.5) rotate(8deg);
-                    }
-                }
-            }
-
-            // non-touch devices supporting a real hover effect
-            @media all and (hover: hover) {
-
-                &:hover {
-                    .thumbnail-container {
-                        .thumbnail {
-                            .card-img {
-                                position: absolute;
-                            }
-
-                            .card-img:nth-child(3) {
-                                transform: scale(0.8) rotate(-6deg);
-                            }
-
-                            .card-img:nth-child(4) {
-                                transform: scale(0.7) rotate(6deg);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    &.thumbnail-view {
-
-        .card {
-
-            .thumbnail-container {
-
-                .thumbnail {
-
-                    .card-img {
-                        position: absolute;
-                        transition: all .15s ease-in-out;
-                    }
-
-                    .card-img:nth-child(2) {
-                        transform: rotate(0deg);
-                    }
-
-                    .card-img:nth-child(3) {
-                        transform: rotate(-1deg);
-                    }
-
-                    .card-img:nth-child(4) {
-                        transform: rotate(1deg);
-                    }
-                }
-            }
-
-            .content-container {
-                pointer-events: none;
-
-                > * {
-                    pointer-events: auto;
-                }
-            }
-
-            // non-touch devices supporting a real hover effect
-            @media all and (hover: hover) {
-
-                &:not(:hover) {
-
-                    // in case of drives, servers and folders, hide the name and description when not hovered only when they have a thumbnail
-                    @at-root .drive#{&}, .server#{&}, .folder#{&} {
-                        &:not(.childless) .content-container {
-                            opacity: 0.0;
-                        }
-                    }
-
-                    // in case of media files, hide the name and description unless hovered
-                    @at-root .photo#{&}, .video#{&}, .audio#{&} {
-                        .content-container {
-                            opacity: 0.0;
-                        }
-                    }
-                }
-
-                &:hover {
-
-                    .thumbnail-container {
-
-                        .thumbnail {
-
-                            .card-img {
-                                position: absolute;
-                            }
-
-                            .card-img:nth-child(2) {
-                                transform: rotate(0deg);
-                            }
-
-                            .card-img:nth-child(3) {
-                                transform: rotate(-2deg);
-                            }
-
-                            .card-img:nth-child(4) {
-                                transform: rotate(2deg);
-                            }
-                        }
-                    }
-
-                    .content-container {
-                        color: $white;
-                        background-color: rgba($black, .3);
-                    }
-                }
-            }
-        }
-
-        .card {
-            // size the labels relative to the tile rather than the viewport
-            container-type: inline-size;
-
-            .thumbnail-container {
-                height: 100%;
-
-                .card-img {
-                    object-fit: cover;
-                }
-
-                .properties .row {
-                    row-gap: 0.25rem;
-                }
-            }
-
-            .content-container {
-                // anchor the name to the bottom so it's never clipped by a fixed height on small tiles
-                top: auto;
-                max-height: 100%;
-                padding-bottom: 2em;
-                border-top-left-radius: 0%;
-                border-top-right-radius: 0%;
-            }
-
-            // the properties wrap onto a second row on narrow tiles, keep the name clear of them
-            @container (max-width: 300px) {
-                .content-container {
-                    padding-bottom: 3.5em;
-                }
-            }
-        }
-    }
-
-    &.folder {
-        .card {
-
-            .card-title,
-            .card-text {
-                text-align: center;
-            }
-        }
-    }
-}
-
-// center the thumbnail icon in its container
-.thumbnail {
-
-    .thumbnail-icon-wrapper {
-        top: 0;
-        left: 0;
-        right: 0;
-        bottom: 0;
-    }
-}
-
-.media-container.folder.thumbnail-view {
-    .card {
-        .thumbnail-container {
-            overflow: visible;
-        }
-    }
-}
 
 .spinner-border {
     width: 2rem;
@@ -923,6 +1437,7 @@ $upload-zone-overlay-z-index: $zindex-modal + 1;
     border-right-color: transparent;
     animation: spinner-border .75s linear infinite;
 }
+
 
 .editable-text {
 
@@ -988,18 +1503,6 @@ $upload-zone-overlay-z-index: $zindex-modal + 1;
     }
 }
 
-.sort-dropdown {
-
-    .dropdown-menu {
-        min-width: 13rem;
-
-        .dropdown-item {
-            &.active:hover {
-                background-color: var(--bs-dropdown-link-hover-bg);
-            }
-        }
-    }
-}
 
 .history-dropdown {
 
@@ -1048,15 +1551,6 @@ $upload-zone-overlay-z-index: $zindex-modal + 1;
     }
 }
 
-.scroll-to-top {
-
-    opacity: 0;
-    background-image: linear-gradient(to bottom, var(--bs-body-bg) 3.5rem, rgba(255, 0, 0, 0));
-
-    button {
-        opacity: 0;
-    }
-}
 
 .media-viewer {
 
@@ -1118,10 +1612,6 @@ $upload-zone-overlay-z-index: $zindex-modal + 1;
     animation: spinner-svg 0.5s linear infinite;
 }
 
-:root {
-    overflow: hidden;
-    --toastify-toast-width: 550px;
-}
 
 .video-player {
     height: 100%;
@@ -1148,4 +1638,464 @@ $upload-zone-overlay-z-index: $zindex-modal + 1;
     line-height: 1.2em;
     max-height: 2.4em;
     min-height: 2.4em;
+}
+
+.editable-text {
+
+    &:hover {
+        box-shadow: inset 0 -2px 0 var(--arc-hairline);
+    }
+
+    .underline {
+        background-color: var(--arc-accent);
+    }
+}
+
+// the history opens below the app bar, in line with its right edge
+.app-bar .history-dropdown .dropdown-menu {
+    left: auto;
+    right: 0;
+}
+
+// room below the last row, so what floats above the grid never covers it for good
+.grid-wrapper .grid > div {
+    box-sizing: content-box;
+    padding-bottom: 5rem;
+}
+
+.confirm-delete {
+
+    .details {
+        color: var(--arc-muted);
+        overflow-wrap: anywhere;
+
+        .name {
+            color: var(--arc-text);
+            font-weight: 500;
+        }
+    }
+
+    .btn {
+        min-width: 5.5rem;
+    }
+}
+
+//
+// the activity button of the app bar and its panel
+//
+
+.activity-dropdown {
+
+    .dropdown-toggle.running .icon {
+        color: var(--arc-accent);
+        animation: activity-pulse 1.6s ease-in-out infinite;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .dropdown-toggle.running .icon {
+            animation: none;
+        }
+    }
+
+    .dropdown-toggle .badge {
+        position: absolute;
+        font-size: 0.62rem;
+        padding: 0.2em 0.45em;
+        top: unset;
+        bottom: 0;
+
+        &.bottom-right {
+            right: 0;
+        }
+
+        &.bottom-left {
+            left: 0;
+        }
+    }
+}
+
+@keyframes activity-pulse {
+    50% {
+        opacity: 0.45;
+    }
+}
+
+.app-bar .activity-panel {
+    left: auto;
+    right: 0;
+    width: 23rem;
+    max-width: calc(100vw - 1rem);
+    max-height: min(70vh, 34rem);
+    overflow-y: auto;
+    padding: 0.5rem;
+
+    .activity-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0.25rem 0.5rem 0.5rem;
+
+        .heading {
+            font-weight: 600;
+        }
+    }
+
+    button {
+        border: 0;
+        background: none;
+        color: var(--arc-muted);
+        border-radius: var(--arc-pill);
+        line-height: 1;
+
+        &:hover {
+            color: var(--arc-text);
+            background-color: var(--arc-hover);
+        }
+
+        &:focus-visible {
+            outline: 2px solid var(--arc-accent-ring);
+        }
+
+        &.clear,
+        &.show-uploads {
+            flex-shrink: 0;
+            padding: 0.375rem 0.625rem;
+            font-size: 0.8125rem;
+            font-weight: 500;
+            color: var(--arc-accent);
+        }
+
+        // laid over the corner of its row so the rows line up whether they have one or not
+        &.dismiss {
+            position: absolute;
+            top: 0.375rem;
+            right: 0.375rem;
+            width: 1.5rem;
+            height: 1.5rem;
+            font-size: 0.6875rem;
+            background-color: var(--arc-surface);
+            box-shadow: var(--arc-shadow-sm);
+            opacity: 0;
+        }
+    }
+
+    .activity-empty {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.5rem;
+        padding: 1.5rem 1rem 1.75rem;
+        color: var(--arc-muted);
+        font-size: 0.875rem;
+
+        i {
+            font-size: 1.75rem;
+            opacity: 0.6;
+        }
+    }
+
+    .activity-list {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+    }
+
+    .activity-row {
+        position: relative;
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        padding: 0.5rem;
+        border-radius: 0.5rem;
+
+        &:hover,
+        &:focus-within {
+            background-color: var(--arc-hover);
+
+            .dismiss {
+                opacity: 1;
+            }
+        }
+
+        // touch screens have no hover to reveal it with
+        @media (hover: none) {
+            .dismiss {
+                opacity: 1;
+            }
+        }
+
+        .kind {
+            flex-shrink: 0;
+            width: 2rem;
+            height: 2rem;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 50%;
+            font-size: 0.95rem;
+            color: var(--arc-accent);
+            background-color: var(--arc-accent-soft);
+        }
+
+        &.succeeded .kind,
+        &.cancelled .kind,
+        &.uploads-summary .kind {
+            color: var(--arc-muted);
+            background-color: var(--arc-hover);
+        }
+
+        &.succeeded .kind {
+            color: var(--bs-success);
+        }
+
+        &.failed .kind {
+            color: var(--bs-danger);
+            background-color: rgba(var(--bs-danger-rgb), 0.12);
+        }
+
+        .content {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+
+        .title,
+        .detail {
+            overflow: hidden;
+            white-space: nowrap;
+            text-overflow: ellipsis;
+        }
+
+        .title {
+            font-size: 0.875rem;
+            font-weight: 500;
+        }
+
+        .detail {
+            font-size: 0.8125rem;
+            color: var(--arc-muted);
+        }
+
+        .status {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            margin-top: 0.3rem;
+            font-size: 0.6875rem;
+            color: var(--arc-muted);
+
+            .label {
+                flex-shrink: 0;
+                font-weight: 600;
+                letter-spacing: 0.03em;
+                text-transform: uppercase;
+                color: var(--arc-accent);
+            }
+
+            .progress {
+                flex: 1 1 auto;
+                height: 0.25rem;
+
+                .progress-bar {
+                    transition: width 0.25s linear;
+                }
+
+                // a job that can't tell how far it is
+                &.indeterminate .progress-bar {
+                    width: 35% !important;
+                    animation: activity-indeterminate 1.2s ease-in-out infinite alternate;
+                }
+            }
+
+            .percentage {
+                flex-shrink: 0;
+                min-width: 2.25rem;
+                text-align: end;
+                font-variant-numeric: tabular-nums;
+            }
+        }
+    }
+}
+
+// on a narrow window the panel spans it instead of hanging off the button
+@media (max-width: 575.98px) {
+    .app-bar .activity-panel {
+        // the placement is otherwise set inline next to the button
+        position: fixed !important;
+        inset: 3.5rem 0.5rem auto 0.5rem !important;
+        width: auto;
+        max-width: none;
+        transform: none !important;
+    }
+}
+
+@keyframes activity-indeterminate {
+    from {
+        margin-left: 0;
+    }
+
+    to {
+        margin-left: 65%;
+    }
+}
+
+//
+// the toasts, short messages in a pill above the bottom edge like the selection bar
+//
+
+// set on the body rather than the root, where the stylesheet the library injects sets its own
+body {
+    --toastify-toast-min-height: 0;
+    --toastify-toast-bottom: 1.25rem;
+    --toastify-icon-color-info: var(--arc-accent);
+    --toastify-icon-color-success: var(--bs-success);
+    --toastify-icon-color-warning: var(--bs-warning);
+    --toastify-icon-color-error: var(--bs-danger);
+}
+
+// the selection bar sits where the toasts do, so they move above it while it's there
+body:has(.selection-bar) {
+    --toastify-toast-bottom: 5rem;
+}
+
+.Toastify__toast-container {
+
+    // as wide as the window so the toasts can take the width they need on a narrow one,
+    // without getting in the way of what's between and beside them
+    &.Toastify__toast-container--bottom-center {
+        left: 0.75rem;
+        right: 0.75rem;
+        bottom: var(--toastify-toast-bottom);
+        width: auto;
+        margin: 0;
+        transform: none;
+        pointer-events: none;
+    }
+
+    .Toastify__toast {
+        width: fit-content;
+        max-width: min(34rem, 100%);
+        min-height: 0;
+        margin: 0.5rem auto 0;
+        padding: 0.625rem 1.125rem 0.625rem 0.875rem;
+        border: 1px solid var(--arc-hairline);
+        border-radius: 1.375rem;
+        background: var(--arc-surface);
+        color: var(--arc-text);
+        box-shadow: var(--arc-shadow-lg);
+        font-family: inherit;
+        font-size: 0.875rem;
+        font-weight: 500;
+        line-height: 1.35;
+        cursor: default;
+        pointer-events: auto;
+
+        small {
+            display: block;
+            font-weight: 400;
+            color: var(--arc-muted);
+        }
+    }
+
+    .Toastify__toast-icon {
+        width: 1.125rem;
+        margin-inline-end: 0.625rem;
+    }
+}
+
+//
+// the motion: short, on the compositor (opacity, translate and scale only) and off when reduced motion is asked for
+//
+
+@keyframes tile-in {
+    from {
+        opacity: 0;
+        translate: 0 var(--rise, 0);
+    }
+}
+
+// The menus are placed with an inline transform, which a transform of the animation would replace
+// and a scale would stretch, so they only fade and slide by the translate property.
+.dropdown-menu.show {
+    animation: menu-in 0.16s var(--arc-ease);
+}
+
+@keyframes menu-in {
+    from {
+        opacity: 0;
+        translate: 0 -0.375rem;
+    }
+}
+
+// The dialogs grow into place instead of dropping from above. Their closing is timed by the fade of
+// the dialog itself, which is left as it is.
+.modal.fade .modal-dialog {
+    transform: translateY(0.75rem) scale(0.97);
+    transition: transform 0.22s var(--arc-ease);
+}
+
+.modal.show .modal-dialog {
+    transform: none;
+}
+
+// The buttons and the chips give in a little when pressed, except the ones opening a menu, which
+// is placed against the button while it would still be shrunk.
+.toolbar .btn:not(.dropdown-toggle),
+.chip {
+    transition: color 0.15s, background-color 0.15s, border-color 0.15s, box-shadow 0.15s, scale 0.15s var(--arc-ease);
+
+    &:active:not(:disabled) {
+        scale: 0.93;
+    }
+}
+
+// the count of the activity button pops when it changes
+.activity-dropdown .dropdown-toggle .badge {
+    animation: badge-pop 0.3s var(--arc-ease);
+}
+
+@keyframes badge-pop {
+    from {
+        scale: 0.4;
+    }
+}
+
+// the library bar and the settings ease in when switching between the two
+.library-bar,
+.settings {
+    animation: page-in 0.3s var(--arc-ease) backwards;
+}
+
+@keyframes page-in {
+    from {
+        opacity: 0;
+        translate: 0 0.5rem;
+    }
+}
+
+// The theme is revealed in a circle growing from its button, which is animated by the script that
+// knows where the button is, so the default cross-fade is turned off.
+::view-transition-old(root),
+::view-transition-new(root) {
+    animation: none;
+    mix-blend-mode: normal;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .grid-wrapper .grid-item,
+    .dropdown-menu.show,
+    .activity-dropdown .dropdown-toggle .badge,
+    .library-bar,
+    .settings {
+        animation: none;
+    }
+
+    .modal.fade .modal-dialog {
+        transform: none;
+        transition: none;
+    }
+
+    .toolbar .btn:active:not(:disabled),
+    .chip:active:not(:disabled) {
+        scale: none;
+    }
 }

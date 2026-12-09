@@ -21,13 +21,19 @@
  */
 
 import React from 'react';
-import { vi } from 'vitest';
+import { vi, describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { toast } from 'react-toastify';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Provider } from 'react-redux';
 import { MemoryRouter } from 'react-router';
 import { store } from './store';
-import App from './App';
+import App, { App as AppComponent } from './App';
+
+vi.mock('react-toastify', async (original) => ({
+    ...(await original()),
+    toast: { warn: vi.fn(), info: vi.fn(), success: vi.fn(), error: vi.fn(), dismiss: vi.fn() },
+}));
 
 vi.mock('@microsoft/signalr', () => ({
     HubConnectionBuilder: vi.fn().mockImplementation(() => ({
@@ -80,4 +86,70 @@ it('renders without crashing', async () => {
     });
     act(() => root.unmount());
     document.body.removeChild(div);
+});
+
+// ─── the jobs of the server ───────────────────────────────────────────────────
+
+describe('reporting the jobs of the server', () => {
+    function makeInstance() {
+        const instance = new AppComponent({ dispatch: vi.fn(), ui: { theme: 'light' } });
+        instance.props.dispatch.mockClear();
+        return instance;
+    }
+
+    const jobs = (instance) => instance.props.dispatch.mock.calls.map(([action]) => action).filter(action => action.type === 'activity/reportJob').map(action => action.payload);
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.mocked(toast.warn).mockClear();
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    it('reports the first item, holds back the ones right after it and reports again later', () => {
+        const instance = makeInstance();
+        instance.reportProgress('scan', 'id', 'Scanning', '/a/1.mp4', 0, 10, '/a/');
+        instance.reportProgress('scan', 'id', 'Scanning', '/a/2.mp4', 1, 10, '/a/');
+        instance.reportProgress('scan', 'id', 'Scanning', '/a/3.mp4', 2, 10, '/a/');
+        expect(jobs(instance)).toHaveLength(1);
+        expect(jobs(instance)[0]).toMatchObject({ id: 'id', kind: 'scan', title: 'Scanning', detail: '/a/1.mp4', progress: 0.1, state: 'active' });
+        vi.advanceTimersByTime(300);
+        instance.reportProgress('scan', 'id', 'Scanning', '/a/4.mp4', 3, 10, '/a/');
+        expect(jobs(instance)).toHaveLength(2);
+        expect(jobs(instance)[1]).toMatchObject({ detail: '/a/4.mp4', progress: 0.4 });
+    });
+
+    it('always reports the last item, which finishes the job', () => {
+        const instance = makeInstance();
+        instance.reportProgress('scan', 'id', 'Scanning', '/a/1.mp4', 0, 2, '/a/');
+        instance.reportProgress('scan', 'id', 'Scanning', '/a/2.mp4', 1, 2, '/a/');
+        expect(jobs(instance)).toHaveLength(2);
+        expect(jobs(instance)[1]).toMatchObject({ state: 'succeeded', progress: 1, detail: '/a/ · 2 items' });
+    });
+
+    it('throttles each job on its own', () => {
+        const instance = makeInstance();
+        instance.reportProgress('scan', 'one', 'Scanning', '/a/1.mp4', 0, 10);
+        instance.reportProgress('update', 'two', 'Updating', '/a/1.mp4', 0, 10);
+        expect(jobs(instance).map(job => job.id)).toEqual(['one', 'two']);
+    });
+
+    it('ignores a report that is missing what identifies the job or how far it is', () => {
+        const instance = makeInstance();
+        instance.reportProgress('scan', null, 'Scanning', '/a/1.mp4', 0, 10);
+        instance.reportProgress('scan', 'id', 'Scanning', '/a/1.mp4', null, 10);
+        instance.reportCancelled('scan', 'id', null);
+        expect(jobs(instance)).toEqual([]);
+        expect(toast.warn).not.toHaveBeenCalled();
+    });
+
+    it('marks the job as cancelled and says so', () => {
+        const instance = makeInstance();
+        instance.reportProgress('scan', 'id', 'Scanning', '/a/1.mp4', 0, 10);
+        instance.reportCancelled('scan', 'id', 'Scanning Cancelled');
+        expect(jobs(instance).at(-1)).toMatchObject({ id: 'id', state: 'cancelled', title: 'Scanning Cancelled' });
+        expect(toast.warn).toHaveBeenCalledWith('Scanning Cancelled');
+    });
 });

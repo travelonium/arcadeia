@@ -31,6 +31,7 @@ import {
 } from 'redux-persist';
 import { thunk } from 'redux-thunk'
 import uiReducer from './features/ui/slice';
+import activityReducer from './features/activity/slice';
 import storage from 'redux-persist/lib/storage';
 import searchReducer from './features/search/slice';
 import uiInitialState from './features/ui/initialState';
@@ -40,8 +41,9 @@ import searchInitialState from './features/search/initialState';
 
 const persistConfig = {
     key: 'root',
-    blacklist: ['search', 'settings'],
-    version: 8,
+    // the jobs of the activity panel are only meaningful while the page that reported them is open
+    blacklist: ['search', 'settings', 'activity'],
+    version: 9,
     storage,
     migrate: createMigrate({
         2: (state) => {
@@ -136,6 +138,15 @@ const persistConfig = {
                     }
                 }
             };
+        },
+        9: (state) => {
+            return {
+                ...state,
+                ui: {
+                    ...state.ui,
+                    player: state?.ui?.player ?? uiInitialState.player,
+                }
+            };
         }
     }, { debug: false })
 };
@@ -159,6 +170,7 @@ const persistedReducer = persistReducer(persistConfig, combineReducers({
     ui: uiReducer,
     search: persistReducer(searchPersistConfig, searchReducer),
     settings: settingsReducer,
+    activity: activityReducer,
 }));
 
 export const store = configureStore({

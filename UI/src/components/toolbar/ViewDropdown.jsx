@@ -68,7 +68,7 @@ export class ViewDropdown extends Component {
 
     render() {
         const disabled = this.props.disabled ?? false;
-        const icon = (this.props.value === "card") ? "bi-person-vcard" : "bi-card-image";
+        const icon = (this.props.value === "card") ? "bi-view-list" : "bi-grid-3x3-gap";
         return (
             <Dropdown className={cx("view-dropdown d-inline", this.props.className, this.props.overridden ? "overridden" : "")} autoClose="outside" onSelect={this.onSelect.bind(this)} onToggle={this.onToggle.bind(this)}>
                 <OverlayTrigger key={this.props.name} placement="bottom" overlay={
@@ -76,6 +76,7 @@ export class ViewDropdown extends Component {
                 }>
                     <Dropdown.Toggle id="dropdown-autoclose-outside" className={cx(this.props.className, "border-0 shadow-none")} variant="outline-secondary" disabled={disabled}>
                         <i className={cx("icon bi set", icon, this.props.name)}></i>
+                        {(this.state.views[this.props.value]) ? <span className="label d-none d-lg-inline">{this.state.views[this.props.value]}</span> : <></>}
                     </Dropdown.Toggle>
                 </OverlayTrigger>
                 <Dropdown.Menu className="position-absolute">
@@ -84,7 +85,7 @@ export class ViewDropdown extends Component {
                         return (
                             <Dropdown.Item key={view} eventKey={view} href="#" active={this.props.value === view}>
                                 <span className="d-flex align-items-center">
-                                    <i className={cx("bi pe-3", (view === "card") ? "bi-person-vcard" : "bi-card-image")}></i>{this.state.views[view]}{(this.props.value === view) ? <i className={cx("icon bi bi-check ms-auto set")}></i> : <></>}
+                                    <i className={cx("bi pe-3", (view === "card") ? "bi-view-list" : "bi-grid-3x3-gap")}></i>{this.state.views[view]}{(this.props.value === view) ? <i className={cx("icon bi bi-check ms-auto set")}></i> : <></>}
                                 </span>
                             </Dropdown.Item>
                         )

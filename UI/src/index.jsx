@@ -23,7 +23,7 @@ import React from 'react';
 import { Provider } from 'react-redux';
 import { store, persistor } from './store';
 import { createRoot } from 'react-dom/client';
-import { ToastContainer } from 'react-toastify';
+import { ToastContainer, Slide } from 'react-toastify';
 import { BrowserRouter } from 'react-router';
 import { registerSW } from "virtual:pwa-register";
 import { PersistGate } from 'redux-persist/integration/react';
@@ -102,6 +102,6 @@ root.render(
                 </React.StrictMode>
             </PersistGate>
         </Provider>
-        <ToastContainer stacked position="bottom-right" theme="colored" />
+        <ToastContainer position="bottom-center" limit={3} autoClose={4000} transition={Slide} closeButton={false} hideProgressBar newestOnTop />
     </BrowserRouter>
 );

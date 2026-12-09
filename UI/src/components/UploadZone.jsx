@@ -25,7 +25,6 @@ import { Component } from 'react';
 import { connect } from "react-redux";
 import { toast } from 'react-toastify';
 import Badge from 'react-bootstrap/Badge';
-import ProgressToast from './ProgressToast';
 import { extract, withRouter, encodePath } from '../utils';
 import { Container, Row, Col } from 'react-bootstrap';
 import { selectAll, selectActive, selectQueued, selectSucceeded, selectFailed } from '../features/ui/selectors';
@@ -37,7 +36,6 @@ export class UploadZone extends Component {
 
     constructor(props) {
         super(props);
-        this.toasts = {};
         this.uploadTimeout = null;
         this.state = {
             dragging: false,
@@ -182,13 +180,6 @@ export class UploadZone extends Component {
         );
     }
 
-    dismissToasts() {
-        Object.keys(this.toasts).forEach((key) => {
-            toast.dismiss(this.toasts[key]);
-            delete this.toasts[key];
-        });
-    }
-
     upload(items = null, defer = false) {
         if (defer) {
             if (this.uploadTimeout !== null) clearTimeout(this.uploadTimeout);
@@ -299,7 +290,6 @@ export class UploadZone extends Component {
     uploadFile(file, key, path) {
         const fileName = file.name;
         const index = this.started.length;
-        const theme = (this.props.ui.theme === 'dark') ? 'dark' : 'light';
         let data = new FormData();
         data.append('files', file, pb.join(path, file.name));
         this.props.dispatch(updateUpload({
@@ -309,7 +299,7 @@ export class UploadZone extends Component {
                 path: path
             }
         }));
-        this.onUploadProgress(key, index, "Uploading...", file.name, 0.0, undefined, theme, <div className="Toastify__spinner" />);
+        this.onUploadProgress(key, index, "Uploading...", file.name, 0.0);
         let subtitle = file.name;
         let config = {
             headers: {
@@ -318,11 +308,11 @@ export class UploadZone extends Component {
             validateStatus: (status) => {
                 return (status === 200);
             },
-            onUploadProgress: this.onUploadFileProgress.bind(this, key, index, "Uploading...", subtitle, undefined, theme, undefined),
+            onUploadProgress: this.onUploadFileProgress.bind(this, key, index, "Uploading...", subtitle),
         };
         const onShowUploadProgress = (item, fullPath, progress) => {
             if (item === key) {
-                this.onUploadFileProgress(key, index, "Processing...", pb.basename(fullPath), undefined, theme, undefined, progress)
+                this.onUploadFileProgress(key, index, "Processing...", pb.basename(fullPath), progress)
             };
         };
         this.props.signalRConnection?.on("ShowUploadProgress", onShowUploadProgress.bind(this));
@@ -332,7 +322,7 @@ export class UploadZone extends Component {
         axios.post(target.toString(), data, config)
         .then((response) => {
             subtitle = extract(file.name, response, 'data', 0, 'name');
-            this.onUploadFileProgress(key, index, "Upload Complete", subtitle, 'success', null, null, 1.0);
+            this.onUploadFileProgress(key, index, "Upload Complete", subtitle, 1.0);
             // set the successfully uploaded item's state to 'succeeded'
             this.props.dispatch(switchUploadState({ key: key, to: 'succeeded' }));
             // reload the grid items if the uploaded file's path is the current path or is in a subdirectory of the current path
@@ -354,7 +344,7 @@ export class UploadZone extends Component {
             } else {
                 // well, something else must've happened
             }
-            this.onUploadFileProgress(key, null, message, subtitle, 'error', null, null, null);
+            this.onUploadFileProgress(key, null, message, subtitle, null);
             // set the failed upload item's state to 'failed'
             this.props.dispatch(switchUploadState({ key: key, to: 'failed' }));
             // process any remaining queued items
@@ -369,7 +359,6 @@ export class UploadZone extends Component {
 
     uploadUrl(url, key, path) {
         const index = this.started.length;
-        let theme = (this.props.ui.theme === 'dark') ? 'dark' : 'light';
         this.props.dispatch(updateUpload({
             key: key,
             value: {
@@ -377,15 +366,13 @@ export class UploadZone extends Component {
                 path: path
             }
         }));
-        this.onUploadProgress(key, index, "Resolving...", url, 0.0, undefined, theme, <div className="Toastify__spinner" />);
+        this.onUploadProgress(key, index, "Resolving...", url, 0.0);
         let title;
         // eslint-disable-next-line
         let result;
         let fileName;
         let subtitle = url;
         let progress = null;
-        let type = undefined;
-        let icon = undefined;
         const target = new URL("/api/library/upload", window.location.origin);
         target.searchParams.set('overwrite', this.props.ui.uploads.overwrite);
         target.searchParams.set('duplicate', this.props.ui.uploads.duplicate);
@@ -399,7 +386,7 @@ export class UploadZone extends Component {
                 if (done) {
                     progress = 1.0;
                     title = "Upload Complete";
-                    this.onUploadProgress(key, index, title, subtitle, progress, type, theme, icon);
+                    this.onUploadProgress(key, index, title, subtitle, progress);
                     // set the successfully uploaded item's state to 'succeeded'
                     this.props.dispatch(switchUploadState({ key: key, to: 'succeeded' }));
                     // reload the grid items if the uploaded file's path is the current path or is in a subdirectory of the current path
@@ -440,10 +427,7 @@ export class UploadZone extends Component {
                                 progress = parseFloat(v);
                             }
                         } else if (k === 'Result') {
-                            icon = null;
-                            theme = null;
                             progress = 1.0;
-                            type =  'success';
                             title = "Complete";
                             result = JSON.parse(v);
                             show = false;
@@ -460,8 +444,8 @@ export class UploadZone extends Component {
                             // reject the promise to propagate the error
                             return Promise.reject(new Error(v));
                         }
-                        // Update the toast
-                        if (show) this.onUploadProgress(key, index, title, subtitle, progress, type, theme, icon);
+                        // update the progress
+                        if (show) this.onUploadProgress(key, index, title, subtitle, progress);
                     }
                 };
                 return reader.read().then(process);
@@ -471,7 +455,7 @@ export class UploadZone extends Component {
         .catch(error => {
             console.error(error);
             title = error.message;
-            this.onUploadProgress(key, null, title, subtitle, null, 'error', null);
+            this.onUploadProgress(key, null, title, subtitle, null);
             // set the failed upload item's state to 'failed'
             this.props.dispatch(switchUploadState({ key: key, to: 'failed' }));
             // process any remaining queued items
@@ -588,7 +572,7 @@ export class UploadZone extends Component {
         });
     }
 
-    onUploadFileProgress(key, index, title, subtitle, type, theme, icon, progressEvent) {
+    onUploadFileProgress(key, index, title, subtitle, progressEvent) {
         let progress = 0.0;
         if (typeof progressEvent === 'object' && progressEvent !== null) {
             if (progressEvent.progress === 1.0) {
@@ -600,35 +584,13 @@ export class UploadZone extends Component {
         } else {
             progress = progressEvent;
         }
-        this.onUploadProgress(key, index, title, subtitle, progress, type, theme, icon);
+        this.onUploadProgress(key, index, title, subtitle, progress);
     }
 
-    onUploadProgress(key, index, title, subtitle, progress, type, theme, icon) {
-        // only create or update the toast if the Uploads dialog is not open
-        if (!this.props.uploads?.current?.open) {
-            const toastId = this.toasts[key];
-            const creating = !toastId || !toast.isActive(toastId);
-            const prefix = index != null ? `[${index} / ${this.all.length}] ` : "";
-            const options = {
-                onClose: (reason) => delete this.toasts[key],
-                autoClose: progress === 0.0 ? false : null,
-                progress: progress !== 1.0 ? progress : null,
-                // a toast recreated mid-upload, e.g. after the Uploads dialog was closed, should show
-                // the spinner like the original one did rather than the default type icon
-                ...((icon !== undefined) ? { icon } : (creating && type === undefined) && { icon: <div className="Toastify__spinner" /> }),
-                ...(type !== undefined && { type }),
-                ...(theme !== undefined && { theme }),
-                ...(toastId !== undefined && { render: <ProgressToast title={`${prefix}${title}`} subtitle={subtitle} /> }),
-                // once the toast turns green (upload complete), clicking it scrolls the grid
-                // to the item instead of relying on it having been auto-scrolled to
-                ...(type === 'success' && { onClick: () => this.props.onUploadClick?.(subtitle) }),
-            };
-            if (creating) {
-                this.toasts[key] = toast.info(<ProgressToast title={`${prefix}${title}`} subtitle={subtitle} />, options);
-            } else {
-                toast.update(toastId, options);
-            }
-        }
+    /**
+     * Record the progress of an upload, which the activity panel and the Uploads dialog show.
+     */
+    onUploadProgress(key, index, title, subtitle, progress) {
         this.props.dispatch(updateUpload({
             key: key,
             progress: progress,

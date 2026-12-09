@@ -19,7 +19,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { uiSlice, queueUpload, pauseUploads, removeUploads, updateUpload, switchUploadState } from './slice';
+import { uiSlice, setPlayerSound, queueUpload, pauseUploads, removeUploads, updateUpload, switchUploadState } from './slice';
 
 const reducer = uiSlice.reducer;
 
@@ -193,5 +193,22 @@ describe('switchUploadState – status', () => {
         const item = { ...makeItem(URL, PATH_A, 'active'), status: 'Upload Complete' };
         const next = reducer(makeState([item]), switchUploadState({ key: item.key, to: 'succeeded' }));
         expect(next.uploads.items[0].status).toBe('Upload Complete');
+    });
+});
+
+describe('setPlayerSound', () => {
+    it('remembers the volume and whether the sound is muted', () => {
+        const state = reducer({ player: { volume: 1, muted: false } }, setPlayerSound({ volume: 0.35, muted: true }));
+        expect(state.player).toEqual({ volume: 0.35, muted: true });
+    });
+
+    it('keeps what was remembered of what makes no sense', () => {
+        const state = reducer({ player: { volume: 0.5, muted: true } }, setPlayerSound({ volume: 7, muted: 'yes' }));
+        expect(state.player).toEqual({ volume: 0.5, muted: true });
+    });
+
+    it('starts from the defaults for a state saved before there was any', () => {
+        const state = reducer({}, setPlayerSound({ muted: true }));
+        expect(state.player).toEqual({ volume: 1, muted: true });
     });
 });

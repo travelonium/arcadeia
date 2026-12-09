@@ -107,30 +107,57 @@ deploy:demo:
 
 deploy:production:
   image: $CI_REGISTRY/dockerhub/ubuntu:latest
+  # the image is built by deploy:latest on master and by deploy:test on the other branches
   needs:
     - job: deploy:latest
       artifacts: false
+      optional: true
+    - job: deploy:test
+      artifacts: false
+      optional: true
   stage: deploy
+  environment:
+    name: production
   script:
+    # log in, upload the new files aside and pull the images before anything is stopped, so that a failure up to
+    # there, e.g. an unreachable registry, leaves the running application as it is
     - |
       ssh -T $SSH_USER@$PRODUCTION_SERVER "
-        mkdir -p \"$PRODUCTION_SERVER_DEPLOY_PATH\"; \
-        cd \"$PRODUCTION_SERVER_DEPLOY_PATH\"; \
-        ./stop || true; \
-        find . -maxdepth 1 ! -name 'appsettings.*' ! -name '.*' ! -name '.' ! -name '..' -exec rm -rf {} +; \
+        set -e;
+        mkdir -p \"$PRODUCTION_SERVER_DEPLOY_PATH\";
+        cd \"$PRODUCTION_SERVER_DEPLOY_PATH\";
+        rm -rf .release;
+        mkdir .release;
         echo \"$PRODUCTION_SERVER_REGISTRY_PASSWORD\" | docker login \"$CI_REGISTRY\" -u \"$PRODUCTION_SERVER_REGISTRY_USER\" --password-stdin;
       "
-    - scp -r Apache docker-compose*.* start stop restart logs exec $SSH_USER@$PRODUCTION_SERVER:$PRODUCTION_SERVER_DEPLOY_PATH/
+    - scp -r Apache docker-compose*.* start stop restart logs exec $SSH_USER@$PRODUCTION_SERVER:$PRODUCTION_SERVER_DEPLOY_PATH/.release/
     - |
       ssh -T $SSH_USER@$PRODUCTION_SERVER "
+        set -e;
         cd \"$PRODUCTION_SERVER_DEPLOY_PATH\";
-        chown -R \"$PRODUCTION_SERVER_DEPLOY_OWNER\" .; \
-        ./start production;
+        CONTAINER_TAG=\"$CONTAINER_TAG\" docker compose --project-directory . -f .release/docker-compose.yml -f .release/docker-compose-production.yml pull;
+        ./stop || true;
+        find . -maxdepth 1 ! -name 'appsettings.*' ! -name '.*' ! -name '.' ! -name '..' -exec rm -rf {} +;
+        mv .release/* .;
+        rm -rf .release;
+        chown -R \"$PRODUCTION_SERVER_DEPLOY_OWNER\" .;
+        CONTAINER_TAG=\"$CONTAINER_TAG\" ./start production;
       "
   tags:
     - linux
-  only:
-    - master
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    # master is deployed as soon as its image is built
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      variables:
+        CONTAINER_TAG: latest
+    # any other branch is deployed only when the job is started by hand, with the image built for that branch
+    - if: $CI_COMMIT_BRANCH
+      when: manual
+      allow_failure: true
+      variables:
+        CONTAINER_TAG: $CI_COMMIT_REF_SLUG
 
 test:backend:
   image: $CI_REGISTRY/dockerhub/dotnet-core-build:latest
@@ -182,6 +209,11 @@ deploy:test:
   extends:
     - .deploy-test
     - .deploy-artifacts
+  variables:
+    # The test tag is shared by every branch, so the last one built wins. The template expands this
+    # unquoted after the image name, which lets it carry a second tag named after the branch for the
+    # same build, the one deploy:production pulls when a branch is deployed.
+    CONTAINER_TEST_SUFFIX: "test -t $CI_REGISTRY_IMAGE:$CI_COMMIT_REF_SLUG"
 
 deploy:latest:
   extends:

@@ -45,6 +45,16 @@ export const uiSlice = createSlice({
             document.documentElement.setAttribute('data-bs-theme', theme);
             state.theme = theme;
         },
+        setPlayerSound: (state, action) => {
+            const { volume, muted } = action.payload ?? {};
+            const player = state.player ?? initialState.player;
+            state.player = {
+                ...player,
+                // whatever makes no sense leaves what was remembered as it is
+                volume: (Number.isFinite(volume) && (volume >= 0) && (volume <= 1)) ? volume : player.volume,
+                muted: (typeof muted === 'boolean') ? muted : player.muted,
+            };
+        },
         setScrollPosition: (state, action) => {
             const { path, index } = action.payload;
             if (index) {
@@ -296,6 +306,7 @@ export const {
     setView,
     resetView,
     setTheme,
+    setPlayerSound,
     setScrollPosition,
     queueUpload,
     startUpload,

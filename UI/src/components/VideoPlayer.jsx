@@ -38,63 +38,89 @@ export class VideoPlayer extends React.Component {
     componentDidMount() {
         this.attempt = 0;
         if (!this.player) {
-            const options = this.props.options;
+            const sound = this.sound;
             const sources = this.sources(this.props.sources);
-            options.sources = sources;
+            // start muted when it was left so, or the sound would be heard until the player is ready
+            const options = { ...this.props.options, sources, ...((sound.muted != null) && { muted: sound.muted }) };
             const videoElement = document.createElement('video-js');
             videoElement.classList.add('vjs-big-play-centered');
             if (this.videoJsContainer.current) {
                 this.videoJsContainer.current.appendChild(videoElement);
                 this.player = videojs(videoElement, options, this.onPlayerReady.bind(this));
+                if (sound.volume != null) this.player.volume(sound.volume);
+                // only once the remembered sound is in place, or the defaults of the player would replace it
+                this.player.ready(() => this.player.on('volumechange', this.onPlayerVolumeChange.bind(this)));
                 this.player.abLoop();
                 this.player.on('loadstart', this.onPlayerLoadStart.bind(this));
                 this.player.on('loadeddata', this.onPlayerLoadedData.bind(this));
                 this.player.on('error', this.onPlayerError.bind(this));
                 if (this.props.sources.length === 1) {
-                    let source = this.props.sources[0];
-                    this.player.vttThumbnails({
-                        src: window.location.origin + "/api/thumbnails/" + source.id + "/sprite.vtt",
-                        showTimestamp: false,
-                    });
                     this.player.hlsQualitySelector({
                         vjsIconClass: "vjs-icon-cog",
                         displayCurrentQuality: false,
                     });
-                    // unlike vttThumbnails/hlsQualitySelector above, addRemoteTextTrack needs the
-                    // tech to be attached, which isn't guaranteed immediately after construction -
-                    // called too early it silently no-ops, so it must wait for the player to be ready.
-                    this.player.ready(() => {
-                        let embedded = [];
-                        try {
-                            embedded = source.subtitles ? JSON.parse(source.subtitles) : [];
-                        } catch {
-                            embedded = [];
-                        }
-                        if (embedded.length > 0) {
-                            // the video has its own subtitle streams - use those instead of a
-                            // whisper transcript, one track per embedded stream/language.
-                            embedded.forEach((subtitle) => {
-                                this.player.addRemoteTextTrack({
-                                    kind: "subtitles",
-                                    src: window.location.origin + "/api/preview/video/" + source.id + "/subtitles/" + subtitle.Index + ".vtt",
-                                    srclang: subtitle.Language || "und",
-                                    label: subtitle.Language ? subtitle.Language.toUpperCase() : "Subtitles",
-                                    default: false,
-                                }, false);
-                            });
-                        } else {
-                            this.player.addRemoteTextTrack({
-                                kind: "subtitles",
-                                src: window.location.origin + "/api/preview/video/" + source.id + "/subtitles.vtt",
-                                srclang: source.transcriptLanguage || "en",
-                                label: "Transcript",
-                                default: false,
-                            }, false);
-                        }
-                    });
                 }
+                this.attach();
             }
         }
+    }
+
+    /**
+     * Point what accompanies the video, i.e. the thumbnails of the progress bar and the subtitles, at
+     * the current source. Called again when the source changes so they don't stay those of the previous one.
+     */
+    attach() {
+        if (this.props.sources.length !== 1) return;
+        const source = this.props.sources[0];
+        const thumbnails = window.location.origin + "/api/thumbnails/" + source.id + "/sprite.vtt";
+        if (typeof this.player.vttThumbnails?.src === 'function') {
+            // the plugin has already been initialized for a previous source
+            this.player.vttThumbnails.src(thumbnails);
+        } else {
+            this.player.vttThumbnails({
+                src: thumbnails,
+                showTimestamp: false,
+            });
+        }
+        // unlike vttThumbnails/hlsQualitySelector, addRemoteTextTrack needs the tech to be attached,
+        // which isn't guaranteed immediately after construction - called too early it silently
+        // no-ops, so it must wait for the player to be ready.
+        this.player.ready(() => {
+            // the source may have changed again while waiting
+            if (this.props.sources[0] !== source) return;
+            // drop the subtitles of the previous source
+            const tracks = this.player.remoteTextTracks();
+            for (let index = (tracks?.length ?? 0) - 1; index >= 0; index--) {
+                this.player.removeRemoteTextTrack(tracks[index]);
+            }
+            let embedded = [];
+            try {
+                embedded = source.subtitles ? JSON.parse(source.subtitles) : [];
+            } catch {
+                embedded = [];
+            }
+            if (embedded.length > 0) {
+                // the video has its own subtitle streams - use those instead of a
+                // whisper transcript, one track per embedded stream/language.
+                embedded.forEach((subtitle) => {
+                    this.player.addRemoteTextTrack({
+                        kind: "subtitles",
+                        src: window.location.origin + "/api/preview/video/" + source.id + "/subtitles/" + subtitle.Index + ".vtt",
+                        srclang: subtitle.Language || "und",
+                        label: subtitle.Language ? subtitle.Language.toUpperCase() : "Subtitles",
+                        default: false,
+                    }, false);
+                });
+            } else {
+                this.player.addRemoteTextTrack({
+                    kind: "subtitles",
+                    src: window.location.origin + "/api/preview/video/" + source.id + "/subtitles.vtt",
+                    srclang: source.transcriptLanguage || "en",
+                    label: "Transcript",
+                    default: false,
+                }, false);
+            }
+        });
     }
 
     // destroy player on unmount
@@ -112,8 +138,32 @@ export class VideoPlayer extends React.Component {
                 if (currentIndex >= this.props.sources.length) return true;
                 return (previousValue | (extract(null, currentValue, "fullPath") !== extract(null, this.props.sources, currentIndex, "fullPath")))
             }, false)
-            if (reload) this.reload();
+            if (reload) {
+                // the attempts count the retries of a source that fails to play, a new one starts over
+                this.attempt = 0;
+                this.reload();
+                this.attach();
+            }
         }
+    }
+
+    /**
+     * The volume and whether the sound was muted when a player was last used, if any.
+     */
+    get sound() {
+        const { volume, muted } = this.props.sound ?? {};
+        return {
+            volume: (Number.isFinite(volume) && (volume >= 0) && (volume <= 1)) ? volume : null,
+            muted: (typeof muted === 'boolean') ? muted : null,
+        };
+    }
+
+    onPlayerVolumeChange() {
+        const sound = { volume: this.player.volume(), muted: this.player.muted() };
+        // the store hears of a change only, as dragging the volume reports the same one over and over
+        if (isEqual(sound, this.reported ?? this.sound)) return;
+        this.reported = sound;
+        this.props.onSoundChange?.(sound);
     }
 
     onPlayerReady() { }

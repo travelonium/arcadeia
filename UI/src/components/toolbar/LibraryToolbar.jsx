@@ -1,0 +1,132 @@
+/*
+ *  Copyright © 2024 Travelonium AB
+ *
+ *  This file is part of Arcadeia.
+ *
+ *  Arcadeia is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU Affero General Public License as published
+ *  by the Free Software Foundation, either version 3 of the License, or
+ *  (at your option) any later version.
+ *
+ *  Arcadeia is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ *  GNU Affero General Public License for more details.
+ *
+ *  You should have received a copy of the GNU Affero General Public License
+ *  along with Arcadeia. If not, see <https://www.gnu.org/licenses/>.
+ *
+ */
+
+import cx from 'classnames';
+import { Button } from './Button';
+import { ViewDropdown } from './ViewDropdown';
+import { SortDropdown } from './SortDropdown';
+import Dropdown from 'react-bootstrap/Dropdown';
+import { getFlag, setFlag } from '../../utils';
+import { useDispatch, useSelector } from 'react-redux';
+import { useLocation, useSearchParams } from 'react-router';
+import { setView, resetView } from '../../features/ui/slice';
+import { setSort, resetSort } from '../../features/search/slice';
+
+// what the Select menu offers, the predicates are handed to the library as they are
+const selections = [
+    { key: "all", label: "All", icon: "bi-check2-all", predicate: () => true },
+    { key: "none", label: "None", icon: "bi-x-lg", predicate: () => false },
+    { key: "videos", label: "Videos", icon: "bi-film", predicate: (item) => item.type === 'Video' },
+    { key: "photos", label: "Photos", icon: "bi-image", predicate: (item) => item.type === 'Photo' },
+    { key: "duplicates", label: "Duplicates", icon: "bi-files", predicate: 'duplicates' },
+];
+
+function Chip({ icon, label, title, active, onClick }) {
+    return (
+        <button type="button" className={cx("chip", { active })} title={title} aria-pressed={active} onClick={onClick}>
+            <i className={cx("bi", icon)} />
+            <span>{label}</span>
+        </button>
+    );
+}
+
+/**
+ * The controls that act on the folder being shown: what it is filtered by, how it is sorted and
+ * shown, and the actions that apply to it. The filters live in the URL so they survive a reload.
+ */
+export default function LibraryToolbar({ library }) {
+    const dispatch = useDispatch();
+    const location = useLocation();
+    const views = useSelector((state) => state.ui.view);
+    const sorts = useSelector((state) => state.search.sort);
+    const [searchParams, setSearchParams] = useSearchParams();
+
+    // the sort and the view are remembered for each folder, and once for all the search results
+    let path = null;
+    try {
+        path = decodeURI(location.pathname ?? '').match(/(.*\/)(.*)?/)?.[1] ?? null;
+    } catch (error) {
+        console.error('Error decoding the URI:', error);
+    }
+    if (searchParams.get('query')) path = "search";
+
+    const view = views[path] ?? views.default;
+    const sort = sorts[path] ?? sorts;
+    const recursive = searchParams.get("recursive") === "true";
+    const duplicates = searchParams.get("duplicates") === "true";
+    const favorite = getFlag(parseInt(searchParams.get("flags") ?? 0), parseInt(searchParams.get("values") ?? 0), 1) ?? false;
+
+    function toggle(name, value) {
+        setSearchParams((params) => {
+            if (value) {
+                params.set(name, true);
+            } else {
+                params.delete(name);
+            }
+            return params;
+        });
+    }
+
+    function toggleFavorite() {
+        setSearchParams((params) => {
+            const [flags, values] = setFlag(params.get("flags") ?? 0, params.get("values") ?? 0, 1, !favorite);
+            if (flags) {
+                params.set("flags", flags);
+            } else {
+                params.delete("flags");
+            }
+            if (values) {
+                params.set("values", values);
+            } else {
+                params.delete("values");
+            }
+            return params;
+        });
+    }
+
+    return (
+        <div className="library-toolbar toolbar">
+            <div className="chips">
+                <Chip icon={favorite ? "bi-star-fill" : "bi-star"} label="Favorites" title="Only show the favorites" active={favorite} onClick={toggleFavorite} />
+                <Chip icon="bi-files" label="Duplicates" title="Only show the files that have duplicates" active={duplicates} onClick={() => toggle("duplicates", !duplicates)} />
+                <Chip icon="bi-diagram-3" label="Subfolders" title="Include everything in the subfolders" active={recursive} onClick={() => toggle("recursive", !recursive)} />
+            </div>
+            <span className="divider" />
+            <SortDropdown name="sort" tooltip="Sort" label="Sort" value={sort} overridden={path in sorts} onChange={(value) => dispatch(setSort({ path, ...value }))} onReset={() => dispatch(resetSort({ path }))} />
+            <ViewDropdown name="view" tooltip="View" value={view} overridden={path in views} onChange={(value) => dispatch(setView({ path, value }))} onReset={() => dispatch(resetView({ path }))} />
+            <Dropdown className="selection-menu d-inline" align="end" onSelect={(key) => library.current?.onSelect(selections.find((selection) => selection.key === key)?.predicate)}>
+                <Dropdown.Toggle id="dropdown-selection" className="border-0 shadow-none" variant="outline-secondary" title="Select">
+                    <i className="icon bi bi-check2-circle"></i>
+                </Dropdown.Toggle>
+                <Dropdown.Menu>
+                    <Dropdown.Header>Select</Dropdown.Header>
+                {
+                    selections.map((selection) => (
+                        <Dropdown.Item key={selection.key} eventKey={selection.key} active={false}>
+                            <span className="d-flex align-items-center"><i className={cx("bi pe-3", selection.icon)}></i>{selection.label}</span>
+                        </Dropdown.Item>
+                    ))
+                }
+                </Dropdown.Menu>
+            </Dropdown>
+            <Button name="new-folder" icon="bi-folder-plus" tooltip="New Folder" onClick={() => library.current?.createFolder()} />
+        </div>
+    );
+}

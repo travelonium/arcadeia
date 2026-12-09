@@ -27,6 +27,7 @@ import { VideoPlayer } from './VideoPlayer';
 import { PhotoViewer } from './PhotoViewer';
 import { EditableText } from './EditableText';
 import { extract, clone, withRouter } from '../utils';
+import { setPlayerSound } from '../features/ui/slice';
 
 class MediaViewer extends Component {
 
@@ -135,7 +136,7 @@ class MediaViewer extends Component {
             case "Photo":
                 return <PhotoViewer ref={this.photoViewer} options={this.state.viewerJsOptions} sources={this.state.sources} />
             case "Video":
-                return <VideoPlayer ref={this.videoPlayer} options={this.state.videoJsOptions} sources={this.state.sources} />
+                return <VideoPlayer ref={this.videoPlayer} options={this.state.videoJsOptions} sources={this.state.sources} sound={this.props.sound} onSoundChange={this.props.setPlayerSound} />
             default:
                 return <></>;
         }
@@ -213,9 +214,10 @@ class MediaViewer extends Component {
 const mapStateToProps = (state) => ({
     search: {
         query: state.search.query,
-    }
+    },
+    sound: state.ui.player,
 });
 
-export default connect(mapStateToProps, null, null, { forwardRef: true })(
+export default connect(mapStateToProps, { setPlayerSound }, null, { forwardRef: true })(
     withRouter(MediaViewer)
 );

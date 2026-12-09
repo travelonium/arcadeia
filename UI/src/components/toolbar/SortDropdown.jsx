@@ -96,6 +96,7 @@ export class SortDropdown extends Component {
                 }>
                     <Dropdown.Toggle id="dropdown-autoclose-outside" className={cx(this.props.className, "border-0 shadow-none")} variant="outline-secondary" disabled={disabled}>
                         <i className={cx("icon bi", icon, this.props.name, set)}></i>
+                        {(this.props.label) ? <span className="label d-none d-lg-inline">{this.props.label}</span> : <></>}
                     </Dropdown.Toggle>
                 </OverlayTrigger>
                 <Dropdown.Menu className="position-absolute">

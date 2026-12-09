@@ -18,7 +18,11 @@ if [[ "$1" == "--help" || "$1" == "-h" ]]; then
 fi
 
 if [ -f ".env" ]; then
+  # the variables already set in the environment take precedence over those of the .env file
+  ENVIRONMENT="$(export -p)"
   source ".env"
+  eval "$ENVIRONMENT"
+  unset ENVIRONMENT
 fi
 
 docker compose down $@

@@ -25,13 +25,14 @@ import Col from 'react-bootstrap/Col';
 import UploadZone from './UploadZone';
 import { connect } from "react-redux";
 import { toast } from 'react-toastify';
-import ProgressToast from './ProgressToast';
+import { reportJob } from '../features/activity/slice';
 import MediaViewer from './MediaViewer';
 import Uploads from './toolbar/Uploads';
-import Selection from './toolbar/Selection';
+import LibraryToolbar from './toolbar/LibraryToolbar';
 import update from 'immutability-helper';
 import React, { Component } from 'react';
 import { isEqual, isEmpty } from 'lodash';
+import Modal from 'react-bootstrap/Modal';
 import Button from 'react-bootstrap/Button';
 import MediaContainer from './MediaContainer';
 import Container from 'react-bootstrap/Container';
@@ -51,6 +52,10 @@ const FIELDS = "id,name,type,parent,parentType,parents,description,path,fullPath
 import { setScrollPosition } from '../features/ui/slice';
 import { clone, extract, size, querify, withRouter, isEqualExcluding, differenceWith, getFlag, encodePath } from '../utils';
 
+// how long after the items arrive their tiles are still staggered, and over how many steps at most
+const ENTRANCE_WINDOW = 600;
+const ENTRANCE_STEPS = 12;
+
 export class Library extends Component {
 
     static displayName = Library.name;
@@ -64,7 +69,12 @@ export class Library extends Component {
         this.mediaContainers = {};  // stores the refs to MediaContainers with keys corresponding to indexes
         this.selected = new Set();  // stores the IDs of selected MediaContainers
         this.grid = React.createRef();
-        this.selection = React.createRef();
+        this.cell = this.cell.bind(this);
+        // bound once so that the very same listener that was installed can be removed
+        this.onKeyDown = this.onKeyDown.bind(this);
+        this.anchor = null;         // the index of the last individually selected MediaContainer, where a range starts from
+        this.entered = 0;           // when the items of the displayed folder or search arrived, for the entrance of their tiles
+        this.displayed = null;      // the folder or search the items of which are displayed
         this.uploads = React.createRef();
         this.uploadZone = React.createRef();
         this.gridWrapper = React.createRef();
@@ -76,6 +86,7 @@ export class Library extends Component {
         this.state = {
             loading: false,
             status: "",
+            confirming: false,  // indicates that the deletion of the selected items is awaiting a confirmation
             items: null,    // a null value indicates that no search has yet been performed
             options: {
                 videoPlayer: {
@@ -136,7 +147,7 @@ export class Library extends Component {
     componentDidMount() {
         console.debug("componentDidMount()");
         // install the event handler for keydown keyboard events
-        document.addEventListener('keydown', this.onKeyDown.bind(this));
+        document.addEventListener('keydown', this.onKeyDown);
         // perform a refresh on load
         this.refresh((succeeded) => {
             const name = this.name;
@@ -152,7 +163,7 @@ export class Library extends Component {
     componentWillUnmount() {
         console.debug("componentWillUnmount()");
         // remove the installed event handler
-        document.removeEventListener('keydown', this.onKeyDown.bind(this));
+        document.removeEventListener('keydown', this.onKeyDown);
     }
 
     shouldComponentUpdate(nextProps, nextState) {
@@ -238,7 +249,7 @@ export class Library extends Component {
                 this.refresh();
             } else if (currentName && this.state.items != null) {
                 // the path has not changed since last update, no refresh necessary
-                const index = this.state.items.findIndex(x => x.name === currentName);
+                const index = this.indexOf(currentName);
                 if (index !== -1) {
                     this.view(this.state.items[index], index);
                 }
@@ -396,27 +407,15 @@ export class Library extends Component {
             const succeeded = [];
             const total = items.length;
 
-            const toastId = toast.info(
-                <ProgressToast title="Deleting..." subtitle="" />,
-                {
-                    icon: <div className="Toastify__spinner" />,
-                    autoClose: false,
-                    closeButton: false,
-                    draggable: false,
-                }
-            );
+            // the progress is shown in the activity panel
+            const job = { id: `delete-${Date.now()}`, kind: 'delete', title: `Deleting ${total} ${(total === 1) ? "Item" : "Items"}` };
+            this.props.dispatch(reportJob({ ...job, detail: items[0].name, progress: 0, state: 'active' }));
 
             // delete items sequentially to show progress
             const start = async () => {
                 for (const item of items) {
                     try {
-                        // update progress toast with current file
-                        const prefix = `[${completed + 1} / ${total}] `;
-                        const progress = completed / total;
-                        toast.update(toastId, {
-                            render: <ProgressToast title={`${prefix}Deleting...`} subtitle={item.name}/>,
-                            progress: progress
-                        });
+                        this.props.dispatch(reportJob({ ...job, detail: item.name, progress: completed / total }));
                         const result = await this.delete(item);
                         if (result.success) {
                             succeeded.push(item);
@@ -430,8 +429,13 @@ export class Library extends Component {
                     completed++;
                 }
 
-                // dismiss progress toast
-                toast.dismiss(toastId);
+                this.props.dispatch(reportJob({
+                    ...job,
+                    title: `Deleted ${succeeded.length} of ${total} ${(total === 1) ? "Item" : "Items"}`,
+                    detail: (failed.length > 0) ? `${failed.length} failed` : null,
+                    progress: 1,
+                    state: (failed.length > 0) ? 'failed' : 'succeeded',
+                }));
 
                 // show final result
                 if (succeeded.length > 0) {
@@ -444,6 +448,8 @@ export class Library extends Component {
                     }), () => {
                         // clear selection for deleted items
                         deleted.forEach(id => this.selected.delete(id));
+                        // the indexes have shifted, a range can't start from where it did
+                        this.anchor = null;
                         this.forceUpdate();
                     });
                 }
@@ -550,6 +556,7 @@ export class Library extends Component {
      * @param {(item) => boolean} predicate Function called for each item in this.items. Returns true to select the item, false otherwise.
      */
     select(predicate) {
+        this.anchor = null;
         this.selected.clear();
         if (this.state.items) {
             this.state.items.forEach((item) => {
@@ -569,6 +576,7 @@ export class Library extends Component {
      * 2. If all have indices or none do, the one with the oldest dateAdded
      */
     selectDuplicates() {
+        this.anchor = null;
         this.selected.clear();
         if (!this.state.items) {
             this.forceUpdate();
@@ -762,6 +770,7 @@ export class Library extends Component {
             this.items = [];
             this.mediaContainers = {};
             this.selected.clear();
+            this.anchor = null;
         }
         this.setState({
             items: [],
@@ -846,6 +855,14 @@ export class Library extends Component {
                         // within same checksum group, sort by name
                         return (a.name || '').localeCompare(b.name || '');
                     });
+                }
+
+                // the tiles make their entrance one after the other when another folder or search is
+                // displayed, but not when the one already there is refreshed
+                const displayed = this.pathname + this.props.location.search;
+                if (!more && (displayed !== this.displayed)) {
+                    this.displayed = displayed;
+                    this.entered = Date.now();
                 }
 
                 this.setState(
@@ -1086,6 +1103,25 @@ export class Library extends Component {
         this.props.navigate(url);
     }
 
+    /**
+     * Find the item the location refers to. The item being viewed is preferred when it matches,
+     * as the names alone are not unique among the results of a search or the duplicates.
+     */
+    indexOf(name) {
+        const items = this.state.items ?? [];
+        const pathname = this.pathname;
+        if (items[this.current]?.fullPath === pathname) return this.current;
+        const index = items.findIndex(x => x.fullPath === pathname);
+        return (index !== -1) ? index : items.findIndex(x => x.name === name);
+    }
+
+    /**
+     * Whether an item can be shown in the media viewer.
+     */
+    viewable(source) {
+        return (source?.type === "Photo") || (source?.type === "Video");
+    }
+
     view(source, index = 0, player = true) {
         console.debug("view()");
         this.current = index;
@@ -1095,7 +1131,12 @@ export class Library extends Component {
             this.mediaViewer.current.view([source], 0);
             if (path !== this.pathname) {
                 const url = encodePath(path) + this.props.location.search;
-                this.props.navigate(url, {state: {path: this.pathname, search: this.props.location.search}});
+                // when switching from one item to another, keep where the first one was opened from
+                // as that's where closing the viewer returns to, not the item viewed before this one
+                const origin = (this.name && this.props.location.state?.path)
+                    ? {path: this.props.location.state.path, search: this.props.location.state.search}
+                    : {path: this.name ? this.path : this.pathname, search: this.props.location.search};
+                this.props.navigate(url, {state: origin});
             }
         } else {
             switch (source.type) {
@@ -1111,24 +1152,26 @@ export class Library extends Component {
         }
     }
 
-    previous() {
+    /**
+     * View the closest item before (-1) or after (1) the one being viewed that the viewer can show.
+     */
+    step(direction) {
         if (!this.viewing || (this.current === -1)) return;
-        let index = this.current - 1;
-        if ((index >= 0) && (index < this.state.items.length)) {
-            this.current = index;
-            let source = this.state.items[index];
-            this.view(source);
+        const items = this.state.items ?? [];
+        for (let index = this.current + direction; (index >= 0) && (index < items.length); index += direction) {
+            if (this.viewable(items[index])) {
+                this.view(items[index], index);
+                return;
+            }
         }
     }
 
+    previous() {
+        this.step(-1);
+    }
+
     next() {
-        if (!this.viewing || (this.current === -1)) return;
-        let index = this.current + 1;
-        if ((index >= 0) && (index < this.state.items.length)) {
-            this.current = index;
-            let source = this.state.items[index];
-            this.view(source);
-        }
+        this.step(1);
     }
 
     files() {
@@ -1162,9 +1205,27 @@ export class Library extends Component {
         this.reload(id);
     }
 
-    showSelection() {
-        console.debug("showSelection()");
-        this.selection.current?.show();
+    /**
+     * Select or deselect a single item, or with the range set, everything between it and the last
+     * item that was selected individually.
+     * @param {*} source The MediaContainer to select or deselect.
+     * @param {number} index The index of the MediaContainer in the items.
+     * @param {boolean} range Selects everything from the last individually selected item to this one.
+     */
+    toggleSelect(source, index, range = false) {
+        const items = this.state.items ?? [];
+        if (range && (this.anchor !== null) && (this.anchor < items.length)) {
+            const [from, to] = (this.anchor < index) ? [this.anchor, index] : [index, this.anchor];
+            for (let i = from; i <= to; i++) this.selected.add(items[i].id);
+        } else {
+            if (this.selected.has(source.id)) {
+                this.selected.delete(source.id);
+            } else {
+                this.selected.add(source.id);
+            }
+            this.anchor = index;
+        }
+        this.forceUpdate();
     }
 
     onSelect(predicate) {
@@ -1183,7 +1244,6 @@ export class Library extends Component {
 
     onUploadsShow(event) {
         console.debug("onUploadsShow()");
-        this.uploadZone.current.dismissToasts();
     }
 
     onUploadsOpen(target) {
@@ -1361,16 +1421,16 @@ export class Library extends Component {
         let self = this.scrollToTopButton.current;
         let parent = self.parentElement;
         if (show) {
-            self.classList.remove("animate__fadeOutUp");
+            self.classList.remove("animate__fadeOutDown");
             parent.classList.remove("animate__fadeOut");
-            self.classList.add("animate__fadeInDown");
+            self.classList.add("animate__fadeInUp");
             parent.classList.add("animate__fadeIn");
             parent.classList.remove("pe-none");
         } else {
-            if (self.classList.contains("animate__fadeInDown")) {
-                self.classList.remove("animate__fadeInDown");
+            if (self.classList.contains("animate__fadeInUp")) {
+                self.classList.remove("animate__fadeInUp");
                 parent.classList.remove("animate__fadeIn");
-                self.classList.add("animate__fadeOutUp");
+                self.classList.add("animate__fadeOutDown");
                 parent.classList.add("animate__fadeOut");
                 parent.classList.add("pe-none");
             }
@@ -1403,9 +1463,9 @@ export class Library extends Component {
                 }
             });
         } else {
-            // only auto-scroll if the user isn't already browsing elsewhere in the grid; the
-            // toast for this upload turns green once this insert lands, and clicking it (see
-            // onUploadClick) scrolls to the item on demand regardless of scroll position
+            // only auto-scroll if the user isn't already browsing elsewhere in the grid; clicking
+            // the toast of a finished upload (see onUploadClick) scrolls to the item on demand
+            // regardless of scroll position
             this.insert(name, (succeeded, index) => {
                 if (succeeded && index != null && this.atRest) this.scrollToItem(index, true);
             });
@@ -1417,6 +1477,26 @@ export class Library extends Component {
         if (index !== -1) this.scrollToItem(index, true);
     }
 
+    /**
+     * Render a cell of the grid. It has to be the same function on every render or the grid takes it
+     * for a new component and remounts every visible MediaContainer, restarting their thumbnails.
+     */
+    cell({ columnIndex, rowIndex, style, data }) {
+        const items = this.state.items ?? [];
+        const index = (rowIndex * data.columnCount) + columnIndex;
+        const source = items[index];
+        if (source === undefined) return <div style={style}></div>;
+        this.mediaContainers[index] = React.createRef();
+        // only the tiles there when the items arrive are staggered, by how far they are from the first,
+        // the ones scrolled to later, or restored further down the grid, simply fade in
+        const entering = ((Date.now() - this.entered) < ENTRANCE_WINDOW) && this.atRest;
+        return (
+            <div className="grid-item" style={entering ? { ...style, '--i': Math.min(rowIndex + columnIndex, ENTRANCE_STEPS), '--rise': '0.75rem' } : style}>
+                <MediaContainer ref={this.mediaContainers[index]} library={this.props.forwardedRef} view={data.view} source={source} index={index} selected={this.selected.has(source.id)} onSelect={this.toggleSelect.bind(this)} onOpen={this.open.bind(this)} onView={this.view.bind(this)} onUpdate={this.update.bind(this)} />
+            </div>
+        );
+    }
+
     gridView() {
         return (
             <AutoSizer>
@@ -1425,31 +1505,16 @@ export class Library extends Component {
                 const size = (window.innerWidth > 0) ? window.innerWidth : window.screen.width;
                 const offset = (size - this.gridWrapper.current.offsetWidth) / 2;
                 const columnCount = Math.ceil(size / 400);
-                const rowHeight = (width / columnCount);
                 const columnWidth = width / columnCount;
+                const view = this.props.ui.view[this.searching ? "search" : this.path] ?? this.props.ui.view.default;
+                // the thumbnails are square, the cards a 16:9 thumbnail with the name and the details below it,
+                // which along with the padding around them are sized in rem in the stylesheet
+                const rem = parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16;
+                const rowHeight = (view === "thumbnail") ? columnWidth : Math.round(((columnWidth - (1.5 * rem)) * 9 / 16) + (6 * rem));
                 const rowCount = Math.ceil(items.length / columnCount);
                 return (
-                    <Grid ref={this.grid} className="grid" columnCount={columnCount} columnWidth={columnWidth} height={height} rowCount={rowCount} rowHeight={rowHeight} width={width + offset} onScroll={this.onScroll.bind(this)} >
-                    {
-                        ({ columnIndex, rowIndex, style }) => {
-                            let index = (rowIndex * columnCount) + columnIndex;
-                            let source = items[index];
-                            const view = this.props.ui.view[this.searching ? "search" : this.path] ?? this.props.ui.view.default;
-                            if (source !== undefined) {
-                                this.mediaContainers[index] = React.createRef();
-                                const isSelected = this.selected.has(source.id);
-                                return (
-                                    <div className="grid-item animate__animated animate__fadeIn" style={style}>
-                                        <MediaContainer ref={this.mediaContainers[index]} library={this.props.forwardedRef} view={view} source={source} index={index} selected={isSelected} onOpen={this.open.bind(this)} onView={this.view.bind(this)} onUpdate={this.update.bind(this)} />
-                                    </div>
-                                );
-                            } else {
-                                return (
-                                    <div style={style}></div>
-                                );
-                            }
-                        }
-                    }
+                    <Grid ref={this.grid} className="grid" columnCount={columnCount} columnWidth={columnWidth} height={height} rowCount={rowCount} rowHeight={rowHeight} width={width + offset} itemData={{ columnCount, view }} onScroll={this.onScroll.bind(this)} >
+                        {this.cell}
                     </Grid>
                 )}
             }
@@ -1465,10 +1530,14 @@ export class Library extends Component {
         const searching = this.searching ? true : false;
         let path = "Library".concat(this.path);
         const components = searching ? path.concat("/Search Results").split("/") : path.split("/");
+        const files = this.files();
+        const total = items.reduce((sum, item) => sum + (item.size ?? 0), 0);
+        const selected = (this.selected.size > 0) ? items.filter(item => this.selected.has(item.id)) : [];
         return (
             <>
                 <div className="library d-flex flex-column align-content-stretch" style={{flexGrow: 1, flexShrink: 1, flexBasis: 'auto'}}>
-                    <Breadcrumb className="path mx-3" listProps={{ className: "py-2 px-3" }}>
+                    <div className="library-bar">
+                        <Breadcrumb className="path">
                         {
                             components.filter((component) => component).map((component, index, array) => {
                                 let link = location;
@@ -1500,24 +1569,38 @@ export class Library extends Component {
                                 );
                             })
                         }
-                        <div className="statistics d-none d-md-block ms-auto">
-                            {
-                                (this.selected.size > 0) ? <>
-                                    <span className="statistics-selected-files">{this.selected.size} Selected</span>
-                                    <span className="statistics-selected-size ms-1">{size(items.filter(item => this.selected.has(item.id)).reduce((sum, item) => sum + (item.size ?? 0), 0), 2, '(', ')')}</span>
-                                    <span className="statistics-selected-separator ms-2 me-2">/</span>
-                                </> : <></>
-                            }
-                            <span className="statistics-files">{this.files()}</span>
-                            <span className="statistics-size ms-1">{size(items.reduce((sum, item) => sum + (item.size ?? 0), 0), 2, '(', ')')}</span>
-                        </div>
-                    </Breadcrumb>
+                        </Breadcrumb>
+                        {
+                            (files) ?
+                            <div className="statistics d-none d-md-block">
+                                <span className="statistics-files">{files}</span>
+                                <span className="statistics-size">{size(total, 2, ' · ')}</span>
+                            </div> : <></>
+                        }
+                        <LibraryToolbar library={this.props.forwardedRef} />
+                    </div>
                     <div ref={this.gridWrapper} className="grid-wrapper d-flex flex-grow-1 position-relative mx-3">
-                        <Container fluid className="scroll-to-top d-flex position-absolute justify-content-center pe-none pb-5 animate__animated animate__faster">
-                            <Button ref={this.scrollToTopButton} className="animate__animated animate__fast px-3" variant="info" onClick={this.onScrollToTop.bind(this)}>
-                                <i className="icon bi bi-arrow-up-square pe-2"></i>Scroll To Top<i className="icon bi bi-arrow-up-square ps-2"></i>
+                        <div className="scroll-to-top position-absolute pe-none animate__animated animate__faster">
+                            <Button ref={this.scrollToTopButton} className="animate__animated animate__faster" variant="light" title="Scroll To Top" aria-label="Scroll To Top" onClick={this.onScrollToTop.bind(this)}>
+                                <i className="bi bi-arrow-up"></i>
                             </Button>
-                        </Container>
+                        </div>
+                        {
+                            (selected.length > 0) ?
+                            <div className="selection-bar" role="toolbar" aria-label="Selection">
+                                <span className="count">{selected.length} selected</span>
+                                <span className="size">{size(selected.reduce((sum, item) => sum + (item.size ?? 0), 0))}</span>
+                                <Button variant="outline-secondary" onClick={() => this.select(() => true)} disabled={selected.length === items.length}>
+                                    <i className="bi bi-check2-all"></i><span className="label">Select All</span>
+                                </Button>
+                                <Button variant="outline-secondary" onClick={() => this.select(() => false)}>
+                                    <i className="bi bi-x-lg"></i><span className="label">Clear</span>
+                                </Button>
+                                <Button className="delete" variant="danger" onClick={() => this.setState({ confirming: true })}>
+                                    <i className="bi bi-trash3"></i><span className="label">Delete</span>
+                                </Button>
+                            </div> : <></>
+                        }
                         <Container fluid className={cx("loading", (loading || status) ? "d-flex" : "d-none", "flex-grow-1 position-absolute animate__animated animate__fadeIn animate__faster flex-column align-self-stretch align-items-center")}>
                             <Row className="mt-auto">
                                 <Col className={cx(loading ? "d-flex" : "d-none", "text-center mb-2")}>
@@ -1530,10 +1613,22 @@ export class Library extends Component {
                                 </Col>
                             </Row>
                         </Container>
-                        <UploadZone ref={this.uploadZone} signalRConnection={this.props.signalRConnection} uploads={this.uploads} onUploadComplete={this.onUploadComplete.bind(this)} onUploadClick={this.onUploadClick.bind(this)}>
+                        <UploadZone ref={this.uploadZone} signalRConnection={this.props.signalRConnection} onUploadComplete={this.onUploadComplete.bind(this)} onUploadClick={this.onUploadClick.bind(this)}>
                             {this.gridView()}
                             <MediaViewer ref={this.mediaViewer} library={this.props.forwardedRef} uploadZone={this.uploadZone} onUpdate={this.update.bind(this)} onShow={this.onMediaViewerShow.bind(this)} onHide={this.onMediaViewerHide.bind(this)} />
-                            <Selection ref={this.selection} onSelect={this.onSelect.bind(this)} />
+                            <Modal className="confirm-delete" show={this.state.confirming && (selected.length > 0)} onHide={() => this.setState({ confirming: false })} size="sm" aria-labelledby="confirm-delete-title" centered>
+                                <Modal.Body className="p-4">
+                                    <h5 id="confirm-delete-title" className="mb-2">Delete {selected.length} {(selected.length === 1) ? "item" : "items"}?</h5>
+                                    <p className="details mb-4">
+                                        {(selected.length === 1) ? <span className="name">{selected[0].name}</span> : <span>{size(selected.reduce((sum, item) => sum + (item.size ?? 0), 0), 2, '', ' in total.', true)}</span>}
+                                        {" This can't be undone."}
+                                    </p>
+                                    <div className="d-flex justify-content-end gap-2">
+                                        <Button variant="outline-secondary" onClick={() => this.setState({ confirming: false })}>Cancel</Button>
+                                        <Button variant="danger" autoFocus onClick={() => this.setState({ confirming: false }, () => this.delete())}>Delete</Button>
+                                    </div>
+                                </Modal.Body>
+                            </Modal>
                             <Uploads ref={this.uploads} onShow={this.onUploadsShow.bind(this)} onHide={this.onUploadsHide.bind(this)} onUpload={() => this.uploadZone.current?.upload(null, true)} onOpen={this.onUploadsOpen.bind(this)} />
                         </UploadZone>
                     </div>

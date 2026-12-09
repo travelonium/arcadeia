@@ -24,11 +24,10 @@ import { Flag } from './toolbar/Flag';
 import { connect } from "react-redux";
 import Card from 'react-bootstrap/Card';
 import { Thumbnail } from './Thumbnail';
+import { isEqual } from 'lodash';
 import update from 'immutability-helper';
-import Badge from 'react-bootstrap/Badge';
 import Popover from 'react-bootstrap/Popover';
 import { EditableText } from './EditableText';
-import { Col, Container, Row } from 'react-bootstrap';
 import OverlayTrigger from 'react-bootstrap/OverlayTrigger';
 import { duration, size, extract, clone, withRouter, isEqualExcluding, encodePath } from '../utils';
 
@@ -53,7 +52,7 @@ export class MediaContainer extends Component {
         const currentState = this.state;
 
         // check if significant differences exist in props or state, excluding specific keys
-        const havePropsChanged = !isEqualExcluding(currentProps, nextProps, 'ref', 'forwardedRef', 'library', 'onOpen', 'onView', 'onUpdate');
+        const havePropsChanged = !isEqualExcluding(currentProps, nextProps, 'ref', 'forwardedRef', 'library', 'onOpen', 'onView', 'onUpdate', 'onSelect');
         const hasStateChanged = !isEqualExcluding(currentState, nextState);
 
         // calculate the differences in state and props
@@ -75,7 +74,13 @@ export class MediaContainer extends Component {
     }
 
     componentDidUpdate(prevProps) {
-        // console.debug("componentDidUpdate()");
+        // the grid keeps the containers mounted, so follow the item when the library hands over a different or an updated one
+        if (!isEqual(prevProps.source, this.props.source)) {
+            this.setState({
+                current: clone(this.props.source),
+                previous: clone(this.props.source),
+            });
+        }
     }
 
     set(source, callback = undefined) {
@@ -181,9 +186,22 @@ export class MediaContainer extends Component {
         );
     }
 
-    card(source) {
+    onSelect(event) {
+        // selecting never opens the item, whichever keys are held
+        event.preventDefault();
+        event.stopPropagation();
+        this.props.onSelect?.(this.state.current, this.props.index, event.shiftKey);
+    }
+
+    /**
+     * The tile every view is made of: the thumbnail with what's known about the item laid over
+     * it, and the name with the details which each view places and trims in the stylesheet.
+     */
+    tile(source) {
         const flags = source?.flags ?? [];
         const favorite = flags.includes('Favorite');
+        const selected = this.props.selected ?? false;
+        const media = (source.type === "Video") || (source.type === "Audio") || (source.type === "Photo");
         const children = (source?.children ?? [])
             .filter((item) => ((item.type === "Audio") || (item.type === "Photo") || (item.type === "Video")) && item.thumbnails > 0)
             .map((item) => item.id)
@@ -193,137 +211,48 @@ export class MediaContainer extends Component {
             <Card className={cx((children.length > 0) ? "" : "childless")} onClick={this.onClick.bind(this)} onAuxClick={this.onAuxClick.bind(this)} >
                 <OverlayTrigger placement="auto" delay={{ show: 1000, hide: 0 }} overlay={this.preview.bind(this)}>
                     <div className="thumbnail-container">
-                        <Thumbnail source={source} children={children} library={this.props.library} />
-                        <Container className="properties" fluid>
-                            <Row className="gx-2">
-                                <Col className="d-flex">
-                                {
-                                    (source.type === "Folder") ? <i className="type bi bi-folder-fill"></i> :
-                                    (source.extension) ? <Badge className="btn btn-primary extension" title="Extension">{source.extension}</Badge> : <></>
-                                }
-                                </Col>
-                            {
-                                (source.duplicates > 0) ?
-                                <Col className="d-flex" xs="auto">
-                                    <Badge className="btn btn-warning duplicates" title="Duplicates" onClick={this.onDuplicates.bind(this)}>{source.duplicates}</Badge>
-                                </Col> :
-                                <></>
-                            }
-                            {
-                                (source.width && source.height) ?
-                                <Col className="d-flex" xs="auto">
-                                    <Badge className={cx("resolution btn", (source.duration > 0) ? "btn-dark" : "btn-primary")} title="Resolution">{`${source.width} × ${source.height}`}</Badge>
-                                </Col> :
-                                <></>
-                            }
-                            {
-                                (source.duration > 0) ?
-                                <Col className="d-flex" xs="auto">
-                                    <Badge className="duration btn btn-primary" title="Duration">{duration(source.duration)}</Badge>
-                                </Col> :
-                                <></>
-                            }
-                            </Row>
-                        </Container>
-                        <div className="flags px-1">
+                        <Thumbnail key={source.id + ":" + source.thumbnails} source={source} children={children} library={this.props.library} />
+                        <div className="properties">
+                        {
+                            (source.type === "Folder") ? <i className="type bi bi-folder-fill"></i> :
+                            (source.extension) ? <span className="property extension" title="Extension">{source.extension}</span> : <></>
+                        }
+                        {
+                            (source.duplicates > 0) ?
+                            <span className="property duplicates" role="button" title="Show the duplicates" onClick={this.onDuplicates.bind(this)}><i className="bi bi-files"></i>{source.duplicates}</span> :
+                            <></>
+                        }
+                            <span className="spacer"></span>
+                        {
+                            (source.width && source.height) ?
+                            <span className="property resolution" title="Resolution">{`${source.width} × ${source.height}`}</span> :
+                            <></>
+                        }
+                        {
+                            (source.duration > 0) ?
+                            <span className="property duration" title="Duration">{duration(source.duration)}</span> :
+                            <></>
+                        }
+                        </div>
+                        <div className="flags">
+                            <span className="select" role="checkbox" aria-checked={selected} aria-label="Select" title={selected ? "Deselect" : "Select, hold Shift to select a range"} onClick={this.onSelect.bind(this)}>
+                                <i className={cx("bi", selected ? "bi-check-circle-fill" : "bi-circle")}></i>
+                            </span>
                             <Flag name="favorite" tooltip={(favorite ? "Unflag" : "Flag") + " Favorite"} value={favorite} set="bi-star-fill" unset="bi-star" onChange={this.onToggleFavorite.bind(this)} />
                         </div>
                     </div>
                 </OverlayTrigger>
-                <div className="content-container d-flex flex-column">
-                    <Card.Body className="d-flex flex-column flex-grow-1">
-                        <EditableText name="Name" className="card-title h5 name text-overflow-ellipsis" row={1} value={source.name} onEditing={this.onEditing.bind(this)} onChange={this.rename.bind(this)} />
-                        <EditableText name="Description" className="card-text h6 description" row={2} value={source.description} onEditing={this.onEditing.bind(this)} onChange={this.redescribe.bind(this)} />
-                    </Card.Body>
-                    <Card.Footer className="d-flex flex-row p-1" style={{flexShrink: 0}}>
-                        <Container className="gx-2" fluid>
-                            <Row>
-                                <Col className="d-flex align-items-center justify-content-start" title="Views">
-                                {
-                                    ((source.type === "Video") || (source.type === "Audio") || (source.type === "Photo")) ? <>
-                                    <i className="d-flex bi bi-eye-fill me-1" />
-                                    <small>{source.views}</small>
-                                    </> : <></>
-                                }
-                                </Col>
-                                <Col className="d-flex align-items-center justify-content-end" title="Size">
-                                    <small>{(source.size) ? size(source.size) : <span>&nbsp;</span>}</small>
-                                </Col>
-                            </Row>
-                        </Container>
-                    </Card.Footer>
+                <div className="content-container">
+                    <EditableText name="Name" className="name text-overflow-ellipsis" row={1} value={source.name} onEditing={this.onEditing.bind(this)} onChange={this.rename.bind(this)} />
+                    <div className="meta">
+                        {(source.size) ? <span>{size(source.size)}</span> : <></>}
+                        {(source.width && source.height) ? <span>{`${source.width} × ${source.height}`}</span> : <></>}
+                        {(media && (source.views > 0)) ? <span>{source.views + ((source.views === 1) ? " view" : " views")}</span> : <></>}
+                    </div>
+                    <EditableText name="Description" className="description text-overflow-ellipsis" row={1} value={source.description} onEditing={this.onEditing.bind(this)} onChange={this.redescribe.bind(this)} />
                 </div>
             </Card>
-        )
-    }
-
-    thumbnail(source) {
-        const flags = extract([], source, 'flags');
-        const favorite = flags.includes('Favorite');
-        const children = (source?.children ?? [])
-            .filter((item) => ((item.type === "Audio") || (item.type === "Photo") || (item.type === "Video")) && item.thumbnails > 0)
-            .map((item) => item.id)
-            .slice()
-            .reverse();
-        return (
-            <Card className={cx((children.length > 0) ? "" : "childless")} onClick={this.onClick.bind(this)} onAuxClick={this.onAuxClick.bind(this)} >
-                <OverlayTrigger placement="auto" delay={{ show: 1000, hide: 0 }} overlay={this.preview.bind(this)}>
-                    <div className="thumbnail-container">
-                        <Thumbnail source={source} children={children} library={this.props.library} />
-                        <Container className="properties" fluid>
-                            <Row className="gx-2">
-                                <Col className="d-flex">
-                                {
-                                    (source.type === "Folder") ? <i className="type bi bi-folder-fill"></i> :
-                                    (source.extension) ? <Badge className="btn btn-primary extension" title="Extension">{source.extension}</Badge> : <></>
-                                }
-                                </Col>
-                            {
-                                (source.duplicates > 0) ?
-                                <Col className="d-flex" xs="auto">
-                                    <Badge className="btn btn-warning duplicates" title="Duplicates" onClick={this.onDuplicates.bind(this)}>{source.duplicates}</Badge>
-                                </Col> :
-                                <></>
-                            }
-                            {
-                                (source.width && source.height) ?
-                                <Col className="d-flex" xs="auto">
-                                    <Badge className={cx("resolution btn", (source.duration > 0) ? "btn-dark" : "btn-primary")} title="Resolution">{`${source.width} × ${source.height}`}</Badge>
-                                </Col> :
-                                <></>
-                            }
-                            {
-                                (source.duration > 0) ?
-                                <Col className="d-flex" xs="auto">
-                                    <Badge className="duration btn btn-primary" title="Duration">{duration(source.duration)}</Badge>
-                                </Col> :
-                                <></>
-                            }
-                            </Row>
-                        </Container>
-                        <div className="flags px-1">
-                            <Flag name="favorite" tooltip={(favorite ? "Unflag" : "Flag") + " Favorite"} value={favorite} set="bi-star-fill" unset="bi-star" onChange={this.onToggleFavorite.bind(this)} />
-                        </div>
-                    </div>
-                </OverlayTrigger>
-                <Card.ImgOverlay className="content-container flex-column">
-                    <EditableText name="Name" className="card-title h5 name text-overflow-ellipsis" row={1} value={source.name} onEditing={this.onEditing.bind(this)} onChange={this.rename.bind(this)} />
-                </Card.ImgOverlay>
-            </Card>
         );
-    }
-
-    view(source, view) {
-        switch (view) {
-            case "card":
-                return this.card(source);
-
-            case "thumbnail":
-                return this.thumbnail(source);
-
-            default:
-                return this.card(source);
-        }
     }
 
     render() {
@@ -344,7 +273,7 @@ export class MediaContainer extends Component {
         return (
             <a href={href} className={cx("media-container" + (source.type ? (" " + source.type.toLowerCase()) : ""), (view.toLowerCase() + "-view"), {"selected": this.props.selected})} onClick={(event) => event.preventDefault()} >
             {
-                this.view(source, view)
+                this.tile(source)
             }
             </a>
         );

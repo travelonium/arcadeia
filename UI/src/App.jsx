@@ -22,45 +22,25 @@ import { withRouter } from './utils';
 import { connect } from "react-redux";
 import { toast } from 'react-toastify';
 import React, { Component } from 'react';
-import update from 'immutability-helper';
 import NavMenu from './components/NavMenu';
 import Library from './components/Library';
 import Settings from './components/Settings';
 import { Route, Routes } from 'react-router';
 import { setTheme } from './features/ui/slice';
-import ProgressToast from './components/ProgressToast';
+import { reportJob } from './features/activity/slice';
 import { readSettings } from './features/settings/slice';
 import { MessagePackHubProtocol } from '@microsoft/signalr-protocol-msgpack';
 import { HubConnectionBuilder, HttpTransportType, LogLevel } from '@microsoft/signalr';
 
-class App extends Component {
+export class App extends Component {
     static displayName = App.name;
 
     constructor(props) {
         super(props);
         this.signalRConnection = null;
         this.library = React.createRef();
-        this.scannerProgressToast = null;
-        this.lastScannerProgressToastShowed = 0;
-        this.state = {
-            scanner: {
-                scan: {
-                    uuid: null,
-                    title: null,
-                    path: null,
-                    item: null,
-                    index: null,
-                    total: null
-                },
-                update: {
-                    uuid: null,
-                    title: null,
-                    item: null,
-                    index: null,
-                    total: null
-                }
-            }
-        }
+        // when the progress of each job of the server was last reported to the activity panel
+        this.reported = {};
         // initialize the theme setting it to dark/light mode
         this.onSelectMode();
     }
@@ -88,98 +68,16 @@ class App extends Component {
             this.library?.current?.refresh();
         });
         connection.on("ShowScanProgress", (uuid, title, path, item, index, total) => {
-            const value = {
-                uuid: uuid,
-                title: title,
-                path: path,
-                item: item,
-                index: index,
-                total: total
-            };
-            this.setState(prevState => {
-                return {
-                    ...prevState,
-                    scanner: update(prevState.scanner, {
-                        $merge: {
-                            scan: update(prevState.scanner.scan, {
-                                $merge: value
-                            })
-                        }
-                    })
-                }
-            }, () => {
-                this.showScannerProgressToast(value);
-            });
+            this.reportProgress('scan', uuid, title, item, index, total, path);
         });
         connection.on("ScanCancelled", (uuid, title, path) => {
-            const value = {
-                uuid: uuid,
-                title: title,
-                path: path,
-                item: null,
-                index: null,
-                total: null
-            };
-            this.setState(prevState => {
-                return {
-                    ...prevState,
-                    scanner: update(prevState.scanner, {
-                        $merge: {
-                            scan: update(prevState.scanner.scan, {
-                                $merge: value
-                            })
-                        }
-                    })
-                }
-            }, () => {
-                this.showScannerCancelledToast(value);
-            });
+            this.reportCancelled('scan', uuid, title);
         });
         connection.on("ShowUpdateProgress", (uuid, title, item, index, total) => {
-            const value = {
-                uuid: uuid,
-                title: title,
-                item: item,
-                index: index,
-                total: total
-            };
-            this.setState(prevState => {
-                return {
-                    ...prevState,
-                    scanner: update(prevState.scanner, {
-                        $merge: {
-                            update: update(prevState.scanner.update, {
-                                $merge: value
-                            })
-                        }
-                    })
-                }
-            }, () => {
-                this.showScannerProgressToast(value);
-            });
+            this.reportProgress('update', uuid, title, item, index, total);
         });
         connection.on("UpdateCancelled", (uuid, title) => {
-            const value = {
-                uuid: uuid,
-                title: title,
-                item: null,
-                index: null,
-                total: null
-            };
-            this.setState(prevState => {
-                return {
-                    ...prevState,
-                    scanner: update(prevState.scanner, {
-                        $merge: {
-                            update: update(prevState.scanner.update, {
-                                $merge: value
-                            })
-                        }
-                    })
-                }
-            }, () => {
-                this.showScannerCancelledToast(value);
-            });
+            this.reportCancelled('update', uuid, title);
         });
     }
 
@@ -199,48 +97,40 @@ class App extends Component {
         .catch(error => console.error("Error while starting a SignalR connection: ", error));
     }
 
-    showScannerProgressToast(state) {
-        const { index, total, title, item } = state || {};
-        if ([index, total, title, item].some(value => value == null)) return;
-        const interval = 10; // the throttling interval in ms
+    /**
+     * Report the progress of a job of the server to the activity panel.
+     */
+    reportProgress(kind, uuid, title, item, index, total, path = null) {
+        if ([uuid, title, index, total].some(value => value == null)) return;
         const now = Date.now();
-        if ((now - this.lastScannerProgressToastShowed < interval) && (index > 0) && ((index + 1) < total)) return;
-        const progress = (index + 1) / total;
-        const render = <ProgressToast title={title} subtitle={item} />;
-        if (!this.scannerProgressToast) {
-            this.scannerProgressToast = toast.info(render,
-            {
-                theme: (this.props.ui.theme === 'dark') ? 'dark' : 'light',
-                progress: progress,
-                icon: <div className="Toastify__spinner"></div>,
-                type: (progress === 1) ? 'success' : 'info',
-            });
-        } else {
-            toast.update(this.scannerProgressToast, {
-                render: render,
-                progress: progress,
-                type: (progress === 1) ? 'success' : 'info',
-            });
-        }
-        if (progress === 1) {
-            if (toast.isActive(null)) toast.dismiss(this.scannerProgressToast);
-            this.scannerProgressToast = null;
-        }
-        this.lastScannerProgressToastShowed = now;
+        const interval = 250; // the throttling interval in ms
+        const finished = (index + 1) >= total;
+        // the progress is reported for every single item, which is far more often than it's worth rendering
+        if (!finished && (uuid in this.reported) && (now - this.reported[uuid] < interval)) return;
+        this.reported[uuid] = now;
+        this.props.dispatch(reportJob({
+            id: uuid,
+            kind: kind,
+            title: title,
+            // once finished, what was gone through instead of the last item of it
+            detail: finished ? [path, `${total} ${(total === 1) ? "item" : "items"}`].filter(Boolean).join(" · ") : item,
+            progress: (total > 0) ? Math.min(1, (index + 1) / total) : null,
+            state: finished ? 'succeeded' : 'active',
+        }));
+        if (finished) delete this.reported[uuid];
     }
 
-    showScannerCancelledToast(state) {
-        const { title } = state || {};
-        if ([title].some(value => value == null)) return;
-        const render = <ProgressToast title={title} />;
-        if (this.scannerProgressToast) {
-            toast.update(this.scannerProgressToast, {
-                progress: null,
-                render: render,
-                type: 'warning'
-            });
-        }
-        this.scannerProgressToast = null;
+    reportCancelled(kind, uuid, title) {
+        if ([uuid, title].some(value => value == null)) return;
+        delete this.reported[uuid];
+        this.props.dispatch(reportJob({
+            id: uuid,
+            kind: kind,
+            title: title,
+            detail: null,
+            state: 'cancelled',
+        }));
+        toast.warn(title);
     }
 
     render() {

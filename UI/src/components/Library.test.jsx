@@ -131,12 +131,164 @@ describe('delete', () => {
     beforeEach(() => { vi.clearAllMocks(); });
     afterEach(() => { vi.unstubAllGlobals(); });
 
-    it('shows the spinner instead of the default icon on the progress toast', async () => {
-        vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, text: () => Promise.resolve('') }));
-        const instance = makeInstance({ items: [{ id: '1', name: 'Alpha', fullPath: '/photos/Alpha.jpg' }] });
+    function deleteSelected(ok) {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok, text: () => Promise.resolve(''), json: () => Promise.resolve({}) }));
+        const instance = makeInstance({ items: [
+            { id: '1', name: 'Alpha', fullPath: '/photos/Alpha.jpg' },
+            { id: '2', name: 'Beta', fullPath: '/photos/Beta.jpg' },
+        ] });
         instance.selected.add('1');
+        instance.selected.add('2');
         instance.forceUpdate = vi.fn();
-        await new Promise((resolve) => instance.delete(undefined, resolve));
-        expect(toast.info.mock.calls[0][1].icon.props.className).toBe('Toastify__spinner');
+        return new Promise((resolve) => instance.delete(undefined, resolve)).then(() => {
+            return instance.props.dispatch.mock.calls.map(([action]) => action).filter(action => action.type === 'activity/reportJob').map(action => action.payload);
+        });
+    }
+
+    it('reports the progress to the activity panel instead of a toast', async () => {
+        const jobs = await deleteSelected(true);
+        expect(toast.info).not.toHaveBeenCalled();
+        expect(new Set(jobs.map(job => job.id)).size).toBe(1);
+        expect(jobs[0]).toMatchObject({ kind: 'delete', state: 'active', progress: 0, detail: 'Alpha' });
+        expect(jobs.some(job => (job.detail === 'Beta') && (job.progress === 0.5))).toBe(true);
+    });
+
+    it('finishes the job with the outcome', async () => {
+        const jobs = await deleteSelected(true);
+        expect(jobs.at(-1)).toMatchObject({ state: 'succeeded', progress: 1, title: 'Deleted 2 of 2 Items', detail: null });
+        expect(toast.success).toHaveBeenCalledWith('Deleted 2 items successfully.');
+    });
+
+    it('marks the job as failed when an item could not be deleted', async () => {
+        const jobs = await deleteSelected(false);
+        expect(jobs.at(-1)).toMatchObject({ state: 'failed', title: 'Deleted 0 of 2 Items', detail: '2 failed' });
+        expect(toast.error).toHaveBeenCalledWith('Failed to delete 2 items.');
+    });
+});
+
+// ─── viewer navigation ────────────────────────────────────────────────────────
+
+describe('viewer navigation', () => {
+    const items = [
+        { id: '0', type: 'Folder', name: 'Albums', fullPath: '/photos/Albums/' },
+        { id: '1', type: 'Photo', name: 'a.jpg', fullPath: '/photos/a.jpg' },
+        { id: '2', type: 'Audio', name: 'b.mp3', fullPath: '/photos/b.mp3' },
+        { id: '3', type: 'Video', name: 'c.mp4', fullPath: '/photos/c.mp4' },
+        { id: '4', type: 'Photo', name: 'd.jpg', fullPath: '/photos/d.jpg' },
+    ];
+
+    // an instance whose location follows its own navigations, the way the router would update it
+    function makeViewer(options) {
+        const instance = makeInstance({ items, ...options });
+        instance.mediaViewer = { current: { view: vi.fn(), hide: vi.fn() } };
+        instance.reload = vi.fn();
+        instance.props.navigate = vi.fn((url, { state } = {}) => {
+            const [pathname, search = ''] = url.split('?');
+            instance.props.location = { pathname, search: search ? '?' + search : '', state };
+        });
+        return instance;
+    }
+
+    function open(instance, index) {
+        instance.view(items[index], index);
+        instance.onMediaViewerShow();
+    }
+
+    it('steps through the items one at a time in both directions', () => {
+        const instance = makeViewer();
+        open(instance, 3);
+        instance.next();
+        expect(instance.current).toBe(4);
+        expect(instance.props.location.pathname).toBe('/photos/d.jpg');
+        instance.previous();
+        expect(instance.current).toBe(3);
+        expect(instance.props.location.pathname).toBe('/photos/c.mp4');
+    });
+
+    it('skips the items the viewer cannot show', () => {
+        const instance = makeViewer();
+        open(instance, 3);
+        instance.previous();
+        expect(instance.current).toBe(1);
+        expect(instance.props.location.pathname).toBe('/photos/a.jpg');
+    });
+
+    it('stays on the item when there is nothing to show in that direction', () => {
+        const instance = makeViewer();
+        open(instance, 1);
+        instance.previous();
+        expect(instance.current).toBe(1);
+        expect(instance.props.location.pathname).toBe('/photos/a.jpg');
+        open(instance, 4);
+        instance.next();
+        expect(instance.current).toBe(4);
+    });
+
+    it('returns to where the first item was opened from when the viewer is closed', () => {
+        const instance = makeViewer({ search: '?query=beach' });
+        open(instance, 1);
+        instance.next();
+        instance.next();
+        expect(instance.props.location.pathname).toBe('/photos/d.jpg');
+        instance.onMediaViewerHide();
+        expect(instance.props.navigate).toHaveBeenLastCalledWith('/photos/?query=beach');
+    });
+
+    it('returns to the folder of an item that was opened by its link', () => {
+        const instance = makeViewer({ pathname: '/photos/a.jpg' });
+        instance.current = 1;
+        instance.onMediaViewerShow();
+        instance.next();
+        instance.onMediaViewerHide();
+        expect(instance.props.navigate).toHaveBeenLastCalledWith('/photos/');
+    });
+
+    it('finds the item of the location by its path when names repeat', () => {
+        const duplicates = [
+            { id: '1', type: 'Photo', name: 'a.jpg', fullPath: '/photos/x/a.jpg' },
+            { id: '2', type: 'Photo', name: 'a.jpg', fullPath: '/photos/y/a.jpg' },
+        ];
+        const instance = makeInstance({ pathname: '/photos/y/a.jpg', items: duplicates });
+        expect(instance.indexOf('a.jpg')).toBe(1);
+    });
+
+    it('removes the very key listener it installed', () => {
+        const instance = makeInstance();
+        const add = vi.spyOn(document, 'addEventListener');
+        const remove = vi.spyOn(document, 'removeEventListener');
+        instance.componentDidMount();
+        instance.componentWillUnmount();
+        const installed = add.mock.calls.find(([type]) => type === 'keydown')[1];
+        const removed = remove.mock.calls.find(([type]) => type === 'keydown')[1];
+        expect(removed).toBe(installed);
+        add.mockRestore();
+        remove.mockRestore();
+    });
+});
+
+// ─── tile entrance ────────────────────────────────────────────────────────────
+
+describe('tile entrance', () => {
+    const items = [{ id: '1', name: 'a.jpg', fullPath: '/photos/a.jpg' }, { id: '2', name: 'b.jpg', fullPath: '/photos/b.jpg' }];
+    const style = { position: 'absolute', top: 0, left: 0 };
+    const cell = (instance, columnIndex = 1, rowIndex = 0) => instance.cell({ columnIndex, rowIndex, style, data: { columnCount: 2, view: 'card' } });
+
+    it('staggers the tiles there when the items arrive, by how far they are from the first', () => {
+        const instance = makeInstance({ items });
+        instance.entered = Date.now();
+        expect(cell(instance).props.style).toEqual({ ...style, '--i': 1, '--rise': '0.75rem' });
+    });
+
+    it('hands the style on untouched once the items have been there for a while', () => {
+        const instance = makeInstance({ items });
+        instance.entered = Date.now() - 5000;
+        expect(cell(instance).props.style).toBe(style);
+    });
+
+    it('does not stagger the tiles of a grid that is scrolled down', () => {
+        const instance = makeInstance({ items });
+        instance.entered = Date.now();
+        instance.grid = { current: { state: { scrollTop: 400 } } };
+        expect(cell(instance).props.style).toBe(style);
     });
 });
