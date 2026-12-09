@@ -123,6 +123,6 @@ describe('findHeirs', () => {
     it('goes by what is given to tell the groups and the one to keep by', () => {
         const items = [{ id: 'small', group: 'g', width: 10, height: 10, ...star }, { id: 'mid', group: 'g', width: 20, height: 20 }, { id: 'large', group: 'g', width: 30, height: 30 }];
         const pixels = (a, b) => (b.width * b.height) - (a.width * a.height);
-        expect(findHeirs(items, new Set(['small']), (item) => item.group, pixels)[0].heir.id).toBe('large');
+        expect(findHeirs(items, new Set(['small']), (item) => item.group, (group) => pickOriginal(group, pixels))[0].heir.id).toBe('large');
     });
 });

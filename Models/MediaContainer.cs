@@ -109,6 +109,9 @@ namespace Arcadeia.Models
       [SolrField("fingerprint")]
       public string? Fingerprint { get; set; }
 
+      [SolrField("sharpness")]
+      public double? Sharpness { get; set; }
+
       [SolrField("flags")]
       public string[]? Flags { get; set; }
 

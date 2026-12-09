@@ -40,6 +40,7 @@ namespace Arcadeia.Tests
             TranscriptSegments = "[{\"start\":0,\"end\":1,\"text\":\"Hello there.\"}]",
             Subtitles = "[]",
             Fingerprint = "ef7f1f43c1f1f0f0",
+            Sharpness = 84.25,
             Flags = [],
         };
 
@@ -54,6 +55,7 @@ namespace Arcadeia.Tests
             Assert.Equal("Hello there.", modified.Transcript);
             Assert.Equal(Stored().TranscriptSegments, modified.TranscriptSegments);
             Assert.Equal("ef7f1f43c1f1f0f0", modified.Fingerprint);
+            Assert.Equal(84.25, modified.Sharpness);
         }
 
         [Fact]
@@ -68,6 +70,7 @@ namespace Arcadeia.Tests
                 TranscriptSegments = "[]",
                 Subtitles = "[{\"Index\":2}]",
                 Fingerprint = "0000000000000000",
+                Sharpness = 1.0,
             };
 
             LibraryController.KeepStored(modified, Stored());
@@ -77,6 +80,7 @@ namespace Arcadeia.Tests
             Assert.Equal("en", modified.TranscriptLanguage);
             Assert.Equal("[]", modified.Subtitles);
             Assert.Equal("ef7f1f43c1f1f0f0", modified.Fingerprint);
+            Assert.Equal(84.25, modified.Sharpness);
         }
 
         [Fact]
@@ -94,12 +98,13 @@ namespace Arcadeia.Tests
         [Fact]
         public void KeepStored_KeepsNothingWhereNothingIsStored()
         {
-            var modified = new Models.MediaContainer { Id = "folder", Transcript = "Made up.", Fingerprint = "0000000000000000" };
+            var modified = new Models.MediaContainer { Id = "folder", Transcript = "Made up.", Fingerprint = "0000000000000000", Sharpness = 1.0 };
 
             LibraryController.KeepStored(modified, new Models.MediaContainer { Id = "folder" });
 
             Assert.Null(modified.Transcript);
             Assert.Null(modified.Fingerprint);
+            Assert.Null(modified.Sharpness);
         }
     }
 }

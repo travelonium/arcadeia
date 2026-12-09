@@ -265,6 +265,11 @@ export class MediaContainer extends Component {
                             <span className="property similar" role="button" title={(source.type === "Video") ? "Show the videos that look like this one" : "Show the photos that look like this one"} onClick={this.onSimilar.bind(this)}><i className="bi bi-images"></i>{source.similar}</span> :
                             <></>
                         }
+                        {
+                            source.blurred ?
+                            <span className="property blurred" title="Less sharp than another photo that looks like this one"><i className="bi bi-droplet-half"></i></span> :
+                            <></>
+                        }
                             <span className="spacer"></span>
                         {
                             (source.width && source.height) ?

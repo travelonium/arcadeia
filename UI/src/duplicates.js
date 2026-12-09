@@ -58,10 +58,10 @@ export function pickOriginal(group, compare = compareOriginals) {
  * Find the files that have the content of another one and aren't the one of it to keep.
  * @param {Array} items The files, each with its checksum.
  * @param {(item) => string} key What the files of a group have in common, their checksum unless given.
- * @param {(a, b) => number} compare What puts the one to keep of a group before the others.
+ * @param {(group) => object} pick What picks the one to keep of a group, the original unless given.
  * @returns {Set} The ids of all but the original of each group of files with the same checksum.
  */
-export function findDuplicates(items, key = (item) => item.checksum, compare = compareOriginals) {
+export function findDuplicates(items, key = (item) => item.checksum, pick = pickOriginal) {
     const groups = new Map();
     (items ?? []).forEach((item) => {
         const value = key(item);
@@ -72,7 +72,7 @@ export function findDuplicates(items, key = (item) => item.checksum, compare = c
     const duplicates = new Set();
     groups.forEach((group) => {
         if (group.length < 2) return;
-        const original = pickOriginal(group, compare);
+        const original = pick(group);
         group.forEach((item) => {
             if (item !== original) duplicates.add(item.id);
         });
@@ -87,10 +87,10 @@ export function findDuplicates(items, key = (item) => item.checksum, compare = c
  * @param {Array} items The files, each with what tells its group and its flags.
  * @param {Set} deleting The ids of the files that are being deleted.
  * @param {(item) => string} key What the files of a group have in common, their checksum unless given.
- * @param {(a, b) => number} compare What puts the one to keep of a group before the others.
+ * @param {(group) => object} pick What picks the one to keep of a group, the original unless given.
  * @returns {Array} The file to become a favorite and the ids of the favorites it's for, of each such group.
  */
-export function findHeirs(items, deleting, key = (item) => item.checksum, compare = compareOriginals) {
+export function findHeirs(items, deleting, key = (item) => item.checksum, pick = pickOriginal) {
     const groups = new Map();
     (items ?? []).forEach((item) => {
         const value = key(item);
@@ -104,7 +104,7 @@ export function findHeirs(items, deleting, key = (item) => item.checksum, compar
         const favorites = group.filter((item) => deleting.has(item.id) && favorite(item));
         // nothing to take over, no one to take it over, or one of those staying is a favorite as it is
         if (!favorites.length || !staying.length || staying.some(favorite)) return;
-        heirs.push({ heir: pickOriginal(staying, compare), favorites: favorites.map((item) => item.id) });
+        heirs.push({ heir: pick(staying), favorites: favorites.map((item) => item.id) });
     });
     return heirs;
 }

@@ -570,6 +570,16 @@ describe('similar photos', () => {
         expect(instance.state.items.map(item => [item.id, item.similar])).toEqual([['same', 1], ['too', 1], ['large', 1], ['small', 1]]);
     });
 
+    it('asks for how sharp the photos are, lists the one to keep first and tells the less sharp ones', async () => {
+        const requests = mockSolr([photo('blurred', A, { sharpness: 60, size: 9000 }), photo('crisp', NEAR, { sharpness: 100, size: 1000 }), photo('fine', A, { sharpness: 96, size: 5000 })]);
+        const instance = makeLibrary();
+        expect(await search(instance)).toBe(true);
+        expect(requests[1].params.get('fl')).toContain(',sharpness,');
+        expect(instance.state.items.map(item => [item.id, item.blurred])).toEqual([['fine', false], ['crisp', false], ['blurred', true]]);
+        instance.selectDuplicates();
+        expect([...instance.selected].sort()).toEqual(['blurred', 'crisp']);
+    });
+
     it('asks for nothing more when no photos look alike', async () => {
         const requests = mockSolr([photo('1', A), photo('2', OTHER)]);
         const instance = makeLibrary();

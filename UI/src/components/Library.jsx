@@ -47,11 +47,11 @@ import { FixedSizeGrid as Grid } from 'react-window';
 // "subtitles" are kept - they're just a short language code and a small list of stream metadata.
 const FIELDS = "id,name,type,parent,parentType,parents,description,path,fullPath,flags,views,size," +
                "checksum,dateAdded,dateCreated,dateModified,dateTaken,dateAccessed,contentType,extension," +
-               "thumbnails,duration,width,height,transcriptLanguage,subtitles,name_ngram,description_ngram,path_ngram";
+               "thumbnails,duration,width,height,sharpness,transcriptLanguage,subtitles,name_ngram,description_ngram,path_ngram";
 
-import { findDuplicates, findHeirs, compareOriginals } from '../duplicates';
+import { findDuplicates, findHeirs, pickOriginal } from '../duplicates';
 import { filterQueries } from '../filters';
-import { groupSimilar, compareSimilar, compareKeepers, findSimilarCopies, SENSITIVITIES, SENSITIVITY } from '../similar';
+import { groupSimilar, sortSimilar, pickKeeper, findBlurred, findSimilarCopies, SENSITIVITIES, SENSITIVITY } from '../similar';
 import { setScrollPosition } from '../features/ui/slice';
 import { clone, extract, size, querify, withRouter, isEqualExcluding, differenceWith, getFlag, encodePath } from '../utils';
 
@@ -472,7 +472,7 @@ export class Library extends Component {
             // among the duplicates and the files that look alike, a favorite that's deleted while
             // others of its group stay is taken over by the one of them that would be kept
             const key = this.similar ? ((item) => item.group) : (this.duplicates ? ((item) => item.checksum) : null);
-            const heirs = key ? findHeirs(this.state.items, new Set(items.map(item => item.id)), key, this.similar ? compareKeepers : compareOriginals) : [];
+            const heirs = key ? findHeirs(this.state.items, new Set(items.map(item => item.id)), key, this.similar ? pickKeeper : pickOriginal) : [];
             const kept = new Set();
             let favored = 0;
 
@@ -974,7 +974,7 @@ export class Library extends Component {
                 // when all batches are fetched, sort by checksum in duplicates mode
                 let finalItems = this.items;
                 if (!more && grouping) {
-                    finalItems = similar ? this.items.slice().sort(compareSimilar) : this.items.slice().sort((a, b) => {
+                    finalItems = similar ? sortSimilar(this.items) : this.items.slice().sort((a, b) => {
                         // sort by checksum to group duplicates together, then by name
                         const checksumA = a.checksum || '';
                         const checksumB = b.checksum || '';
@@ -983,6 +983,11 @@ export class Library extends Component {
                         // within same checksum group, sort by name
                         return (a.name || '').localeCompare(b.name || '');
                     });
+                    if (similar) {
+                        // the photos that aren't kept for being less sharp than another one like them
+                        const blurred = findBlurred(finalItems);
+                        finalItems.forEach((item) => { item.blurred = blurred.has(item.id); });
+                    }
                 }
 
                 // the tiles make their entrance one after the other when another folder or search is

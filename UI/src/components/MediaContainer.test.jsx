@@ -66,3 +66,29 @@ describe('MediaContainer location', () => {
         expect(instance.props.onOpen).not.toHaveBeenCalled();
     });
 });
+
+describe('MediaContainer sharpness', () => {
+    // the elements of a class anywhere in what is rendered
+    function find(element, name, found = []) {
+        if (!element || (typeof element !== 'object')) return found;
+        if (Array.isArray(element)) {
+            element.forEach((child) => find(child, name, found));
+            return found;
+        }
+        if (String(element.props?.className ?? '').split(' ').includes(name)) found.push(element);
+        find(element.props?.children, name, found);
+        return found;
+    }
+
+    it('marks a photo that is less sharp than another one that looks like it', () => {
+        const source = photo({ blurred: true });
+        const marks = find(makeInstance(source).tile(source), 'blurred');
+        expect(marks).toHaveLength(1);
+        expect(marks[0].props.title).toBe('Less sharp than another photo that looks like this one');
+    });
+
+    it('marks no other photo', () => {
+        expect(find(makeInstance(photo()).tile(photo()), 'blurred')).toHaveLength(0);
+        expect(find(makeInstance(photo({ blurred: false })).tile(photo({ blurred: false })), 'blurred')).toHaveLength(0);
+    });
+});

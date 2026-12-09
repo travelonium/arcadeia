@@ -29,7 +29,9 @@ namespace Arcadeia
    /// and shrunk to 9 by 8 pixels, and each bit tells whether a pixel is brighter than the one to its
    /// right. The copies of a photo of another size, compression or format have the same or nearly
    /// the same fingerprint, while a cropped, rotated or edited one doesn't. The fingerprint of a
-   /// video is made the same way of a row of each of 8 frames through its length.
+   /// video is made the same way of a row of each of 8 frames through its length. That of a photo
+   /// is made of its thumbnail of the whole photo when it has one, which comes out the same or a bit
+   /// apart from that of the photo itself.
    /// </summary>
    public static class MediaFingerprint
    {

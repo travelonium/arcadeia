@@ -187,8 +187,39 @@ namespace Arcadeia
       }
 
       /// <summary>
+      /// The extensions of the photos that have no transparent parts to speak of, whose thumbnails
+      /// look the same as they do.
+      /// </summary>
+      private static readonly string[] Opaque = ["jpg", "jpeg", "heic", "heif"];
+
+      /// <summary>
+      /// The thumbnail of the whole photo that's at least as wide as the photos are measured at,
+      /// which the fingerprint and the sharpness of the photo are made of so the photo itself isn't
+      /// read for them. It's the narrowest one there is of those, which is none when the thumbnails
+      /// of the settings are cropped or smaller, or when the photo hasn't got it.
+      /// </summary>
+      private byte[]? Impression()
+      {
+         var labels = Settings.CurrentValue.Thumbnails.Photo
+                              .Where(item => !item.Value.Crop && (item.Value.Count < 1) && (item.Value.Height <= 0) && (item.Value.Width >= MediaSharpness.Width))
+                              .OrderBy(item => item.Value.Width)
+                              .Select(item => item.Key);
+
+         foreach (var label in labels)
+         {
+            byte[]? thumbnail = Thumbnails?[label];
+
+            if (thumbnail is { Length: > 0 }) return thumbnail;
+         }
+
+         return null;
+      }
+
+      /// <summary>
       /// Overrides the GenerateFingerprint() method of the MediaFile generating the fingerprint of
-      /// the photo file from the photo itself, not from its thumbnails which may be cropped.
+      /// the photo file from its thumbnail of the whole photo, which makes the same fingerprint as
+      /// the photo itself does or one a bit apart from it. The photo is read for it when it has no such thumbnail, or when it
+      /// may have transparent parts, which a thumbnail doesn't keep.
       /// </summary>
       public override bool GenerateFingerprint(bool force = false)
       {
@@ -205,7 +236,18 @@ namespace Arcadeia
 
          try
          {
-            Fingerprint = MediaFingerprint.Calculate(FullPath);
+            byte[]? impression = Opaque.Contains(Extension, StringComparer.OrdinalIgnoreCase) ? Impression() : null;
+
+            if (impression is not null)
+            {
+               using var image = new MagickImage(impression);
+
+               Fingerprint = MediaFingerprint.Calculate(image);
+            }
+            else
+            {
+               Fingerprint = MediaFingerprint.Calculate(FullPath);
+            }
          }
          catch (Exception e)
          {
@@ -215,6 +257,39 @@ namespace Arcadeia
          }
 
          return Fingerprint != MediaFingerprint.None;
+      }
+
+      /// <summary>
+      /// Overrides the GenerateSharpness() method of the MediaFile measuring how sharp the photo
+      /// is from its thumbnail of the whole photo. The photo is read for it when it has no such
+      /// thumbnail, and measured the way that thumbnail would have been made of it.
+      /// </summary>
+      public override bool GenerateSharpness(bool force = false)
+      {
+         // Null as long as it hasn't been tried, the same as the fingerprint.
+         if (!force && Sharpness is not null) return Sharpness > MediaSharpness.None;
+
+         if ((Size == 0) || string.IsNullOrEmpty(FullPath))
+         {
+            Sharpness = MediaSharpness.None;
+
+            return false;
+         }
+
+         try
+         {
+            byte[]? impression = Impression() ?? GenerateThumbnail(FullPath, MediaSharpness.Width, -1, false);
+
+            Sharpness = (impression is { Length: > 0 }) ? MediaSharpness.Calculate(impression) : MediaSharpness.None;
+         }
+         catch (Exception e)
+         {
+            Logger.LogDebug("Sharpness Generation Failed For: {}, Because: {}", FullPath, e.Message);
+
+            Sharpness = MediaSharpness.None;
+         }
+
+         return Sharpness > MediaSharpness.None;
       }
 
       public byte[]? Preview(int width = 0, int height = 0, MagickFormat format = MagickFormat.Jpeg)

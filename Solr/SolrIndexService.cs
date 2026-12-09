@@ -396,6 +396,15 @@ namespace Arcadeia.Solr
                { "stored", true },
             }
          },
+         {  "sharpness", new Dictionary<string, object>
+            {
+               // How sharp a photo is, which tells the one to keep of those that look alike, see MediaSharpness.
+               { "name", "sharpness" },
+               { "type", "pdouble" },
+               { "multiValued", false },
+               { "stored", true },
+            }
+         },
          // TODO(embedding): once an embedding model is chosen and Solr is upgraded to 9.x+, add a
          // "knn_vector" field type (class: solr.DenseVectorField, vectorDimension: <N>, similarityFunction:
          // "cosine") and a corresponding "embedding" field here for multimodal similarity search.

@@ -113,6 +113,12 @@ namespace Arcadeia
       public string? Fingerprint { get; set; }
 
       /// <summary>
+      /// Gets or sets how sharp the file is, see MediaSharpness. It's null as long as it hasn't
+      /// been measured and MediaSharpness.None when there's none to be had.
+      /// </summary>
+      public double? Sharpness { get; set; }
+
+      /// <summary>
       /// Gets a tailored MediaContainer model describing a media file.
       /// </summary>
       public override Models.MediaContainer Model
@@ -129,6 +135,7 @@ namespace Arcadeia
             model.Checksum = Checksum;
             model.DateAccessed = DateAccessed;
             model.Fingerprint = Fingerprint;
+            model.Sharpness = Sharpness;
 
             return model;
          }
@@ -144,6 +151,7 @@ namespace Arcadeia
             Views = value.Views ?? 0;
             DateAccessed = value.DateAccessed;
             Fingerprint = value.Fingerprint;
+            Sharpness = value.Sharpness;
 
             if (string.IsNullOrEmpty(Id)) throw new ArgumentNullException(nameof(Id), "The Id cannot be null or empty.");
 
@@ -332,6 +340,25 @@ namespace Arcadeia
          {
             Logger.LogWarning("Failed To Generate The Fingerprint For: {}, Because: {}", FullPath, e.Message);
          }
+
+         // After the thumbnails as well, as that's what the sharpness of a photo is measured of.
+         try
+         {
+            if ((Created || Modified) && (Checksum != Original?.Checksum))
+            {
+               GenerateSharpness(force: true);
+            }
+            else if (Settings.CurrentValue.Scanner.ForceGenerateMissingFingerprints)
+            {
+               // The files indexed before it was measured, along with the missing fingerprints as
+               // it's what tells the one to keep of the files those find.
+               GenerateSharpness();
+            }
+         }
+         catch (Exception e)
+         {
+            Logger.LogWarning("Failed To Measure The Sharpness Of: {}, Because: {}", FullPath, e.Message);
+         }
       }
 
       #endregion // Constructors
@@ -435,6 +462,18 @@ namespace Arcadeia
       /// <param name="force">Whether to generate it again when the file has one already.</param>
       /// <returns>Whether the file has a fingerprint to go by.</returns>
       public virtual bool GenerateFingerprint(bool force = false)
+      {
+         return false;
+      }
+
+      /// <summary>
+      /// Measures how sharp the media file is, by which the less blurred one of the files that look
+      /// alike is told. This method is to be overridden for each individual type of media file
+      /// that has it.
+      /// </summary>
+      /// <param name="force">Whether to measure it again when the file has it already.</param>
+      /// <returns>Whether the file has a sharpness to go by.</returns>
+      public virtual bool GenerateSharpness(bool force = false)
       {
          return false;
       }

@@ -19,7 +19,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { distance, groupSimilar, compareSimilar, compareKeepers, findSimilarCopies, durationMargin, TOLERANCE, VIDEO_TOLERANCE, SENSITIVITIES, SENSITIVITY } from './similar';
+import { distance, groupSimilar, compareSimilar, compareKeepers, sortSimilar, pickKeeper, findBlurred, findSimilarCopies, durationMargin, MARGIN, TOLERANCE, VIDEO_TOLERANCE, SENSITIVITIES, SENSITIVITY } from './similar';
 
 const photo = (id, fingerprint, extra = {}) => ({ id, fingerprint, name: `${id}.jpg`, ...extra });
 
@@ -231,5 +231,64 @@ describe('findSimilarCopies', () => {
         const items = [item('small'), item('large', { width: 1600, height: 1200 }), item('middle', { size: 2000 })];
         expect(items.slice().sort(compareKeepers).map(entry => entry.id)).toEqual(['large', 'middle', 'small']);
         expect(items.slice().sort(compareSimilar)[0].id).toBe('large');
+    });
+});
+
+describe('the sharpness of the photos that look alike', () => {
+    const item = (id, extra = {}) => ({ id, name: `${id}.jpg`, path: '/photos/', fullPath: `/photos/${id}.jpg`, group: 'aa', width: 800, height: 600, size: 1000, flags: [], views: 0, ...extra });
+    const copies = (...items) => [...findSimilarCopies(items)].sort();
+    const blurred = (...items) => [...findBlurred(items)].sort();
+
+    it('keeps the sharper one of those of the same pixels, even when it is the smaller file', () => {
+        expect(copies(item('blurred', { sharpness: 60, size: 4000 }), item('crisp', { sharpness: 100 }))).toEqual(['blurred']);
+        expect(copies(item('crisp', { sharpness: 100 }), item('blurred', { sharpness: 60, flags: ['Favorite'] }))).toEqual(['blurred']);
+    });
+
+    it('keeps the larger file of those that are about as sharp', () => {
+        const least = 100 * (1 - MARGIN);
+        expect(copies(item('fine', { sharpness: least, size: 4000 }), item('compressed', { sharpness: 100 }))).toEqual(['compressed']);
+        expect(copies(item('fine', { sharpness: least - 1, size: 4000 }), item('compressed', { sharpness: 100 }))).toEqual(['fine']);
+    });
+
+    it('keeps the one of more pixels however sharp the smaller ones are', () => {
+        expect(copies(item('small', { sharpness: 500 }), item('large', { width: 1600, height: 1200, sharpness: 50 }))).toEqual(['small']);
+    });
+
+    it('leaves it out when it is not known of one of those of the most pixels', () => {
+        expect(copies(item('unmeasured', { size: 4000 }), item('crisp', { sharpness: 100 }), item('blurred', { sharpness: 60 }))).toEqual(['blurred', 'crisp']);
+        expect(copies(item('none', { sharpness: 0, size: 4000 }), item('crisp', { sharpness: 100 }))).toEqual(['crisp']);
+        // but not when it's only one of fewer pixels that hasn't got it
+        expect(copies(item('small', { width: 80, height: 60 }), item('blurred', { sharpness: 60, size: 4000 }), item('crisp', { sharpness: 100 }))).toEqual(['blurred', 'small']);
+    });
+
+    it('goes by the sharpest of the group and not by the files one against the other', () => {
+        // each is within the margin of the next one but only the first two are of the sharpest
+        const items = [item('a', { sharpness: 100 }), item('b', { sharpness: 92, size: 2000 }), item('c', { sharpness: 85, size: 3000 }), item('d', { sharpness: 78, size: 4000 })];
+        expect(pickKeeper(items).id).toBe('b');
+        expect(pickKeeper(items.slice().reverse()).id).toBe('b');
+        expect(blurred(...items)).toEqual(['c', 'd']);
+    });
+
+    it('tells the less sharp ones of those of the most pixels, group by group', () => {
+        const items = [
+            item('crisp', { sharpness: 100 }), item('soft', { sharpness: 95 }), item('blurred', { sharpness: 60 }),
+            item('small', { width: 80, height: 60, sharpness: 5 }),
+            item('other', { group: 'bb', sharpness: 20 }), item('another', { group: 'bb', sharpness: 21 }),
+            item('alone', { group: undefined, sharpness: 1 }),
+        ];
+        expect(blurred(...items)).toEqual(['blurred']);
+        expect(blurred(item('a', { sharpness: 100 }), item('b'))).toEqual([]);
+        expect(findBlurred(null).size).toBe(0);
+    });
+
+    it('lists the one to keep first and the sharper one before the others after it', () => {
+        const items = [
+            item('blurred', { sharpness: 60, size: 9000 }), item('crisp', { sharpness: 100 }), item('fine', { sharpness: 95, size: 4000 }),
+            item('small', { width: 80, height: 60 }),
+            item('other', { group: 'bb' }), item('kept', { group: 'bb', size: 5000 }),
+        ];
+        expect(sortSimilar(items).map(entry => entry.id)).toEqual(['fine', 'crisp', 'blurred', 'small', 'kept', 'other']);
+        expect(sortSimilar(items)[0]).toBe(pickKeeper(items.filter(entry => entry.group === 'aa')));
+        expect(sortSimilar(null)).toEqual([]);
     });
 });

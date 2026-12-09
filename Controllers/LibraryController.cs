@@ -175,6 +175,7 @@ namespace Arcadeia.Controllers
          modified.TranscriptSegments = stored.TranscriptSegments;
          modified.Subtitles = stored.Subtitles;
          modified.Fingerprint = stored.Fingerprint;
+         modified.Sharpness = stored.Sharpness;
       }
 
       // PATCH: /api/library/{path}

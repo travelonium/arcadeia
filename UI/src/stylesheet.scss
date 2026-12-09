@@ -985,6 +985,14 @@ h1, h2, h3, h4, h5, h6 {
                     line-height: 1;
                     filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.55));
                 }
+
+                // a photo that's less sharp than another one that looks like it, which says why it
+                // isn't the one that's kept of them
+                .blurred {
+                    // for what it's there for to be told when pointed at
+                    pointer-events: auto;
+                    color: #ffd27a;
+                }
             }
         }
 

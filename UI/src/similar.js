@@ -20,6 +20,11 @@
 
 import { compareOriginals, findDuplicates } from './duplicates';
 
+// how much less sharp than the sharpest one of its group a photo may be and still be as good a one
+// to keep, as a tenth of the sharpness of a photo comes and goes with how it's compressed, while a
+// photo that's blurred enough to see has lost more of it than that, see MediaSharpness.cs
+export const MARGIN = 0.1;
+
 // the number of bits two fingerprints may differ in and still be taken for the same photo, which
 // is the tolerance of the server, see MediaFingerprint.cs
 export const TOLERANCE = 3;
@@ -147,27 +152,89 @@ export function groupSimilar(items, tolerance = TOLERANCE, videoTolerance = VIDE
     return result;
 }
 
+const pixels = (item) => (item.width ?? 0) * (item.height ?? 0);
+
+// how sharp a photo is, or nothing when it hasn't been measured or there's none to be had of it
+const sharpness = (item) => (item.sharpness > 0) ? item.sharpness : null;
+
 /**
  * Compare two files of the groups of those that look alike for listing them, group by group and
- * the largest of each group first, as that's most likely the one the others were made from.
+ * the largest of each group first, as that's most likely the one the others were made from, and
+ * the sharper one first of those of the same pixels.
  */
 export function compareSimilar(a, b) {
     return (a.group ?? '').localeCompare(b.group ?? '')
-        || (((b.width ?? 0) * (b.height ?? 0)) - ((a.width ?? 0) * (a.height ?? 0)))
+        || (pixels(b) - pixels(a))
+        || ((sharpness(b) ?? 0) - (sharpness(a) ?? 0))
         || ((b.size ?? 0) - (a.size ?? 0))
         || (a.name ?? '').localeCompare(b.name ?? '')
         || (a.fullPath ?? '').localeCompare(b.fullPath ?? '');
 }
 
 /**
- * Compare two photos or videos that look alike by how well each makes the one to keep. The one
- * before the other is the one of more pixels, then the larger file, as the others were most likely made from
- * it, and after that the one that would be kept of two files of the same content.
+ * Compare two photos or videos that look alike and are as sharp as each other by how well each
+ * makes the one to keep. The one before the other is the one of more pixels, then the larger file,
+ * as the others were most likely made from it, and after that the one that would be kept of two
+ * files of the same content.
  */
 export function compareKeepers(a, b) {
-    return (((b.width ?? 0) * (b.height ?? 0)) - ((a.width ?? 0) * (a.height ?? 0)))
+    return (pixels(b) - pixels(a))
         || ((b.size ?? 0) - (a.size ?? 0))
         || compareOriginals(a, b);
+}
+
+// the files of a group that have the most pixels and, of those, the ones that are about as sharp
+// as the sharpest and the ones that are clearly less so. None is taken for less sharp unless the
+// sharpness of all of them is known, which it isn't of the videos nor of the photos indexed
+// before it was measured.
+function contenders(group) {
+    const most = Math.max(...group.map(pixels));
+    const largest = group.filter(item => pixels(item) === most);
+    if (!largest.every(item => sharpness(item) !== null)) return { sharp: largest, blurred: [] };
+    const least = Math.max(...largest.map(sharpness)) * (1 - MARGIN);
+    return { sharp: largest.filter(item => sharpness(item) >= least), blurred: largest.filter(item => sharpness(item) < least) };
+}
+
+/**
+ * Pick the file to keep among the photos or the videos that look alike. It's one of those of the
+ * most pixels, of which the ones clearly less sharp than the sharpest are left out, so a blurred
+ * shot isn't kept over a crisp one of the same picture, and then the one that compareKeepers puts
+ * first. It's picked of the group as a whole as "about as sharp" doesn't put the files in an order.
+ */
+export function pickKeeper(group) {
+    return contenders(group).sharp.slice().sort(compareKeepers)[0];
+}
+
+function groupsOf(items) {
+    const groups = new Map();
+    (items ?? []).forEach((item) => {
+        if (!item.group) return;
+        if (!groups.has(item.group)) groups.set(item.group, []);
+        groups.get(item.group).push(item);
+    });
+    return groups;
+}
+
+/**
+ * Put the files that look alike in the order they're listed in, group by group with the one to
+ * keep of each group first and the others as compareSimilar has them.
+ */
+export function sortSimilar(items) {
+    const sorted = (items ?? []).slice().sort(compareSimilar);
+    const keepers = new Set([...groupsOf(sorted).values()].map(pickKeeper));
+    const first = (item) => keepers.has(item) ? 0 : 1;
+    return sorted.sort((a, b) => (a.group ?? '').localeCompare(b.group ?? '') || (first(a) - first(b)));
+}
+
+/**
+ * Find the photos that are clearly less sharp than another one of the same pixels that looks like
+ * them, which are the ones that aren't kept for it.
+ * @returns {Set} The ids of those photos.
+ */
+export function findBlurred(items) {
+    const blurred = new Set();
+    groupsOf(items).forEach((group) => contenders(group).blurred.forEach(item => blurred.add(item.id)));
+    return blurred;
 }
 
 /**
@@ -176,5 +243,5 @@ export function compareKeepers(a, b) {
  * @returns {Set} The ids of all but the one to keep of each group.
  */
 export function findSimilarCopies(items) {
-    return findDuplicates(items, (item) => item.group, compareKeepers);
+    return findDuplicates(items, (item) => item.group, pickKeeper);
 }
