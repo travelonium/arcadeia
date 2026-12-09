@@ -6,7 +6,7 @@ Arcadeia is an open-source, self-hosted media library for browsing, searching an
 
 [Try The Demo](https://demo.arcadeia.org) · [Installation guide](https://www.arcadeia.org/docs/getting-started.html) · [Website](https://www.arcadeia.org) · [Latest release](https://github.com/travelonium/arcadeia/releases/latest)
 
-![Arcadeia media library with dynamic video thumbnails](https://github.com/user-attachments/assets/36b287d7-5c17-4f9c-a5b3-29dedd02edd9)
+![Arcadeia media library with dynamic video thumbnails](Site/public/media-preview.jpg)
 
 ## What you can do
 
