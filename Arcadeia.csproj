@@ -32,6 +32,7 @@
     <PackageReference Include="Magick.NET.SystemDrawing" Version="8.0.21" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.7" />
     <PackageReference Include="Microsoft.AspNetCore.SpaProxy" Version="10.0.7" />
+    <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.12" />
     <PackageReference Include="System.IO.Hashing" Version="10.0.7" />
     <!-- Derives the version from the git tags, so it must never be set in here -->
     <PackageReference Include="MinVer" Version="8.0.0" PrivateAssets="All" />
