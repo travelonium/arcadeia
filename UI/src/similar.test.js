@@ -263,7 +263,7 @@ describe('the sharpness of the photos that look alike', () => {
 
     it('goes by the sharpest of the group and not by the files one against the other', () => {
         // each is within the margin of the next one but only the first two are of the sharpest
-        const items = [item('a', { sharpness: 100 }), item('b', { sharpness: 92, size: 2000 }), item('c', { sharpness: 85, size: 3000 }), item('d', { sharpness: 78, size: 4000 })];
+        const items = [item('a', { sharpness: 100 }), item('b', { sharpness: 90, size: 2000 }), item('c', { sharpness: 80, size: 3000 }), item('d', { sharpness: 70, size: 4000 })];
         expect(pickKeeper(items).id).toBe('b');
         expect(pickKeeper(items.slice().reverse()).id).toBe('b');
         expect(blurred(...items)).toEqual(['c', 'd']);

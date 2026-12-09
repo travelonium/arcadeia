@@ -576,49 +576,37 @@ namespace Arcadeia.Tests
             Assert.Equal(MediaFingerprint.Calculate(frames), clip.Fingerprint);
         }
 
-        // ── The fingerprint and the sharpness of a photo, which are made of its thumbnail ─────────
+        // ── The fingerprint and the sharpness of a photo, which are made of the photo itself ──────
 
-        private static byte[] Picture(int seed, uint width = 1600, uint height = 1200, double blur = 0.0, ImageMagick.MagickFormat format = ImageMagick.MagickFormat.Jpeg)
+        private static byte[] Picture(int seed, double blur = 0.0)
         {
             ImageMagick.MagickNET.SetRandomSeed((ulong)seed);
 
-            using var image = new ImageMagick.MagickImage("plasma:fractal", new ImageMagick.MagickReadSettings { Width = width, Height = height }) { Format = format, Quality = 90 };
+            using var image = new ImageMagick.MagickImage("plasma:fractal", new ImageMagick.MagickReadSettings { Width = 1600, Height = 1200 }) { Format = ImageMagick.MagickFormat.Jpeg, Quality = 90 };
 
             if (blur > 0.0) image.Blur(0, blur);
 
             return image.ToByteArray();
         }
 
-        // The photo of the index as the given image file, with the large thumbnail of the settings
-        // when one is given.
-        private PhotoFile Photo(byte[] content, byte[]? thumbnail = null, string name = "photo.jpg", bool crop = false)
+        // The photo of the index as the given image file, with a thumbnail of another picture.
+        private PhotoFile Photo(byte[] content)
         {
-            _settings.Object.CurrentValue.Thumbnails = new ThumbnailsSettings
-            {
-                Database = new ThumbnailsDatabaseSettings { Name = "Thumbnails.sqlite", Path = "data" },
-                Video = [],
-                Photo = new() { ["Small"] = new ThumbnailSettings { Width = 160 }, ["Large"] = new ThumbnailSettings { Width = 480, Crop = crop }, ["T"] = new ThumbnailSettings { Count = 1, Width = 480, Height = 272 } },
-                Audio = [],
-            };
-
             var doc = _index["photo"];
 
-            File.Delete(doc.FullPath!);
-
-            doc.Name = name;
-            doc.FullPath = doc.Path + name;
-
-            File.WriteAllBytes(doc.FullPath, content);
+            File.WriteAllBytes(doc.FullPath!, content);
 
             // Match the file on disk so loading it doesn't trigger any (re)processing.
-            var info = new FileInfo(doc.FullPath);
+            var info = new FileInfo(doc.FullPath!);
             doc.Size = info.Length;
             doc.DateCreated = info.CreationTimeUtc;
             doc.DateModified = info.LastWriteTimeUtc;
 
+            byte[] thumbnail = Picture(9);
             var database = new Mock<IThumbnailsDatabase>();
 
-            database.Setup(m => m.GetThumbnail("photo", It.IsAny<string>())).Returns((string _, string label) => (label == "Large") && (thumbnail != null) ? thumbnail : []);
+            database.Setup(m => m.GetThumbnail("photo", It.IsAny<string>())).Returns(thumbnail);
+            database.Setup(m => m.GetThumbnail("photo", It.IsAny<int>())).Returns(thumbnail);
 
             return Load<PhotoFile>(id: "photo", thumbnails: database.Object);
         }
@@ -631,66 +619,69 @@ namespace Arcadeia.Tests
         }
 
         [Fact]
-        public void GenerateFingerprint_OfAPhoto_IsMadeOfItsThumbnail()
+        public void GenerateFingerprint_OfAPhoto_IsMadeOfThePhotoAndNotOfItsThumbnail()
         {
-            byte[] thumbnail = Picture(2, 480, 360);
+            byte[] content = Picture(1);
 
-            using var photo = Photo(Picture(1), thumbnail);
+            using var photo = Photo(content);
 
             Assert.Null(photo.Fingerprint);
             Assert.True(photo.GenerateFingerprint());
-            Assert.Equal(FingerprintOf(thumbnail), photo.Fingerprint);
+            Assert.Equal(FingerprintOf(content), photo.Fingerprint);
             Assert.Equal(photo.Fingerprint, photo.Model.Fingerprint);
         }
 
         [Fact]
-        public void GenerateFingerprint_OfAPhotoWithoutTheThumbnail_IsMadeOfThePhoto()
+        public void GenerateFingerprint_OfAPhoto_MeasuresItsSharpnessAlongWithIt()
         {
             byte[] content = Picture(1);
 
             using var photo = Photo(content);
 
             Assert.True(photo.GenerateFingerprint());
-            Assert.Equal(FingerprintOf(content), photo.Fingerprint);
+            Assert.Equal(MediaSharpness.Calculate(content), photo.Sharpness);
+
+            // Not read again for it, even when it's forced as it is of a file that has changed.
+            File.WriteAllBytes(_index["photo"].FullPath!, Picture(1, blur: 6.0));
+
+            Assert.True(photo.GenerateSharpness(force: true));
+            Assert.Equal(MediaSharpness.Calculate(content), photo.Sharpness);
         }
 
         [Fact]
-        public void GenerateFingerprint_OfAPhotoWhoseThumbnailIsCropped_IsMadeOfThePhoto()
+        public void GenerateFingerprint_OfAPhotoWhoseSharpnessIsKnown_LeavesItUnlessForced()
         {
             byte[] content = Picture(1);
 
-            using var photo = Photo(content, Picture(2, 480, 360), crop: true);
+            using var photo = Photo(content);
+
+            photo.Sharpness = 12.5;
 
             Assert.True(photo.GenerateFingerprint());
-            Assert.Equal(FingerprintOf(content), photo.Fingerprint);
+            Assert.Equal(12.5, photo.Sharpness);
+
+            Assert.True(photo.GenerateFingerprint(force: true));
+            Assert.Equal(MediaSharpness.Calculate(content), photo.Sharpness);
         }
 
         [Fact]
-        public void GenerateFingerprint_OfAPhotoThatMayHaveTransparentParts_IsMadeOfThePhoto()
+        public void GenerateSharpness_OfAPhoto_IsMeasuredOfThePhotoAndNotOfItsThumbnail()
         {
-            byte[] content = Picture(1, format: ImageMagick.MagickFormat.Png);
+            byte[] content = Picture(1);
 
-            using var photo = Photo(content, Picture(2, 480, 360), "photo.png");
+            using var photo = Photo(content);
 
-            Assert.True(photo.GenerateFingerprint());
-            Assert.Equal(FingerprintOf(content), photo.Fingerprint);
-        }
-
-        [Fact]
-        public void GenerateSharpness_OfAPhoto_IsMeasuredOfItsThumbnail()
-        {
-            byte[] thumbnail = Picture(2, 480, 360);
-
-            using var photo = Photo(Picture(1), thumbnail);
+            photo.Fingerprint = "0123456789abcdef";
 
             Assert.Null(photo.Sharpness);
             Assert.True(photo.GenerateSharpness());
-            Assert.Equal(MediaSharpness.Calculate(thumbnail), photo.Sharpness);
+            Assert.Equal(MediaSharpness.Calculate(content), photo.Sharpness);
             Assert.Equal(photo.Sharpness, photo.Model.Sharpness);
+            Assert.Equal("0123456789abcdef", photo.Fingerprint);
         }
 
         [Fact]
-        public void GenerateSharpness_OfAPhotoWithoutTheThumbnail_IsMeasuredOfThePhotoTheSameWay()
+        public void GenerateSharpness_OfABlurredPhoto_IsClearlyLess()
         {
             using var sharp = Photo(Picture(1));
 
@@ -698,18 +689,18 @@ namespace Arcadeia.Tests
 
             double? measured = sharp.Sharpness;
 
-            using var blurred = Photo(Picture(1, blur: 6.0));
+            using var blurred = Photo(Picture(1, blur: 3.0));
 
             Assert.True(blurred.GenerateSharpness());
-            Assert.True(blurred.Sharpness < measured * 0.8, $"{blurred.Sharpness} of the blurred one against {measured}");
+            Assert.True(blurred.Sharpness < measured * 0.5, $"{blurred.Sharpness} of the blurred one against {measured}");
         }
 
         [Fact]
         public void GenerateSharpness_OfAPhotoThatHasIt_IsOnlyMeasuredAgainWhenForced()
         {
-            byte[] thumbnail = Picture(2, 480, 360);
+            byte[] content = Picture(1);
 
-            using var photo = Photo(Picture(1), thumbnail);
+            using var photo = Photo(content);
 
             photo.Sharpness = 12.5;
 
@@ -717,7 +708,7 @@ namespace Arcadeia.Tests
             Assert.Equal(12.5, photo.Sharpness);
 
             Assert.True(photo.GenerateSharpness(force: true));
-            Assert.Equal(MediaSharpness.Calculate(thumbnail), photo.Sharpness);
+            Assert.Equal(MediaSharpness.Calculate(content), photo.Sharpness);
         }
 
         [Fact]

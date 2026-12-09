@@ -341,7 +341,7 @@ namespace Arcadeia
             Logger.LogWarning("Failed To Generate The Fingerprint For: {}, Because: {}", FullPath, e.Message);
          }
 
-         // After the thumbnails as well, as that's what the sharpness of a photo is measured of.
+         // After the fingerprint, along with which that of a photo is measured when the photo is read.
          try
          {
             if ((Created || Modified) && (Checksum != Original?.Checksum))

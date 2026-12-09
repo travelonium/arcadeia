@@ -25,8 +25,8 @@ namespace Arcadeia
    /// <summary>
    /// How sharp a photo is, by which the less blurred one of the photos that look alike is told.
    /// It's the variance of the edges of the photo, which is how much each of its pixels differs
-   /// from the ones around it, in shades of gray and at a width that's the same for every photo so
-   /// the photos of the same picture can be compared. A blurred photo has softer edges and so a
+   /// from the ones around it, in shades of gray and of the photo itself, shrunk when it's larger
+   /// than it takes to tell. A blurred photo has softer edges and so a
    /// lower sharpness than a crisp one of the same picture. It says nothing of two different
    /// pictures, as one of a wall is less sharp than one of a tree however well it's taken.
    /// </summary>
@@ -39,14 +39,22 @@ namespace Arcadeia
       public const double None = 0.0;
 
       /// <summary>
-      /// The width a photo is measured at, which is that of the large thumbnail of the photos, so
-      /// the thumbnail is all that's read for it.
+      /// The most pixels of the longer side a photo is measured at. A larger photo is shrunk to it,
+      /// which leaves the grain and the compression of the photo out of it while a blur of a pixel
+      /// or two still tells. The photos compared are those of the same pixels, so they're all
+      /// measured at the same size.
       /// </summary>
-      public const int Width = 480;
+      public const int Size = 2048;
 
       /// <summary>
-      /// Calculate the sharpness of a photo, as an image file of it at the width it's measured at
-      /// or more.
+      /// How many times smaller than it is a photo is measured at the least, as the blocks a photo
+      /// is compressed in would otherwise count for edges and make a copy that's compressed more
+      /// come out the sharper one.
+      /// </summary>
+      public const int Shrink = 2;
+
+      /// <summary>
+      /// Calculate the sharpness of a photo as an image file.
       /// </summary>
       /// <returns>The sharpness, or None when the image is too small to tell.</returns>
       public static double Calculate(byte[] data)
@@ -69,10 +77,10 @@ namespace Arcadeia
 
          image.ColorSpace = ColorSpace.Gray;
 
-         if (image.Width > Width)
-         {
-            image.Resize(new MagickGeometry(Width, 0));
-         }
+         // Fit within, the longer side whichever way the photo is turned.
+         uint size = Math.Min(Size, Math.Max(image.Width, image.Height) / Shrink);
+
+         if (size >= 3) image.Resize(new MagickGeometry(size, size));
 
          int width = (int)image.Width;
          int height = (int)image.Height;

@@ -26,7 +26,7 @@ namespace Arcadeia.Tests
     /// <summary>
     /// Tests how sharp a photo is told to be on images made up for the purpose. A blurred copy of
     /// an image has to come out clearly less sharp than the image, and a copy that's only compressed
-    /// or of another size about as sharp.
+    /// more no sharper.
     /// </summary>
     // The images made up for the tests come of a seed that is set for all of ImageMagick at once,
     // so the classes making them up aren't run at the same time.
@@ -40,8 +40,7 @@ namespace Arcadeia.Tests
             return new MagickImage("plasma:fractal", new MagickReadSettings { Width = width, Height = height }) { Format = MagickFormat.Png };
         }
 
-        // The sharpness of an image after it has been changed and made a thumbnail of, the way the
-        // thumbnail of a photo is.
+        // The sharpness of an image after it has been changed, written as a photo and read again.
         private static double Sharpness(MagickImage source, Action<MagickImage>? change = null, uint quality = 90)
         {
             using var copy = (MagickImage)source.Clone();
@@ -50,11 +49,7 @@ namespace Arcadeia.Tests
             copy.Format = MagickFormat.Jpeg;
             copy.Quality = quality;
 
-            using var photo = new MagickImage(copy.ToByteArray()) { Format = MagickFormat.Jpeg };
-
-            photo.Thumbnail(new MagickGeometry(MediaSharpness.Width, photo.Height));
-
-            return MediaSharpness.Calculate(photo.ToByteArray());
+            return MediaSharpness.Calculate(copy.ToByteArray());
         }
 
         public static IEnumerable<object[]> Seeds => Enumerable.Range(1, 8).Select(seed => new object[] { seed });
@@ -85,19 +80,33 @@ namespace Arcadeia.Tests
             Assert.Equal(values.OrderByDescending(value => value), values);
         }
 
-        [Fact]
-        public void Calculate_OfAWiderImage_IsMeasuredAtTheSameWidth()
+        [Theory]
+        [MemberData(nameof(Seeds))]
+        public void Calculate_OfACopyCompressedMore_IsNotClearlyMore(int seed)
         {
-            using var scene = Scene(1);
-            using var wide = (MagickImage)scene.Clone();
-            using var narrow = (MagickImage)scene.Clone();
+            using var scene = Scene(seed);
 
-            narrow.Resize(MediaSharpness.Width, 0);
+            double fine = Sharpness(scene, quality: 95);
 
-            double expected = MediaSharpness.Calculate(narrow);
-            double actual = MediaSharpness.Calculate(wide);
+            // It may well be less, which is no harm as it's the smaller file as well, but the blocks
+            // it's compressed in aren't to make it the one that's kept for being the sharper.
+            foreach (uint quality in new uint[] { 85, 70, 50, 30 })
+            {
+                Assert.True(Sharpness(scene, quality: quality) <= fine * 1.15, $"at a quality of {quality} against {fine}");
+            }
+        }
 
-            Assert.InRange(actual, expected * 0.9, expected * 1.1);
+        [Fact]
+        public void Calculate_OfAnImageOnItsSide_IsTheSame()
+        {
+            using var scene = Scene(1, 3200, 2400);
+            using var turned = (MagickImage)scene.Clone();
+
+            turned.Rotate(90);
+
+            double expected = MediaSharpness.Calculate(scene);
+
+            Assert.InRange(MediaSharpness.Calculate(turned), expected * 0.98, expected * 1.02);
         }
 
         [Fact]

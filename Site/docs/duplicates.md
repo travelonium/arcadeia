@@ -38,7 +38,7 @@ Arcadeia tells them apart by a fingerprint of what each file looks like:
 - **Photos** are compared by a small grayscale impression of the picture.
 - **Videos** are compared by their thumbnails through the length of the video, and only with videos of about the same length (within a second, or a hundredth of the length for long ones). A photo is never matched with a video.
 
-New and changed files get a fingerprint when they are scanned. Files that were in your library before this feature have none yet, and the view says **Nothing Fingerprinted Yet** when no file in the folder has one. To give them one, turn on **Force Generate Missing Fingerprints** in [Settings](/docs/settings.html#media-scanner-tab) and run a scan or an update. Photos and videos use their existing thumbnails, so the files themselves are not read. A photo is only read when it has no large thumbnail or may have transparent parts, such as a PNG.
+New and changed files get a fingerprint when they are scanned. Files that were in your library before this feature have none yet, and the view says **Nothing Fingerprinted Yet** when no file in the folder has one. To give them one, turn on **Force Generate Missing Fingerprints** in [Settings](/docs/settings.html#media-scanner-tab) and run a scan or an update. Photos are read for it. Videos use their existing thumbnails, so the videos themselves are not read.
 
 The same scan measures how sharp each photo is, which decides the photo that is kept when you [select the copies to remove](#select-the-copies-to-remove).
 
@@ -69,7 +69,6 @@ Also keep in mind:
 - A video needs its full set of thumbnails before it gets a fingerprint. Turn on **Force Generate Missing Thumbnails** if some are missing.
 - Very short videos (under about 8 seconds) and copies at another frame rate are matched less reliably.
 - The fingerprint of a video depends on the number of thumbnails configured. If you change that number, regenerate the thumbnails before relying on Similar.
-- The fingerprint of a photo is now made of its thumbnail and can come out a bit apart from one made of the photo itself, as the fingerprints from before were. A copy fingerprinted since may then not be listed with one fingerprinted before, mostly on **Strict**. Try a looser sensitivity if you miss a pair.
 - A group can hold files that each look like a third one more than like each other. Look at a group before removing anything from it.
 
 ## Select the copies to remove
@@ -87,10 +86,10 @@ Exactly one file of every group is kept:
 
 When you took several shots of the same picture and some came out blurred, the Similar view keeps a sharp one. A photo that is clearly less sharp than another one of the same pixels in its group shows a droplet mark, and it is never the one that is kept.
 
-- Sharpness is measured on the thumbnail of the photo, so it tells a shot that is visibly blurred, not one that is only a little soft at full size.
-- Photos within a tenth of the sharpest of their group count as equally sharp, because that much comes and goes with compression. The larger file is kept of those.
+- Sharpness is measured on the photo itself, not on its thumbnail, so it also tells a shot that is only a little soft at full size.
+- Photos within 15% of the sharpest of their group count as equally sharp, because that much can come and go with compression. The larger file is kept of those.
 - Shots of a burst are only listed together when they look alike enough. Try the **Loose** sensitivity if they are not.
-- Videos are not measured. Photos that were in your library before this feature are measured when **Force Generate Missing Fingerprints** is on, and a group is chosen the old way until all of its largest photos are.
+- Videos are not measured. Photos that were in your library before this feature are measured when **Force Generate Missing Fingerprints** is on, which reads each of them once, and a group is chosen the old way until all of its largest photos are.
 
 Nothing is deleted by selecting. Check the selection before you delete, especially in the Similar view.
 

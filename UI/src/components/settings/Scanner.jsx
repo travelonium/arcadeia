@@ -291,7 +291,7 @@ export default function Scanner() {
                                 <Card.Body>
                                     <Card.Text className="d-flex align-items-center">
                                         <i className="bi bi-question-circle text-info pe-2"></i>
-                                        Give older indexed photos and videos a fingerprint during scan or update to find the ones that look alike, and measure how sharp the photos are to tell the blurred ones. Default: OFF. Both go by the thumbnails, so the files aren't read again. Those that have them are skipped; new and changed files are always given them.
+                                        Give older indexed photos and videos a fingerprint during scan or update to find the ones that look alike, and measure how sharp the photos are to tell the blurred ones. Default: OFF. The photos are read for it and the videos go by their thumbnails. Those that have them are skipped; new and changed files are always given them.
                                     </Card.Text>
                                 </Card.Body>
                             </Card>

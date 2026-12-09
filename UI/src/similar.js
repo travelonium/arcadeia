@@ -21,9 +21,9 @@
 import { compareOriginals, findDuplicates } from './duplicates';
 
 // how much less sharp than the sharpest one of its group a photo may be and still be as good a one
-// to keep, as a tenth of the sharpness of a photo comes and goes with how it's compressed, while a
-// photo that's blurred enough to see has lost more of it than that, see MediaSharpness.cs
-export const MARGIN = 0.1;
+// to keep, as up to an eighth of the sharpness of a photo comes and goes with how it's compressed,
+// while a photo blurred by as little as half a pixel has lost a third of it, see MediaSharpness.cs
+export const MARGIN = 0.15;
 
 // the number of bits two fingerprints may differ in and still be taken for the same photo, which
 // is the tolerance of the server, see MediaFingerprint.cs
