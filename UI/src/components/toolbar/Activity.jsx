@@ -85,6 +85,7 @@ function useUploadToasts(pending, onShow, onLocate) {
             toast.dismiss('uploads-started');
             const succeeded = items.filter(item => (item.state === 'succeeded') && (item.timestamp >= started));
             const failed = items.filter(item => (item.state === 'failed') && (item.timestamp >= started));
+            const skipped = items.filter(item => (item.state === 'skipped') && (item.timestamp >= started));
             if (succeeded.length === 1) {
                 const name = succeeded[0].name;
                 toast.success(`Uploaded “${name}”.`, { onClick: () => handlers.current.onLocate?.(name) });
@@ -97,6 +98,11 @@ function useUploadToasts(pending, onShow, onLocate) {
                 toast.error(`Failed to upload “${name ?? url}”${reason ? `: ${reason}` : "."}`, { onClick: () => handlers.current.onShow?.() });
             } else if (failed.length > 1) {
                 toast.error(`${failed.length} uploads failed.`, { onClick: () => handlers.current.onShow?.() });
+            }
+            if (skipped.length === 1) {
+                toast.info(`“${skipped[0].name}” is already in the library.`, { onClick: () => handlers.current.onShow?.() });
+            } else if (skipped.length > 1) {
+                toast.info(`Skipped ${skipped.length} items already in the library.`, { onClick: () => handlers.current.onShow?.() });
             }
         }
     }, [pending, store]);
@@ -151,12 +157,14 @@ function Panel({ library, onShowUploads }) {
     const queued = useSelector((state) => count(state, 'queued'));
     const failed = useSelector((state) => count(state, 'failed'));
     const succeeded = useSelector((state) => count(state, 'succeeded'));
+    const skipped = useSelector((state) => count(state, 'skipped'));
     const paused = useSelector((state) => state.ui.uploads.paused);
 
     const summary = [
         (queued > 0) ? `${queued} queued${paused ? " (paused)" : ""}` : null,
         (failed > 0) ? `${failed} failed` : null,
         (succeeded > 0) ? `${succeeded} uploaded` : null,
+        (skipped > 0) ? `${skipped} skipped` : null,
     ].filter(Boolean);
 
     const empty = (jobs.length === 0) && (uploads.length === 0) && (finished.length === 0) && (summary.length === 0);

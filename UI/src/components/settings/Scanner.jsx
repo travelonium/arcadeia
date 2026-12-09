@@ -46,6 +46,7 @@ export default function Scanner() {
     const [startupCleanup, setStartupCleanup] = useState(null);
     const [forceGenerateMissingThumbnails, setForceGenerateMissingThumbnails] = useState(null);
     const [forceDetectMissingSubtitles, setForceDetectMissingSubtitles] = useState(null);
+    const [forceGenerateMissingFingerprints, setForceGenerateMissingFingerprints] = useState(null);
     const [periodicScanIntervalMilliseconds, setPeriodicScanIntervalMilliseconds] = useState(null);
     const [parallelScannerTasks, setParallelScannerTasks] = useState(null);
     const [starting, setStarting] = useState(null);
@@ -56,6 +57,7 @@ export default function Scanner() {
         setStartupCleanup(settings?.Scanner?.StartupCleanup);
         setForceGenerateMissingThumbnails(settings?.Scanner?.ForceGenerateMissingThumbnails);
         setForceDetectMissingSubtitles(settings?.Scanner?.ForceDetectMissingSubtitles);
+        setForceGenerateMissingFingerprints(settings?.Scanner?.ForceGenerateMissingFingerprints);
         setPeriodicScanIntervalMilliseconds(settings?.Scanner?.PeriodicScanIntervalMilliseconds);
         setParallelScannerTasks(settings?.Scanner?.ParallelScannerTasks);
     }, [settings]);
@@ -114,6 +116,11 @@ export default function Scanner() {
             case 'ForceDetectMissingSubtitles':
                 setForceDetectMissingSubtitles(value);
                 dispatch(writeSettings({ Scanner: { ForceDetectMissingSubtitles: value } }));
+                break;
+
+            case 'ForceGenerateMissingFingerprints':
+                setForceGenerateMissingFingerprints(value);
+                dispatch(writeSettings({ Scanner: { ForceGenerateMissingFingerprints: value } }));
                 break;
 
             case 'PeriodicScanIntervalMilliseconds':
@@ -263,6 +270,28 @@ export default function Scanner() {
                                     <Card.Text className="d-flex align-items-center">
                                         <i className="bi bi-question-circle text-info pe-2"></i>
                                         Check older indexed videos for embedded text subtitles during scan or update. Default: OFF. Already checked videos are skipped; image-based subtitles are unsupported.
+                                    </Card.Text>
+                                </Card.Body>
+                            </Card>
+                        </Row>
+
+                        <Row className="force-generate-missing-fingerprints align-items-center mb-3">
+                            <Card className="px-0">
+                                <Card.Header className="pe-2">
+                                    <Row className="align-items-center">
+                                        <Col><b>Force Generate Missing Fingerprints</b></Col>
+                                        <Col xs="auto">
+                                            <ToggleButtonGroup name="force-generate-missing-fingerprints" value={forceGenerateMissingFingerprints ? 1 : 0} onChange={(value) => onChange('ForceGenerateMissingFingerprints', value > 0)}>
+                                                <ToggleButton type="radio" size="sm" id="force-generate-missing-fingerprints-off" variant="outline-secondary" name="radio" disabled={forceGenerateMissingFingerprints == null  || readOnly} value={0}>OFF</ToggleButton>
+                                                <ToggleButton type="radio" size="sm" id="force-generate-missing-fingerprints-on" variant="outline-info" name="radio" disabled={forceGenerateMissingFingerprints == null || readOnly} value={1}>ON</ToggleButton>
+                                            </ToggleButtonGroup>
+                                        </Col>
+                                    </Row>
+                                </Card.Header>
+                                <Card.Body>
+                                    <Card.Text className="d-flex align-items-center">
+                                        <i className="bi bi-question-circle text-info pe-2"></i>
+                                        Give older indexed photos and videos a fingerprint during scan or update to find the ones that look alike. Default: OFF. The photos are read for it and the videos go by their thumbnails. Those that have one are skipped; new and changed files are always given one.
                                     </Card.Text>
                                 </Card.Body>
                             </Card>

@@ -107,6 +107,12 @@ namespace Arcadeia
       public DateTime? DateAccessed { get; set; }
 
       /// <summary>
+      /// Gets or sets the fingerprint of what the file looks like, see MediaFingerprint. It's null
+      /// as long as none has been generated and MediaFingerprint.None when there's none to be had.
+      /// </summary>
+      public string? Fingerprint { get; set; }
+
+      /// <summary>
       /// Gets a tailored MediaContainer model describing a media file.
       /// </summary>
       public override Models.MediaContainer Model
@@ -122,6 +128,7 @@ namespace Arcadeia
             model.Views = Views;
             model.Checksum = Checksum;
             model.DateAccessed = DateAccessed;
+            model.Fingerprint = Fingerprint;
 
             return model;
          }
@@ -136,6 +143,7 @@ namespace Arcadeia
             Checksum = value.Checksum;
             Views = value.Views ?? 0;
             DateAccessed = value.DateAccessed;
+            Fingerprint = value.Fingerprint;
 
             if (string.IsNullOrEmpty(Id)) throw new ArgumentNullException(nameof(Id), "The Id cannot be null or empty.");
 
@@ -306,6 +314,24 @@ namespace Arcadeia
          {
             Logger.LogWarning("Failed To Generate Thumbnails For: {}, Because: {}", FullPath, e.Message);
          }
+
+         // After the thumbnails, as those are what the fingerprint of a video is made of.
+         try
+         {
+            if ((Created || Modified) && (Checksum != Original?.Checksum))
+            {
+               GenerateFingerprint(force: true);
+            }
+            else if (Settings.CurrentValue.Scanner.ForceGenerateMissingFingerprints)
+            {
+               // The files indexed before there were any fingerprints, the same as the backfills above.
+               GenerateFingerprint();
+            }
+         }
+         catch (Exception e)
+         {
+            Logger.LogWarning("Failed To Generate The Fingerprint For: {}, Because: {}", FullPath, e.Message);
+         }
       }
 
       #endregion // Constructors
@@ -333,11 +359,24 @@ namespace Arcadeia
       {
          Logger.LogDebug("Calculating Checksum For: {}", path);
 
+         using var stream = File.OpenRead(path);
+
+         return CalculateChecksum(stream);
+      }
+
+      /// <summary>
+      /// Calculate the checksum of a stream of content, which is the 64-bit XXH3 hash of it with no
+      /// seed as 16 lowercase hexadecimal digits. The UI calculates the very same of a file about to
+      /// be uploaded to find out whether it's in the library already, so the two have to agree.
+      /// </summary>
+      /// <param name="content">The stream to read the content from.</param>
+      public static string CalculateChecksum(Stream content)
+      {
          int bytesRead;
          var hasher = new XxHash3();
          const int bufferSize = 1024 * 1024;
          byte[] buffer = new byte[bufferSize];
-         using var stream = new BufferedStream(File.OpenRead(path), bufferSize);
+         using var stream = new BufferedStream(content, bufferSize);
 
          while ((bytesRead = stream.Read(buffer, 0, buffer.Length)) > 0)
          {
@@ -384,6 +423,18 @@ namespace Arcadeia
       /// <param name="force">Whether to re-probe even if the file was already checked before.</param>
       /// <returns>True if embedded subtitle streams were found and used, false otherwise.</returns>
       public virtual bool DetectSubtitles(bool force = false)
+      {
+         return false;
+      }
+
+      /// <summary>
+      /// Generates the fingerprint of what the media file looks like, by which the files that look
+      /// alike are found whatever their size, compression or format. This method is to be overridden
+      /// for each individual type of media file that has one.
+      /// </summary>
+      /// <param name="force">Whether to generate it again when the file has one already.</param>
+      /// <returns>Whether the file has a fingerprint to go by.</returns>
+      public virtual bool GenerateFingerprint(bool force = false)
       {
          return false;
       }

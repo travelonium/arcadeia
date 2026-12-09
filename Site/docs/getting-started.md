@@ -68,7 +68,28 @@ Open [http://localhost/](http://localhost/) when your browser is on the same mac
 
 Use a small sample first so you can check playback and browsing before importing a larger archive. Videos take longer to process than photos, especially when thumbnails or transcodes are being generated.
 
-Uploads, the media index and thumbnail data use Docker volumes. Keep those volumes when upgrading, and maintain a separate backup of your original media. See [Settings](/docs/settings.html) to connect network storage or enable speech transcription.
+Uploads, the media index and thumbnail data use Docker volumes. Keep those volumes when upgrading, and maintain a separate backup of your original media. See [Settings](/docs/settings.html) to connect network storage or enable speech transcription. Files that are already in your library are skipped when you upload them again; see [Duplicates and Similar Files](/docs/duplicates.html).
+
+## Filter what is listed
+
+The **Filter** menu in the toolbar above the library, next to **Sort**, narrows the files listed:
+
+| Filter | Options |
+| --- | --- |
+| **Type** | Photos, Videos or Folders |
+| **Added** | Today, the last 7, 30 or 365 days, or your own range with **From** and **To** |
+| **Size** | Under 10 MB, 10 to 100 MB, 100 MB to 1 GB, or over 1 GB |
+| **Resolution** | Below HD, HD (720p), Full HD (1080p), or 4K and up |
+| **Duration** | Under 1 minute, 1 to 10 minutes, 10 to 60 minutes, or over an hour |
+
+Choose one option of each filter; choose it again to take it back, or **Clear Filters** to remove them all. The number on the button shows how many are set.
+
+- Filters combine with each other, with a search, and with **Favorites**, **Duplicates**, **Similar** and **Subfolders**.
+- **Type: Photos** or **Videos**, any **Resolution** and any **Duration** leave out the folders, so turn on **Subfolders** to filter everything below a folder.
+- A **Duration** filter leaves only videos, and a **Resolution** filter only photos and videos.
+- **Resolution** goes by the shorter side, so a video filmed upright at 1080 × 1920 counts as Full HD. Full HD covers everything from 1080p up to 4K.
+- **From** and **To** include both days; either can be left empty. Choosing one of the days above them replaces your range, and the other way round.
+- Filters are kept in the address, so the browser's back button undoes them and a link keeps them. They stay set as you move between folders, until you clear them.
 
 ## Stop and troubleshoot
 

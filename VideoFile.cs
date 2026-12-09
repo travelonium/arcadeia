@@ -311,6 +311,49 @@ namespace Arcadeia
          return null;
       }
 
+      /// <summary>
+      /// Overrides the GenerateFingerprint() method of the MediaFile generating the fingerprint of
+      /// the video file from the thumbnails taken of it at even steps through its length, so the
+      /// video itself isn't read for it.
+      /// </summary>
+      public override bool GenerateFingerprint(bool force = false)
+      {
+         if (!force && Fingerprint is not null) return Fingerprint != MediaFingerprint.None;
+
+         List<byte[]> frames = [];
+
+         try
+         {
+            int count = Thumbnails?.Count ?? 0;
+
+            // Left as never tried as long as the video hasn't all of its thumbnails, so it's tried
+            // again once it has and isn't told by the few it had when some couldn't be taken.
+            if ((count == 0) || (count < CountFrames(Settings.CurrentValue.Thumbnails.Video.Values, Duration ?? 0.0)))
+            {
+               Fingerprint = null;
+
+               return false;
+            }
+
+            for (int index = 0; index < count; index++)
+            {
+               byte[]? frame = Thumbnails?[index];
+
+               if (frame is { Length: > 0 }) frames.Add(frame);
+            }
+
+            Fingerprint = MediaFingerprint.Calculate(frames);
+         }
+         catch (Exception e)
+         {
+            Logger.LogDebug("Fingerprint Generation Failed For: {}, Because: {}", FullPath, e.Message);
+
+            Fingerprint = MediaFingerprint.None;
+         }
+
+         return (Fingerprint is not null) && (Fingerprint != MediaFingerprint.None);
+      }
+
       private byte[]? GenerateThumbnail(string path, int position, int width, int height, bool crop)
       {
          string executable = System.IO.Path.Combine(Settings.CurrentValue.FFmpeg.Path ?? "", $"ffmpeg{Platform.Extension.Executable}");
@@ -351,6 +394,15 @@ namespace Arcadeia
       internal static int CountThumbnails(IEnumerable<ThumbnailSettings> thumbnails, double duration)
       {
          return thumbnails.Sum(item => Math.Max(1, Math.Min(item.Count, (int)Math.Floor(duration))));
+      }
+
+      /// <summary>
+      /// Counts the thumbnails taken at even steps through a video of the given duration for the
+      /// supplied thumbnail settings, which are the frames its fingerprint is made of.
+      /// </summary>
+      internal static int CountFrames(IEnumerable<ThumbnailSettings> thumbnails, double duration)
+      {
+         return thumbnails.Where(item => !item.Sprite && (item.Count >= 1)).Select(item => Math.Min(item.Count, (int)Math.Floor(duration))).DefaultIfEmpty(0).Max();
       }
 
       public override int GenerateThumbnails(bool force = false)

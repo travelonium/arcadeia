@@ -22,11 +22,14 @@ import cx from 'classnames';
 import { Button } from './Button';
 import { ViewDropdown } from './ViewDropdown';
 import { SortDropdown } from './SortDropdown';
+import { FilterDropdown } from './FilterDropdown';
 import Dropdown from 'react-bootstrap/Dropdown';
 import { getFlag, setFlag } from '../../utils';
 import { useDispatch, useSelector } from 'react-redux';
 import { useLocation, useSearchParams } from 'react-router';
-import { setView, resetView } from '../../features/ui/slice';
+import { setView, resetView, setSimilarSensitivity } from '../../features/ui/slice';
+import { selectSimilarSensitivity } from '../../features/ui/selectors';
+import { SENSITIVITIES, SENSITIVITY } from '../../similar';
 import { setSort, resetSort } from '../../features/search/slice';
 
 // what the Select menu offers, the predicates are handed to the library as they are
@@ -56,6 +59,7 @@ export default function LibraryToolbar({ library }) {
     const location = useLocation();
     const views = useSelector((state) => state.ui.view);
     const sorts = useSelector((state) => state.search.sort);
+    const sensitivity = useSelector(selectSimilarSensitivity);
     const [searchParams, setSearchParams] = useSearchParams();
 
     // the sort and the view are remembered for each folder, and once for all the search results
@@ -71,15 +75,22 @@ export default function LibraryToolbar({ library }) {
     const sort = sorts[path] ?? sorts;
     const recursive = searchParams.get("recursive") === "true";
     const duplicates = searchParams.get("duplicates") === "true";
+    const similar = searchParams.get("similar") === "true";
     const favorite = getFlag(parseInt(searchParams.get("flags") ?? 0), parseInt(searchParams.get("values") ?? 0), 1) ?? false;
+
+    // the duplicates and the similar files are one or the other
+    const exclusive = { duplicates: "similar", similar: "duplicates" };
 
     function toggle(name, value) {
         setSearchParams((params) => {
             if (value) {
                 params.set(name, true);
+                if (exclusive[name]) params.delete(exclusive[name]);
             } else {
                 params.delete(name);
             }
+            // the one file whose look-alikes are listed only goes with those that look alike
+            if (params.get("similar") !== "true") params.delete("like");
             return params;
         });
     }
@@ -106,9 +117,32 @@ export default function LibraryToolbar({ library }) {
             <div className="chips">
                 <Chip icon={favorite ? "bi-star-fill" : "bi-star"} label="Favorites" title="Only show the favorites" active={favorite} onClick={toggleFavorite} />
                 <Chip icon="bi-files" label="Duplicates" title="Only show the files that have duplicates" active={duplicates} onClick={() => toggle("duplicates", !duplicates)} />
+                <Chip icon="bi-images" label="Similar" title="Only show the photos and the videos that look like another one, whatever their size or format" active={similar && !duplicates} onClick={() => toggle("similar", !similar)} />
+                {
+                    // how alike the files have to look, which only matters while they're listed
+                    (similar && !duplicates) ?
+                    <Dropdown className="sensitivity-menu d-inline" onSelect={(key) => dispatch(setSimilarSensitivity(key))}>
+                        <Dropdown.Toggle as="button" type="button" id="dropdown-sensitivity" className="chip" title="How alike the files have to look to be listed together">
+                            <i className="bi bi-sliders" />
+                            <span>{(SENSITIVITIES[sensitivity] ?? SENSITIVITIES[SENSITIVITY]).label}</span>
+                        </Dropdown.Toggle>
+                        <Dropdown.Menu>
+                            <Dropdown.Header>Sensitivity</Dropdown.Header>
+                        {
+                            Object.entries(SENSITIVITIES).map(([key, value]) => (
+                                <Dropdown.Item key={key} eventKey={key} active={false}>
+                                    <span className="d-flex align-items-center"><i className={cx("bi bi-check2 pe-3", { invisible: key !== sensitivity })}></i>{value.label}</span>
+                                </Dropdown.Item>
+                            ))
+                        }
+                        </Dropdown.Menu>
+                    </Dropdown>
+                    : <></>
+                }
                 <Chip icon="bi-diagram-3" label="Subfolders" title="Include everything in the subfolders" active={recursive} onClick={() => toggle("recursive", !recursive)} />
             </div>
             <span className="divider" />
+            <FilterDropdown searchParams={searchParams} setSearchParams={setSearchParams} />
             <SortDropdown name="sort" tooltip="Sort" label="Sort" value={sort} overridden={path in sorts} onChange={(value) => dispatch(setSort({ path, ...value }))} onReset={() => dispatch(resetSort({ path }))} />
             <ViewDropdown name="view" tooltip="View" value={view} overridden={path in views} onChange={(value) => dispatch(setView({ path, value }))} onReset={() => dispatch(resetView({ path }))} />
             <Dropdown className="selection-menu d-inline" align="end" onSelect={(key) => library.current?.onSelect(selections.find((selection) => selection.key === key)?.predicate)}>
@@ -118,7 +152,8 @@ export default function LibraryToolbar({ library }) {
                 <Dropdown.Menu>
                     <Dropdown.Header>Select</Dropdown.Header>
                 {
-                    selections.map((selection) => (
+                    // among the files that look alike it's all but the one to keep of each group
+                    selections.map((selection) => ((selection.key === "duplicates") && similar && !duplicates) ? { ...selection, label: "Similar", icon: "bi-images" } : selection).map((selection) => (
                         <Dropdown.Item key={selection.key} eventKey={selection.key} active={false}>
                             <span className="d-flex align-items-center"><i className={cx("bi pe-3", selection.icon)}></i>{selection.label}</span>
                         </Dropdown.Item>

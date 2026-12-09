@@ -167,6 +167,17 @@ export class MediaContainer extends Component {
         this.props.navigate(url);
     }
 
+    // list only the files that look like this one, among the files that are listed
+    onSimilar(event) {
+        event.preventDefault();
+        event.stopPropagation();
+        const params = new URLSearchParams(this.props.location.search);
+        params.delete('duplicates');
+        params.set('similar', true);
+        params.set('like', this.state.current.id);
+        this.props.navigate(this.props.location.pathname + "?" + params.toString());
+    }
+
     onEditing(editing) {
         this.props.library.current.editing = editing;
     }
@@ -220,6 +231,11 @@ export class MediaContainer extends Component {
                         {
                             (source.duplicates > 0) ?
                             <span className="property duplicates" role="button" title="Show the duplicates" onClick={this.onDuplicates.bind(this)}><i className="bi bi-files"></i>{source.duplicates}</span> :
+                            <></>
+                        }
+                        {
+                            (source.similar > 0) ?
+                            <span className="property similar" role="button" title={(source.type === "Video") ? "Show the videos that look like this one" : "Show the photos that look like this one"} onClick={this.onSimilar.bind(this)}><i className="bi bi-images"></i>{source.similar}</span> :
                             <></>
                         }
                             <span className="spacer"></span>

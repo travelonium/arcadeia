@@ -213,6 +213,7 @@ namespace Arcadeia.Configuration
       public bool StartupCleanup { get; set; } = false;
       public bool ForceGenerateMissingThumbnails { get; set; }
       public bool ForceDetectMissingSubtitles { get; set; }
+      public bool ForceGenerateMissingFingerprints { get; set; }
 
       [Required(ErrorMessage = "The 'PeriodicScanIntervalMilliseconds' is required for scanner settings.")]
       [Range(0, uint.MaxValue, ErrorMessage = "TimeoutMilliseconds must be an integer.")]

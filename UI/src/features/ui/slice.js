@@ -212,6 +212,7 @@ export const uiSlice = createSlice({
                     timestamp: Date.now()
                 };
                 if (to !== 'failed') delete item.error;
+                if (to !== 'skipped') delete item.existing;
                 // a retried item shouldn't show the status of its previous attempt
                 if (to === 'queued') delete item.status;
                 // remove the item from the array
@@ -249,6 +250,12 @@ export const uiSlice = createSlice({
         },
         setSimultaneousUploads: (state, action) => {
             state.uploads.simultaneous = action.payload ?? initialState.uploads.simultaneous;
+        },
+        setSimilarSensitivity: (state, action) => {
+            state.similar = { ...state.similar, sensitivity: action.payload ?? initialState.similar.sensitivity };
+        },
+        setSkipExistingUploads: (state, action) => {
+            state.uploads.skipExisting = action.payload ?? initialState.uploads.skipExisting;
         },
         setDuplicateUploads: (state, action) => {
             state.uploads.duplicate = action.payload ?? initialState.uploads.duplicate;
@@ -315,6 +322,8 @@ export const {
     switchUploadState,
     removeUploads,
     setSimultaneousUploads,
+    setSimilarSensitivity,
+    setSkipExistingUploads,
     setDuplicateUploads,
     setOverwriteUploads,
     setReupload,

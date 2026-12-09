@@ -32,7 +32,10 @@ features:
     details: Find media by filename, description or advanced query. Optional speech transcription makes spoken words searchable too.
 
   - title: Bring your media together
-    details: Upload files, directories or URLs with drag and drop, and connect network storage locations.
+    details: Upload files, directories or URLs with drag and drop, and connect network storage locations. Uploads already in your library are skipped.
+
+  - title: Clear out the copies
+    details: Find duplicate files and the photos or videos that look alike at another size, quality or format, and select the ones to remove.
 
   - title: Watch in your browser
     details: Transcode videos into web-friendly formats on the fly and browse your library from your devices.
@@ -70,6 +73,10 @@ Use Docker and Docker Compose on a compatible host, then add a few photos or vid
 ### Can I search for words spoken in videos?
 
 Yes. Optional local speech recognition makes transcribed speech searchable. It is disabled by default; enable it in [transcription settings](/docs/settings.html#transcription). Supported embedded text subtitles can also supply searchable text.
+
+### Can Arcadeia find duplicate photos and videos?
+
+Yes. The Duplicates filter lists files with identical content, and the Similar filter lists photos and videos that look alike at another size, quality or format. Uploads that are already in the library are skipped. Read the [duplicates guide](/docs/duplicates.html) for what is and isn't found.
 
 ### Can I use Arcadeia as a public media server?
 

@@ -186,6 +186,37 @@ namespace Arcadeia
          }
       }
 
+      /// <summary>
+      /// Overrides the GenerateFingerprint() method of the MediaFile generating the fingerprint of
+      /// the photo file from the photo itself, not from its thumbnails which may be cropped.
+      /// </summary>
+      public override bool GenerateFingerprint(bool force = false)
+      {
+         // Null as long as it hasn't been tried, so the files there's none to be had of aren't read
+         // again on every scan.
+         if (!force && Fingerprint is not null) return Fingerprint != MediaFingerprint.None;
+
+         if ((Size == 0) || string.IsNullOrEmpty(FullPath))
+         {
+            Fingerprint = MediaFingerprint.None;
+
+            return false;
+         }
+
+         try
+         {
+            Fingerprint = MediaFingerprint.Calculate(FullPath);
+         }
+         catch (Exception e)
+         {
+            Logger.LogDebug("Fingerprint Generation Failed For: {}, Because: {}", FullPath, e.Message);
+
+            Fingerprint = MediaFingerprint.None;
+         }
+
+         return Fingerprint != MediaFingerprint.None;
+      }
+
       public byte[]? Preview(int width = 0, int height = 0, MagickFormat format = MagickFormat.Jpeg)
       {
          byte[]? output = null;

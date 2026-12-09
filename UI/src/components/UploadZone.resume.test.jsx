@@ -27,7 +27,7 @@ import { Provider } from 'react-redux';
 import { MemoryRouter } from 'react-router';
 import { configureStore } from '@reduxjs/toolkit';
 import axios from 'axios';
-import uiReducer, { pauseUploads } from '../features/ui/slice';
+import uiReducer, { pauseUploads, setSkipExistingUploads } from '../features/ui/slice';
 import UploadZone from './UploadZone';
 
 vi.mock('react-toastify', () => ({
@@ -80,6 +80,8 @@ beforeEach(() => {
         reducer: { ui: uiReducer },
         middleware: (getDefaultMiddleware) => getDefaultMiddleware({ serializableCheck: false }),
     });
+    // looking the files up in the library takes its own time and is tested by itself
+    store.dispatch(setSkipExistingUploads(false));
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);

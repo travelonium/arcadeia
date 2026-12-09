@@ -54,6 +54,19 @@ export const selectSucceeded = createSelector(
     }
 );
 
+export const selectSkipped = createSelector(
+    [selectAll], (uploads) => {
+        console.debug('selectSkipped()');
+        return uploads.filter((item) => item.state === 'skipped');
+    }
+);
+
+// the uploads saved before there was such a setting are treated the way the new ones are
+export const selectSkipExisting = (state) => state.ui.uploads.skipExisting ?? true;
+
+// the states saved before there was one have none
+export const selectSimilarSensitivity = (state) => state.ui.similar?.sensitivity ?? "normal";
+
 export const selectProgress = (state) => {
     console.debug('selectProgress()');
     return state.ui.uploads.progress;

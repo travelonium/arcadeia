@@ -34,6 +34,7 @@ Open **Settings** from the application navigation and select a tab from the side
 | **Startup Cleanup** | Turn ON to remove orphaned thumbnail records at scanner startup. **Start Now** queues one cleanup. It neither rebuilds previews nor deletes original files. | OFF; `Scanner.StartupCleanup` |
 | **Force Generate Missing Thumbnails** | Enable backfilling of empty thumbnail slots when files are processed. Existing previews are kept even if dimensions have changed. | OFF; `Scanner.ForceGenerateMissingThumbnails` |
 | **Force Detect Missing Subtitles** | Check older indexed videos that have not had embedded subtitle detection. Already checked videos are skipped. | OFF; `Scanner.ForceDetectMissingSubtitles` |
+| **Force Generate Missing Fingerprints** | Give older indexed photos and videos the fingerprint the [**Similar** view](/docs/duplicates.html#find-similar-photos-and-videos) finds the ones that look alike by. The photos are read for it; the videos go by their thumbnails, so a video that has not all of its thumbnails yet is tried again on the next scan. Files that have one are skipped; new and changed files are always given one. | OFF; `Scanner.ForceGenerateMissingFingerprints` |
 | **Periodic Scan Interval** | Move the slider from OFF to a whole-hour interval, up to 168 hours. OFF disables periodic jobs, while startup and manual scans remain available. | 1 hour; stored as `Scanner.PeriodicScanIntervalMilliseconds` |
 | **Parallel Scanner Tasks** | Choose simultaneous scanning tasks, from 1 up to the displayed logical processor count. Increase cautiously for large archives. | 4 in configuration; `Scanner.ParallelScannerTasks` |
 
@@ -148,6 +149,7 @@ The scanner indexes photos and videos, extracts their metadata and generates thu
 | `StartupCleanup` | `false` | Remove orphaned thumbnail records whose media IDs are absent from Solr at scanner startup. |
 | `ForceGenerateMissingThumbnails` | `false` | Regenerate missing thumbnails when media is accessed or scanned. |
 | `ForceDetectMissingSubtitles` | `false` | Check previously indexed videos for embedded subtitle streams that have not been detected. |
+| `ForceGenerateMissingFingerprints` | `false` | Generate the fingerprints the **Similar** view goes by for previously indexed photos and videos. |
 | `PeriodicScanIntervalMilliseconds` | `3600000` | Interval between scans, in milliseconds; `0` disables periodic scans. |
 | `ParallelScannerTasks` | `4` | Number of concurrent scanning tasks. More tasks increase resource use. |
 | `Folders` | `["/Network", "/Uploads"]` | Folders scanned recursively. |

@@ -49,8 +49,14 @@ const FIELDS = "id,name,type,parent,parentType,parents,description,path,fullPath
                "checksum,dateAdded,dateCreated,dateModified,dateTaken,dateAccessed,contentType,extension," +
                "thumbnails,duration,width,height,transcriptLanguage,subtitles,name_ngram,description_ngram,path_ngram";
 
+import { findDuplicates, findHeirs, compareOriginals } from '../duplicates';
+import { filterQueries } from '../filters';
+import { groupSimilar, compareSimilar, compareKeepers, findSimilarCopies, SENSITIVITIES, SENSITIVITY } from '../similar';
 import { setScrollPosition } from '../features/ui/slice';
 import { clone, extract, size, querify, withRouter, isEqualExcluding, differenceWith, getFlag, encodePath } from '../utils';
+
+// how many checksums of duplicates are sent to the index at once, well within what it takes in a request
+const DUPLICATES_BATCH = 20000;
 
 // how long after the items arrive their tiles are still staggered, and over how many steps at most
 const ENTRANCE_WINDOW = 600;
@@ -144,6 +150,16 @@ export class Library extends Component {
         return this.props.searchParams.get("duplicates") === "true";
     }
 
+    // the photos that look alike, which the exact duplicates of a file take precedence over
+    get similar() {
+        return (this.props.searchParams.get("similar") === "true") && !this.duplicates;
+    }
+
+    // the id of the one file whose look-alikes are listed, when it isn't all of those that look alike
+    get like() {
+        return this.similar ? this.props.searchParams.get("like") : null;
+    }
+
     componentDidMount() {
         console.debug("componentDidMount()");
         // install the event handler for keydown keyboard events
@@ -186,6 +202,12 @@ export class Library extends Component {
             const nextDuplicates = nextProps.searchParams.get("duplicates") === "true";
             const currentDuplicates = currentProps.searchParams.get("duplicates") === "true";
             if (currentDuplicates !== nextDuplicates) {
+                shouldUpdate = true;
+                break;
+            }
+
+            // or the one of the similar photos?
+            if (currentProps.searchParams.get("similar") !== nextProps.searchParams.get("similar")) {
                 shouldUpdate = true;
                 break;
             }
@@ -237,6 +259,12 @@ export class Library extends Component {
 
     componentDidUpdate(prevProps) {
         console.debug("componentDidUpdate()");
+        // the files that look alike are grouped again when how alike they have to look has changed,
+        // without retrieving their fingerprints again
+        if (this.similar && (prevProps.ui?.similar?.sensitivity !== this.props.ui?.similar?.sensitivity) && isEqualExcluding(prevProps.location, this.props.location, 'key')) {
+            this.search({ regroup: true });
+            return;
+        }
         const currentName = this.name;
         const prevDuplicates = prevProps.searchParams.get("duplicates") === "true";
         const currentDuplicates = this.duplicates;
@@ -389,6 +417,36 @@ export class Library extends Component {
     }
 
     /**
+     * Make a MediaContainer a favorite.
+     * @returns {Promise<boolean>} Whether it is one now.
+     */
+    favor(source) {
+        const flags = source.flags ?? [];
+        if (flags.includes('Favorite')) return Promise.resolve(true);
+        return fetch("/api/library" + encodePath(source.fullPath), {
+            method: "PATCH",
+            headers: {
+                accept: "application/json",
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ ...clone(source), flags: [...flags, 'Favorite'] })
+        })
+        .then((response) => {
+            if (!response.ok) throw new Error(`Failed to mark ${source.fullPath} as a favorite.`);
+            return response.json();
+        })
+        .then((response) => new Promise((resolve) => {
+            // it may not be among the files listed anymore, when another folder has been opened
+            const index = (this.state.items ?? []).findIndex(x => x.id === source.id);
+            if (index === -1) resolve(true); else this.set(index, response, true, () => resolve(true));
+        }))
+        .catch((error) => {
+            console.error(error);
+            return false;
+        });
+    }
+
+    /**
      * Delete a MediaContainer or the selected MediaContainers.
      * @param {*} source The MediaContainer to delete and if undefined, all selected MediaContainers are deleted.
      * @param {(source, succeeded) => void} callback The callback function to call with the source and success status.
@@ -411,9 +469,26 @@ export class Library extends Component {
             const job = { id: `delete-${Date.now()}`, kind: 'delete', title: `Deleting ${total} ${(total === 1) ? "Item" : "Items"}` };
             this.props.dispatch(reportJob({ ...job, detail: items[0].name, progress: 0, state: 'active' }));
 
+            // among the duplicates and the files that look alike, a favorite that's deleted while
+            // others of its group stay is taken over by the one of them that would be kept
+            const key = this.similar ? ((item) => item.group) : (this.duplicates ? ((item) => item.checksum) : null);
+            const heirs = key ? findHeirs(this.state.items, new Set(items.map(item => item.id)), key, this.similar ? compareKeepers : compareOriginals) : [];
+            const kept = new Set();
+            let favored = 0;
+
             // delete items sequentially to show progress
             const start = async () => {
+                // before anything is deleted, so no favorite is lost for a file that couldn't become
+                // one, in which case the favorites it was for are left as they are
+                for (const { heir, favorites } of heirs) {
+                    if (await this.favor(heir)) favored++; else favorites.forEach(id => kept.add(id));
+                }
                 for (const item of items) {
+                    if (kept.has(item.id)) {
+                        failed.push(item);
+                        completed++;
+                        continue;
+                    }
                     try {
                         this.props.dispatch(reportJob({ ...job, detail: item.name, progress: completed / total }));
                         const result = await this.delete(item);
@@ -440,11 +515,12 @@ export class Library extends Component {
                 // show final result
                 if (succeeded.length > 0) {
                     toast.success(`Deleted ${succeeded.length} item${succeeded.length > 1 ? 's' : ''} successfully.`);
+                    if (favored > 0) toast.info(`Kept ${favored} favorite${favored > 1 ? 's' : ''} by marking the ${favored > 1 ? 'files' : 'file'} that stayed.`);
 
                     // remove deleted items from state in one batch update
                     const deleted = new Set(succeeded.map(item => item.id));
                     this.setState(prevState => ({
-                        items: prevState.items.filter(item => !deleted.has(item.id))
+                        items: (prevState.items ?? []).filter(item => !deleted.has(item.id))
                     }), () => {
                         // clear selection for deleted items
                         deleted.forEach(id => this.selected.delete(id));
@@ -466,12 +542,8 @@ export class Library extends Component {
             return;
         }
 
-        const index = this.state.items.findIndex(x => x.id === source.id);
-        if (index === -1) {
-            const error = new Error("Item not found");
-            callback?.(source, false);
-            return Promise.reject(error);
-        }
+        // the file is deleted by its path whether it's still among the files listed or not, as the
+        // rest of a selection is deleted after another folder has been opened as well
         return fetch("/api/library" + encodePath(source.fullPath), {
             method: "DELETE",
             headers: {
@@ -570,80 +642,14 @@ export class Library extends Component {
     }
 
     /**
-     * Select duplicate files based on checksum, excluding the original.
-     * The original is determined by:
-     * 1. The file without an index like (1), (2), etc.
-     * 2. If all have indices or none do, the one with the oldest dateAdded
+     * Select the duplicate files, which are all but the one to keep of the files of the same content,
+     * or of the photos that look alike when it's those that are listed.
      */
     selectDuplicates() {
         this.anchor = null;
         this.selected.clear();
-        if (!this.state.items) {
-            this.forceUpdate();
-            return;
-        }
-        // group items by checksum
-        const checksumGroups = new Map();
-        this.state.items.forEach((item) => {
-            if (item.checksum) {
-                if (!checksumGroups.has(item.checksum)) {
-                    checksumGroups.set(item.checksum, []);
-                }
-                checksumGroups.get(item.checksum).push(item);
-            }
-        });
-
-        // for each group with duplicates, find the original and select the rest
-        checksumGroups.forEach((group) => {
-            if (group.length > 1) {
-                // helper function to check if a name has an index like (1), (2), etc.
-                // matches patterns like "photo (1).jpg", "video ( 2 ).mp4", "file(3).png"
-                const hasIndex = (name) => /\s*\(\s*\d+\s*\)\.\w+$/.test(name);
-
-                // find files without indices
-                const withoutIndex = group.filter(item => !hasIndex(item.name));
-
-                let original;
-
-                // strategy 1: if there's exactly one file without an index, that's the original
-                if (withoutIndex.length === 1) {
-                    original = withoutIndex[0];
-                } else {
-                    // strategy 2: use the oldest dateAdded from all items
-                    // if dates are equal, use lexicographically smallest name as tiebreaker
-                    original = group.reduce((oldest, current) => {
-                        const oldestDate = oldest.dateAdded ? new Date(oldest.dateAdded) : new Date(0);
-                        const currentDate = current.dateAdded ? new Date(current.dateAdded) : new Date(0);
-
-                        // compare dates
-                        if (currentDate < oldestDate) {
-                            return current;
-                        } else if (currentDate > oldestDate) {
-                            return oldest;
-                        }
-
-                        // dates are equal, compare names (lexicographically)
-                        const nameComparison = (current.name || '').localeCompare(oldest.name || '');
-                        if (nameComparison !== 0) {
-                            return nameComparison < 0 ? current : oldest;
-                        }
-
-                        // names are also equal - this is ambiguous, return null to indicate we should skip this group
-                        return null;
-                    });
-                }
-
-                // only select items if we found a clear original (not ambiguous)
-                if (original !== null) {
-                    group.forEach((item) => {
-                        if (item.id !== original.id) {
-                            this.selected.add(item.id);
-                        }
-                    });
-                }
-            }
-        });
-
+        const duplicates = this.similar ? findSimilarCopies(this.state.items) : findDuplicates(this.state.items);
+        duplicates.forEach(id => this.selected.add(id));
         // force a re-render to update the visual selection state
         this.forceUpdate();
     }
@@ -691,7 +697,99 @@ export class Library extends Component {
         });
     }
 
-    search({path = this.path, name = undefined, start = 0, callback = undefined}) {
+    /**
+     * Query the Solr index, in the address of the request or in its body when there's too much for an address.
+     */
+    request(input, signal, post = false) {
+        const target = `${this.props.settings?.Solr?.URL}/select`;
+        const parameters = querify(input);
+        return fetch(post ? target : (target + "?" + parameters.toString()), {
+            ...(post && { method: 'POST', body: parameters }),
+            signal: signal,
+            credentials: 'include',
+            headers: {
+                'Accept': 'application/json',
+            },
+        })
+        .then((response) => {
+            if (response.ok) return response.json();
+            let message = "Error querying the Solr index!";
+            return response.text().then((data) => {
+                try {
+                    let json = JSON.parse(data);
+                    let exception = extract(null, json, "error", "msg");
+                    if (exception) message = exception;
+                } catch (error) {}
+                throw Error(message);
+            });
+        });
+    }
+
+    /**
+     * Find the checksums shared by two or more of the files a query matches, with how many share each.
+     */
+    findDuplicates(input, signal) {
+        const { q, fq, qf, defType, wt } = input;
+        return this.request({
+            q, fq, qf, defType, wt,
+            "q.op": input["q.op"],
+            rows: 0,
+            "json.facet": JSON.stringify({
+                checksums: { type: "terms", field: "checksum", mincount: 2, limit: -1 }
+            }),
+        }, signal)
+        .then((result) => {
+            const buckets = result?.facets?.checksums?.buckets ?? [];
+            return Object.fromEntries(buckets.map(bucket => [bucket.val, bucket.count]));
+        });
+    }
+
+    /**
+     * Retrieve all the files a query matches that have one of the given checksums.
+     */
+    /**
+     * Find the photos and the videos that look alike among the files a query matches. Only their
+     * ids, their fingerprints and what tells a video from a photo and its length are retrieved for
+     * it, as there may be very many of them.
+     * @returns The group and the size of it by the id of every file that looks like another, and
+     * the count of the files that have a fingerprint at all.
+     */
+    async findSimilar(input, signal, regroup = false) {
+        const { q, fq, qf, defType, wt, rows } = input;
+        // the fingerprints retrieved last are grouped again when it's only the sensitivity that changed
+        let photos = regroup ? this.fingerprints : null;
+        if (!photos) {
+            photos = [];
+            for (let start = 0, numFound = 1; start < numFound; start += rows) {
+                const result = await this.request({ q, fq, qf, defType, wt, "q.op": input["q.op"], fl: "id,fingerprint,type,duration", sort: "id asc", rows, start }, signal);
+                numFound = result?.response?.numFound ?? 0;
+                photos.push(...(result?.response?.docs ?? []));
+            }
+            this.fingerprints = photos;
+        }
+        const { photos: tolerance, videos: videoTolerance } = SENSITIVITIES[this.props.ui?.similar?.sensitivity] ?? SENSITIVITIES[SENSITIVITY];
+        return { groups: groupSimilar(photos, tolerance, videoTolerance), count: photos.length };
+    }
+
+    /**
+     * @param {string} field The field the values are of, the checksum unless given.
+     */
+    async retrieveDuplicates(input, checksums, signal, field = "checksum") {
+        const docs = [];
+        // the checksums go in the body of the requests as they wouldn't fit in an address, and in
+        // batches as the index only takes a body of a couple of megabytes
+        for (let index = 0; index < checksums.length; index += DUPLICATES_BATCH) {
+            const fq = [...input.fq, `{!terms f=${field}}` + checksums.slice(index, index + DUPLICATES_BATCH).join(",")];
+            for (let start = 0, numFound = 1; start < numFound; start += input.rows) {
+                const result = await this.request({ ...input, fq, start }, signal, true);
+                numFound = result?.response?.numFound ?? 0;
+                docs.push(...(result?.response?.docs ?? []));
+            }
+        }
+        return { response: { numFound: docs.length, docs } };
+    }
+
+    search({path = this.path, name = undefined, start = 0, callback = undefined, regroup = false}) {
         const rows = 10000;
         const deleted = false;
         const searching = this.searching;
@@ -699,9 +797,10 @@ export class Library extends Component {
         const recursive = this.recursive;
         const favorite = this.favorite;
         const duplicates = this.duplicates;
+        const similar = this.similar;
+        const like = this.like;
         const solrUrl = this.props.settings?.Solr?.URL;
         if (!solrUrl) return;
-        const target = `${solrUrl}/select`;
         const sort = (searching ? this.props.search.sort['search'] : this.props.search.sort[path]) ?? this.props.search.sort;
         const input = {
             q: query,
@@ -726,7 +825,9 @@ export class Library extends Component {
             duplicates: {
                 q: "{!term f=checksum v=$row.checksum}",
                 fq: [
-                    "-id:{!term f=id v=$row.id}"
+                    "-id:{!term f=id v=$row.id}",
+                    // a deleted file isn't one to be found as a duplicate, like it isn't listed
+                    ...(deleted ? [] : ["-flags:Deleted"]),
                 ],
                 start: 0,
                 rows: duplicates ? rows : 0,
@@ -746,7 +847,7 @@ export class Library extends Component {
             }
             // use recursive path filtering if:
             // - recursive flag is true AND (searching OR duplicates mode)
-            if (recursive && (searching || duplicates)) {
+            if (recursive && (searching || duplicates || similar)) {
                 input.fq.push("path:" + path.replace(/([+\-!(){}[\]^"~*?:\\/ ])/g, "\\$1") + "*");
                 // TODO: Replace path with the following when parents filtering is properly in place
                 // input.fq.push("{!join from=id to=parents}fullPath:\"" + path + "\"");
@@ -758,12 +859,26 @@ export class Library extends Component {
             if (duplicates) {
                 // filter to only include items that have a checksum (required for duplicate detection)
                 input.fq.push("checksum:[* TO *]");
-                // note: we fetch all documents and filter client-side to avoid memory issues
-                // the duplicates subquery will be used to identify which items have duplicates
             }
+            if (similar) {
+                // only the photos and the videos that have a fingerprint to go by
+                input.fq.push("fingerprint:[* TO *]", "-fingerprint:none");
+            }
+            // what the files are narrowed down by, the duplicates and those that look alike as well
+            input.fq.push(...filterQueries(this.props.searchParams));
+        }
+        // the files listed as duplicates are those sharing their checksum with another one among the
+        // very files listed, so each of them is shown along with at least one of its duplicates
+        // and the photos listed as similar are those that look like another one among them
+        const grouping = (duplicates && !name) || similar;
+        if (grouping) {
+            // the count of each file comes with its checksum, there's nothing left to look up per file
+            input.fl = `${FIELDS},children:[subquery]`;
+            delete input.duplicates;
         }
         this.controller.abort();
         this.controller = new AbortController();
+        const signal = this.controller.signal;
         // clear the update scroll position timeout, it's too late to do that
         if (this.storeScrollPositionTimeout !== null) clearTimeout(this.storeScrollPositionTimeout);
         if (!start) {
@@ -777,30 +892,33 @@ export class Library extends Component {
             loading: true,
             status: "Requesting",
         }, () => {
-            fetch(target + "?" + querify(input).toString(), {
-                signal: this.controller.signal,
-                credentials: 'include',
-                headers: {
-                    'Accept': 'application/json',
-                },
-            })
-            .then((response) => {
-                if (!response.ok) {
-                    let message = "Error querying the Solr index!";
-                    return response.text().then((data) => {
-                        try {
-                            let json = JSON.parse(data);
-                            let exception = extract(null, json, "error", "msg");
-                            if (exception) message = exception;
-                        } catch (error) {}
-                        throw Error(message);
-                    });
-                } else {
-                    this.setState({
-                        status: "Loading",
-                    });
+            // the duplicates are found first, and then only the files that are among them are retrieved
+            let checksums = {};
+            let groups = new Map();
+            let fingerprints = 0;
+            const found = !grouping ? Promise.resolve() : (similar ? this.findSimilar(input, signal, regroup) : this.findDuplicates(input, signal));
+            found.then((found) => {
+                if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+                if (!grouping) return this.request(input, signal);
+                if (similar) {
+                    groups = found.groups;
+                    fingerprints = found.count;
+                    if (like) {
+                        // only the group of the one file asked for, which is none when it looks
+                        // like no other among the files listed
+                        const group = groups.get(like)?.group;
+                        groups = new Map([...groups].filter(([, entry]) => entry.group === group));
+                    }
+                    return this.retrieveDuplicates(input, [...groups.keys()], signal, "id");
                 }
-                return response.json();
+                checksums = found;
+                return this.retrieveDuplicates(input, Object.keys(checksums), signal);
+            })
+            .then((result) => {
+                this.setState({
+                    status: "Loading",
+                });
+                return result;
             })
             .then((result) => {
                 let numFound;
@@ -821,17 +939,26 @@ export class Library extends Component {
                             })
                         ];
                     });
-                } else if (duplicates && !name) {
-                    // when in duplicates mode without a specific file:
-                    // 1. process all documents to add duplicate counts
-                    // 2. filter to only show documents that have duplicates (numFound > 0)
-                    // note: sorting by checksum will happen after all batches are fetched
-                    docs = docs.map((doc) => {
-                        doc.duplicates = doc?.duplicates?.numFound ?? 0;
+                } else if (similar) {
+                    // the photos retrieved are the ones that look like another one among the files
+                    // listed, each with the group it's in and as many as there are others in it
+                    docs = docs.filter(doc => groups.has(doc.id)).map((doc) => {
+                        const { group, size } = groups.get(doc.id);
+                        doc.group = group;
+                        doc.similar = size - 1;
+                        doc.duplicates = 0;
                         doc.children = doc?.children?.docs ?? [];
                         return doc;
-                    })
-                    .filter(doc => doc.duplicates > 0);
+                    });
+                } else if (grouping) {
+                    // when in duplicates mode without a specific file, the files retrieved are the ones
+                    // with duplicates among the files listed and each has as many as share its checksum
+                    // note: sorting by checksum will happen after all batches are fetched
+                    docs = docs.map((doc) => {
+                        doc.duplicates = Math.max((checksums[doc.checksum] ?? 1) - 1, 0);
+                        doc.children = doc?.children?.docs ?? [];
+                        return doc;
+                    });
                 } else {
                     // normal mode: just add duplicate counts
                     docs = docs.map((doc) => {
@@ -840,13 +967,14 @@ export class Library extends Component {
                         return doc;
                     });
                 }
-                const more = numFound > (rows + start);
+                // the duplicates have all been retrieved by now, whatever it took
+                const more = !grouping && (numFound > (rows + start));
                 this.items = this.items.concat(docs);
 
                 // when all batches are fetched, sort by checksum in duplicates mode
                 let finalItems = this.items;
-                if (!more && duplicates && !name) {
-                    finalItems = this.items.slice().sort((a, b) => {
+                if (!more && grouping) {
+                    finalItems = similar ? this.items.slice().sort(compareSimilar) : this.items.slice().sort((a, b) => {
                         // sort by checksum to group duplicates together, then by name
                         const checksumA = a.checksum || '';
                         const checksumB = b.checksum || '';
@@ -868,12 +996,13 @@ export class Library extends Component {
                 this.setState(
                     {
                         loading: more,
-                        status: docs.length ? "" : "No Results",
+                        // none of the files indexed before there were fingerprints has one until it's given one
+                        status: docs.length ? "" : ((similar && !fingerprints) ? "Nothing Fingerprinted Yet" : "No Results"),
                         items: more ? this.state.items : finalItems
                     },
                     () => {
                         if (more) {
-                            this.search({ path, start: start + rows });
+                            this.search({ path, name, start: start + rows, callback });
                         } else {
                             const index = (searching ? 0 : this.props.ui.scrollPosition[path]) ?? 0;
                             this.showScrollToTop(index && !searching);
@@ -1098,6 +1227,8 @@ export class Library extends Component {
         const params = new URLSearchParams(this.props.location.search);
         params.delete('duplicates');
         params.delete('query');
+        // the one file whose look-alikes are listed isn't in the folder that's opened
+        params.delete('like');
         if (typeof source === 'object') url = encodePath(source.fullPath) + "?" + params.toString();
         else url = encodePath(source) + "?" + params.toString();
         this.props.navigate(url);
@@ -1455,7 +1586,7 @@ export class Library extends Component {
         // results (it might not match the query or have a duplicate), so fall back to a full
         // refresh() there; otherwise just fetch and insert the one new item, which avoids
         // re-fetching the entire (possibly huge) directory listing just to show one new file
-        if (this.searching || this.duplicates) {
+        if (this.searching || this.duplicates || this.similar) {
             this.refresh((succeeded) => {
                 if (succeeded) {
                     const index = this.state.items.findIndex(x => x.name === name);
@@ -1562,6 +1693,8 @@ export class Library extends Component {
                                             const params = new URLSearchParams(this.props.location.search);
                                             params.delete('query');
                                             params.delete('duplicates');
+                                            params.delete('similar');
+                                            params.delete('like');
                                             if (params.size) link += "?" + params.toString();
                                             this.props.navigate(link);
                                         }
@@ -1644,6 +1777,7 @@ const mapStateToProps = (state) => ({
         theme: state.ui.theme,
         scrollPosition: state.ui.scrollPosition,
         uploads: state.ui.uploads,
+        similar: state.ui.similar,
     },
     search: {
         sort: state.search.sort

@@ -43,7 +43,7 @@ const persistConfig = {
     key: 'root',
     // the jobs of the activity panel are only meaningful while the page that reported them is open
     blacklist: ['search', 'settings', 'activity'],
-    version: 9,
+    version: 11,
     storage,
     migrate: createMigrate({
         2: (state) => {
@@ -145,6 +145,28 @@ const persistConfig = {
                 ui: {
                     ...state.ui,
                     player: state?.ui?.player ?? uiInitialState.player,
+                }
+            };
+        },
+        10: (state) => {
+            if (!state.ui?.uploads) return state;
+            return {
+                ...state,
+                ui: {
+                    ...state.ui,
+                    uploads: {
+                        ...state.ui.uploads,
+                        skipExisting: state.ui.uploads.skipExisting ?? uiInitialState.uploads.skipExisting,
+                    }
+                }
+            };
+        },
+        11: (state) => {
+            return {
+                ...state,
+                ui: {
+                    ...state.ui,
+                    similar: state?.ui?.similar ?? uiInitialState.similar,
                 }
             };
         }

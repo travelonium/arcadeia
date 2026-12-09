@@ -25,9 +25,10 @@ import { Component } from 'react';
 import { connect } from "react-redux";
 import { toast } from 'react-toastify';
 import Badge from 'react-bootstrap/Badge';
+import { checksum, findExisting } from '../checksum';
 import { extract, withRouter, encodePath } from '../utils';
 import { Container, Row, Col } from 'react-bootstrap';
-import { selectAll, selectActive, selectQueued, selectSucceeded, selectFailed } from '../features/ui/selectors';
+import { selectAll, selectActive, selectQueued, selectSucceeded, selectFailed, selectSkipExisting } from '../features/ui/selectors';
 import { queueUpload, startUploadThunk, updateUpload, switchUploadState, switchUploadStateThunk } from '../features/ui/slice';
 
 export class UploadZone extends Component {
@@ -37,6 +38,9 @@ export class UploadZone extends Component {
     constructor(props) {
         super(props);
         this.uploadTimeout = null;
+        // the files taken from the queue so far in their order, as the ones on their way to the server
+        // or just arrived aren't in the index yet
+        this.taken = [];
         this.state = {
             dragging: false,
             timestamp: null,
@@ -275,9 +279,9 @@ export class UploadZone extends Component {
                 const file = item?.file;
                 const path = item?.path;
                 if (file) {
-                    this.uploadFile(file, key, path);
+                    this.uploadFile(file, key, path, item?.force);
                 } else if (url) {
-                    this.uploadUrl(url, key, path);
+                    this.uploadUrl(url, key, path, item?.force);
                 } else {
                     console.error("Neither the file nor the URL were valid!");
                 }
@@ -287,7 +291,64 @@ export class UploadZone extends Component {
         });
     }
 
-    uploadFile(file, key, path) {
+    /**
+     * Find a file with the very content of one about to be uploaded, in the library or among the files
+     * sent to it since the page was opened.
+     * @returns The name, the path and the fullPath of the file found, or null.
+     */
+    async findExisting(file, onProgress = undefined) {
+        const existing = await findExisting(file, this.props.settings?.Solr?.URL, onProgress);
+        if (existing) return existing;
+        // the files of the same size taken from the queue before it are compared by their content as
+        // well, and only those before it so that two of the same content aren't both left out
+        const index = this.taken.findIndex(item => item.file === file);
+        const earlier = this.taken.slice(0, Math.max(index, 0)).filter(item => !item.skipped && (item.file !== file) && (item.file.size === file.size));
+        if (!earlier.length) return null;
+        const value = await checksum(file, onProgress);
+        for (const item of earlier) {
+            item.checksum ??= await checksum(item.file);
+            if (item.checksum === value) return { name: item.file.name, path: item.path, fullPath: pb.join(item.path, item.file.name) };
+        }
+        return null;
+    }
+
+    /**
+     * Upload a file, unless its content is in the library already and such files are to be left out.
+     * @param {boolean} force Whether to upload it even then.
+     */
+    uploadFile(file, key, path, force = false) {
+        const taken = { file, path, skipped: false };
+        this.taken.push(taken);
+        if (force || !this.props.ui.uploads.skipExisting) return this.sendFile(file, key, path);
+        const index = this.started.length;
+        this.props.dispatch(updateUpload({
+            key: key,
+            value: {
+                name: file.name,
+                path: path
+            }
+        }));
+        this.onUploadProgress(key, index, "Checking...", file.name, 0.0);
+        this.findExisting(file, this.onUploadProgress.bind(this, key, index, "Checking...", file.name))
+        .catch((error) => {
+            // it's uploaded like any other when there's no telling
+            console.warn("Failed to look the file up in the library:", error);
+            return null;
+        })
+        .then((existing) => {
+            if (!existing) return this.sendFile(file, key, path);
+            console.log("Already in the Library:", file.name, "as", existing.fullPath);
+            taken.skipped = true;
+            this.props.dispatch(switchUploadState({ key: key, to: 'skipped' }));
+            this.props.dispatch(updateUpload({ key: key, value: { existing, status: "Already in the Library" } }));
+            // next!
+            this.upload(null, true);
+        });
+        // process any remaining queued items
+        this.upload(null, true);
+    }
+
+    sendFile(file, key, path) {
         const fileName = file.name;
         const index = this.started.length;
         let data = new FormData();
@@ -345,6 +406,8 @@ export class UploadZone extends Component {
                 // well, something else must've happened
             }
             this.onUploadFileProgress(key, null, message, subtitle, null);
+            // it didn't make it to the library, so the files after it aren't left out for it
+            this.taken = this.taken.filter(item => item.file !== file);
             // set the failed upload item's state to 'failed'
             this.props.dispatch(switchUploadState({ key: key, to: 'failed' }));
             // process any remaining queued items
@@ -357,7 +420,13 @@ export class UploadZone extends Component {
         this.upload(null, true);
     }
 
-    uploadUrl(url, key, path) {
+    /**
+     * Have the server download a URL. Its content isn't known before the server has it, so it's the
+     * server that removes the file again when it's in the library already and such files are to be
+     * left out.
+     * @param {boolean} force Whether to keep it even then.
+     */
+    uploadUrl(url, key, path, force = false) {
         const index = this.started.length;
         this.props.dispatch(updateUpload({
             key: key,
@@ -373,7 +442,9 @@ export class UploadZone extends Component {
         let fileName;
         let subtitle = url;
         let progress = null;
+        let existing = null;
         const target = new URL("/api/library/upload", window.location.origin);
+        target.searchParams.set('skipExisting', !force && (this.props.ui.uploads.skipExisting ?? true));
         target.searchParams.set('overwrite', this.props.ui.uploads.overwrite);
         target.searchParams.set('duplicate', this.props.ui.uploads.duplicate);
         target.searchParams.set('path', path);
@@ -383,6 +454,14 @@ export class UploadZone extends Component {
             let show = true;
             const reader = response.body.getReader();
             const process = ({ done, value: chunk }) => {
+                if (done && existing) {
+                    console.log("Already in the Library:", url, "as", existing.fullPath);
+                    this.props.dispatch(switchUploadState({ key: key, to: 'skipped' }));
+                    this.props.dispatch(updateUpload({ key: key, value: { existing, status: "Already in the Library" } }));
+                    // next!
+                    this.upload(null, true);
+                    return;
+                }
                 if (done) {
                     progress = 1.0;
                     title = "Upload Complete";
@@ -430,6 +509,9 @@ export class UploadZone extends Component {
                             progress = 1.0;
                             title = "Complete";
                             result = JSON.parse(v);
+                            show = false;
+                        } else if (k === 'Skipped') {
+                            existing = JSON.parse(v);
                             show = false;
                         } else if (k === 'Error') {
                             console.warn("Error Uploading:", url, v);
@@ -644,13 +726,15 @@ const mapStateToProps = (state) => ({
     ui: {
         uploads: {
             ...state.ui.uploads,
+            skipExisting: selectSkipExisting(state),
             all: selectAll(state),
             queued: selectQueued(state),
             active: selectActive(state),
             succeeded: selectSucceeded(state),
             failed: selectFailed(state)
         },
-    }
+    },
+    settings: state.settings?.current,
 });
 
 export default connect(mapStateToProps, null, null, { forwardRef: true })(

@@ -34,6 +34,9 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Arcadeia.Tests
 {
+    // The images made up for the tests come of a seed that is set for all of ImageMagick at once,
+    // so the classes making them up aren't run at the same time.
+    [Collection("ImageMagick Random Seed")]
     public class MediaFolderRenameTests : IDisposable
     {
         private readonly string _root;
@@ -189,8 +192,8 @@ namespace Arcadeia.Tests
 
         private MediaFolder Load(string id) => Load<MediaFolder>(id: id);
 
-        private T Load<T>(string? id = null, string? path = null) where T : MediaContainer =>
-            (T)Activator.CreateInstance(typeof(T), NullLogger<MediaContainer>.Instance, _services.Object, _settings.Object, Mock.Of<IThumbnailsDatabase>(), _mediaLibrary.Object, id, path, null)!;
+        private T Load<T>(string? id = null, string? path = null, IThumbnailsDatabase? thumbnails = null) where T : MediaContainer =>
+            (T)Activator.CreateInstance(typeof(T), NullLogger<MediaContainer>.Instance, _services.Object, _settings.Object, thumbnails ?? Mock.Of<IThumbnailsDatabase>(), _mediaLibrary.Object, id, path, null)!;
 
         private LibraryController CreateController() =>
             new(_services.Object, _mediaLibrary.Object, _settings.Object, Mock.Of<IThumbnailsDatabase>(),
@@ -473,6 +476,104 @@ namespace Arcadeia.Tests
 
             Assert.Equal(409, result.StatusCode);
             Assert.True(File.Exists(Old + "clip.mp4"));
+        }
+
+        // ── The fingerprint of a video, which is made of its thumbnails ───────────────────────────
+
+        private static byte[] Frame(int seed)
+        {
+            ImageMagick.MagickNET.SetRandomSeed((ulong)seed);
+
+            using var image = new ImageMagick.MagickImage("plasma:fractal", new ImageMagick.MagickReadSettings { Width = 480, Height = 272 }) { Format = ImageMagick.MagickFormat.Jpeg };
+
+            return image.ToByteArray();
+        }
+
+        // A video of ten minutes whose settings ask for 24 thumbnails through its length.
+        private VideoFile Clip(params byte[][] frames)
+        {
+            _settings.Object.CurrentValue.Thumbnails = new ThumbnailsSettings
+            {
+                Database = new ThumbnailsDatabaseSettings { Name = "Thumbnails.sqlite", Path = "data" },
+                Video = new() { ["Sprite"] = new ThumbnailSettings { Count = 60, Sprite = true }, ["T"] = new ThumbnailSettings { Count = 24 } },
+                Photo = [],
+                Audio = [],
+            };
+
+            var clip = Load<VideoFile>(id: "clip", thumbnails: Thumbnails(frames));
+
+            clip.Duration = 600;
+
+            return clip;
+        }
+
+        private static IThumbnailsDatabase Thumbnails(params byte[][] frames)
+        {
+            var database = new Mock<IThumbnailsDatabase>();
+
+            database.Setup(m => m.GetThumbnailsCount("clip")).Returns(frames.Length);
+            database.Setup(m => m.GetThumbnail("clip", It.IsAny<int>())).Returns((string _, int index) => index < frames.Length ? frames[index] : []);
+
+            return database.Object;
+        }
+
+        [Fact]
+        public void GenerateFingerprint_OfAVideo_IsMadeOfItsThumbnails()
+        {
+            byte[][] frames = [.. Enumerable.Range(1, 24).Select(Frame)];
+
+            using var clip = Clip(frames);
+
+            Assert.Null(clip.Fingerprint);
+            Assert.True(clip.GenerateFingerprint());
+            Assert.Equal(MediaFingerprint.Calculate(frames), clip.Fingerprint);
+            Assert.Equal(clip.Fingerprint, clip.Model.Fingerprint);
+        }
+
+        [Fact]
+        public void GenerateFingerprint_OfAVideoWithoutThumbnails_IsLeftToBeTriedAgain()
+        {
+            using var clip = Clip();
+
+            Assert.False(clip.GenerateFingerprint(force: true));
+            Assert.Null(clip.Fingerprint);
+        }
+
+        [Fact]
+        public void GenerateFingerprint_OfAVideoMissingSomeOfItsThumbnails_IsLeftToBeTriedAgain()
+        {
+            using var clip = Clip([.. Enumerable.Range(1, 23).Select(Frame)]);
+
+            Assert.False(clip.GenerateFingerprint(force: true));
+            Assert.Null(clip.Fingerprint);
+        }
+
+        [Theory]
+        [InlineData(600, 24)]
+        [InlineData(24.9, 24)]
+        [InlineData(5.5, 5)]
+        [InlineData(0.5, 0)]
+        public void CountFrames_IsTheCountOfTheThumbnailsTakenThroughTheVideo(double duration, int expected)
+        {
+            ThumbnailSettings[] settings = [new() { Width = 480 }, new() { Count = 60, Sprite = true }, new() { Count = 24 }];
+
+            Assert.Equal(expected, VideoFile.CountFrames(settings, duration));
+        }
+
+        [Fact]
+        public void GenerateFingerprint_OfAVideoThatHasOne_IsOnlyGeneratedAgainWhenForced()
+        {
+            byte[][] frames = [.. Enumerable.Range(1, 24).Select(Frame)];
+
+            using var clip = Clip(frames);
+
+            clip.Fingerprint = "0123456789abcdef";
+
+            Assert.True(clip.GenerateFingerprint());
+            Assert.Equal("0123456789abcdef", clip.Fingerprint);
+
+            Assert.True(clip.GenerateFingerprint(force: true));
+            Assert.Equal(MediaFingerprint.Calculate(frames), clip.Fingerprint);
         }
     }
 }

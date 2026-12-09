@@ -106,6 +106,9 @@ namespace Arcadeia.Models
       [SolrField("subtitles")]
       public string? Subtitles { get; set; }
 
+      [SolrField("fingerprint")]
+      public string? Fingerprint { get; set; }
+
       [SolrField("flags")]
       public string[]? Flags { get; set; }
 

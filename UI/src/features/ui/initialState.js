@@ -29,11 +29,15 @@ const initialState = {
         muted: false,
     },
     scrollPosition: {},
+    similar: {
+        // how alike the files listed as similar have to look, see the sensitivities of similar.js
+        sensitivity: "normal",
+    },
     uploads: {
         items: [
             /*
             {
-                state: 'queued' | 'active' | 'failed' | 'succeeded'
+                state: 'queued' | 'active' | 'failed' | 'succeeded' | 'skipped'
                 key: a unique key identifying the upload item in the dictionary
                 name: the specified or designated file name of the uploaded item
                 url: the URL of the upload item when the dropped item is a URL
@@ -43,6 +47,8 @@ const initialState = {
                 toast: the toast id related to the active upload item,
                 status: the last updated status of the upload item,
                 error: the last reported error message,
+                existing: the name, path and fullPath of the file of the library with the same content, of a skipped item,
+                force: whether the item is to be uploaded even when its content is in the library already,
             }
             */
         ],
@@ -58,6 +64,8 @@ const initialState = {
         duplicate: true,
         overwrite: false,
         reupload: false,
+        // whether the files whose content is in the library already are left out
+        skipExisting: true,
         paused: false,
     },
     history: {

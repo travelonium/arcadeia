@@ -575,7 +575,7 @@ h1, h2, h3, h4, h5, h6 {
                 display: none;
             }
 
-            .sort-dropdown {
+            .filter-dropdown {
                 margin-left: auto;
             }
 
@@ -955,7 +955,7 @@ h1, h2, h3, h4, h5, h6 {
                     text-transform: uppercase;
                 }
 
-                // the only property that does something when clicked
+                // the only properties that do something when clicked, this one and the next
                 .duplicates {
                     pointer-events: auto;
                     cursor: pointer;
@@ -964,6 +964,18 @@ h1, h2, h3, h4, h5, h6 {
 
                     &:hover {
                         background-color: #ffb83d;
+                    }
+                }
+
+                // the photos that look like this one, as opposed to its exact duplicates
+                .similar {
+                    pointer-events: auto;
+                    cursor: pointer;
+                    background-color: #4c8dff;
+                    color: #ffffff;
+
+                    &:hover {
+                        background-color: #6ba1ff;
                     }
                 }
 
@@ -1301,6 +1313,51 @@ h1, h2, h3, h4, h5, h6 {
     }
 }
 
+.filter-dropdown {
+
+    .dropdown-toggle {
+        // how many filters are set, as the files they leave out are nowhere to be seen
+        .count {
+            min-width: 1.15rem;
+            padding: 0 0.3rem;
+            border-radius: var(--arc-pill);
+            background-color: $primary;
+            color: #ffffff;
+            font-size: 0.7rem;
+            font-weight: 600;
+            line-height: 1.15rem;
+            text-align: center;
+        }
+    }
+
+    .dropdown-menu {
+        min-width: 15rem;
+        max-height: min(40rem, calc(100vh - 8rem));
+        overflow-y: auto;
+
+        // the days a file was added from and to, lined up with the options above them
+        .custom-range {
+            label {
+                font-size: 0.875rem;
+
+                + label {
+                    margin-top: 0.375rem;
+                }
+            }
+
+            .caption {
+                width: 3rem;
+                flex: none;
+            }
+
+            input {
+                flex: 1 1 auto;
+                min-width: 0;
+            }
+        }
+    }
+}
+
 .sort-dropdown {
 
     .dropdown-menu {
@@ -1349,6 +1406,15 @@ h1, h2, h3, h4, h5, h6 {
 
         .list-group {
             .list-group-item {
+                // a container, a row or a column is at least as wide as the longest line that isn't
+                // broken in it, so a long path would push the buttons out of the row instead of
+                // being cut short, the columns of the buttons aside as those don't shrink
+                .container-fluid,
+                .row,
+                .col {
+                    min-width: 0;
+                }
+
                 // never let a long name grow the row beyond its fixed height
                 .name {
                     display: -webkit-box;

@@ -19,7 +19,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { uiSlice, setPlayerSound, queueUpload, pauseUploads, removeUploads, updateUpload, switchUploadState } from './slice';
+import { uiSlice, setSimilarSensitivity, setPlayerSound, setSkipExistingUploads, queueUpload, pauseUploads, removeUploads, updateUpload, switchUploadState } from './slice';
 
 const reducer = uiSlice.reducer;
 
@@ -210,5 +210,45 @@ describe('setPlayerSound', () => {
     it('starts from the defaults for a state saved before there was any', () => {
         const state = reducer({}, setPlayerSound({ muted: true }));
         expect(state.player).toEqual({ volume: 1, muted: true });
+    });
+});
+
+describe('the uploads left out for being in the library already', () => {
+    const existing = { name: 'old.jpg', path: '/elsewhere/', fullPath: '/elsewhere/old.jpg' };
+
+    it('keep the file they were left out for only while they are', () => {
+        let state = makeState([{ key: 'a', name: 'a.jpg', state: 'active', timestamp: 1 }]);
+        state = reducer(state, switchUploadState({ key: 'a', to: 'skipped' }));
+        state = reducer(state, updateUpload({ key: 'a', value: { existing } }));
+        expect(state.uploads.items[0]).toMatchObject({ state: 'skipped', existing });
+        state = reducer(state, switchUploadState({ key: 'a', to: 'queued' }));
+        expect(state.uploads.items[0].existing).toBeUndefined();
+    });
+
+    it('are cleared by their state like the others', () => {
+        let state = makeState([{ key: 'a', state: 'skipped', timestamp: 2 }, { key: 'b', state: 'succeeded', timestamp: 1 }]);
+        state = reducer(state, removeUploads({ state: 'skipped' }));
+        expect(state.uploads.items.map(item => item.key)).toEqual(['b']);
+    });
+
+    it('can be turned off and back on', () => {
+        let state = reducer(makeState(), setSkipExistingUploads(false));
+        expect(state.uploads.skipExisting).toBe(false);
+        state = reducer(state, setSkipExistingUploads());
+        expect(state.uploads.skipExisting).toBe(true);
+    });
+});
+
+describe('setSimilarSensitivity', () => {
+    it('sets how alike the files listed as similar have to look', () => {
+        expect(reducer({ ...makeState(), similar: { sensitivity: 'normal' } }, setSimilarSensitivity('loose')).similar.sensitivity).toBe('loose');
+    });
+
+    it('goes back to the normal one when given none', () => {
+        expect(reducer({ ...makeState(), similar: { sensitivity: 'strict' } }, setSimilarSensitivity()).similar.sensitivity).toBe('normal');
+    });
+
+    it('copes with a state saved before there was one', () => {
+        expect(reducer(makeState(), setSimilarSensitivity('strict')).similar.sensitivity).toBe('strict');
     });
 });

@@ -139,6 +139,10 @@ export default defineConfig({
                         link: '/docs/getting-started.html'
                     },
                     {
+                        text: 'Duplicates & Similar Files',
+                        link: '/docs/duplicates.html'
+                    },
+                    {
                         text: 'License & Legal',
                         link: '/docs/legal.html'
                     },

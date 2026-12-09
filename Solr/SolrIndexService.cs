@@ -386,6 +386,16 @@ namespace Arcadeia.Solr
                { "stored", true },
             }
          },
+         {  "fingerprint", new Dictionary<string, object>
+            {
+               // What a photo looks like as opposed to the checksum of its bytes, see MediaFingerprint.
+               { "name", "fingerprint" },
+               { "type", "string" },
+               { "multiValued", false },
+               { "indexed", true },
+               { "stored", true },
+            }
+         },
          // TODO(embedding): once an embedding model is chosen and Solr is upgraded to 9.x+, add a
          // "knn_vector" field type (class: solr.DenseVectorField, vectorDimension: <N>, similarityFunction:
          // "cosine") and a corresponding "embedding" field here for multimodal similarity search.

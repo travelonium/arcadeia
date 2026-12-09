@@ -159,6 +159,24 @@ namespace Arcadeia.Controllers
          });
       }
 
+      /// <summary>
+      /// Reset what the UI is not allowed to update of a file or a folder to what is stored of it. The
+      /// UI doesn't even have all of it, as the transcript of a video is left out of what it's given
+      /// for being large, so what it sends back for a rename or a flag would otherwise replace it
+      /// with nothing.
+      /// </summary>
+      /// <param name="modified">The file or the folder as the UI has sent it.</param>
+      /// <param name="stored">The file or the folder as it's stored.</param>
+      public static void KeepStored(Models.MediaContainer modified, Models.MediaContainer stored)
+      {
+         modified.Views = stored.Views;
+         modified.Transcript = stored.Transcript;
+         modified.TranscriptLanguage = stored.TranscriptLanguage;
+         modified.TranscriptSegments = stored.TranscriptSegments;
+         modified.Subtitles = stored.Subtitles;
+         modified.Fingerprint = stored.Fingerprint;
+      }
+
       // PATCH: /api/library/{path}
       [HttpPatch]
       [Route("{*path}")]
@@ -218,8 +236,8 @@ namespace Arcadeia.Controllers
                }
             }
 
-            // Reset the Views to its currently stored value as the UI is not allowed to update it.
-            modified.Views = mediaContainer.Model.Views;
+            // Reset what the UI is not allowed to update to its currently stored value.
+            KeepStored(modified, mediaContainer.Model);
 
             // Update the container with the modified version.
             mediaContainer.Model = modified;
@@ -546,10 +564,68 @@ namespace Arcadeia.Controllers
          return await Post(files, path, overwrite: true, duplicate: false);
       }
 
+      /// <summary>
+      /// Pick the file a new one is a duplicate of among the files of the index with its checksum,
+      /// which is any that isn't the new file itself and isn't deleted.
+      /// </summary>
+      /// <param name="candidates">The files of the index that have the checksum of the new file.</param>
+      /// <param name="fullPath">The full path of the new file.</param>
+      public static Models.MediaContainer? FindExisting(IEnumerable<Models.MediaContainer> candidates, string fullPath)
+      {
+         return candidates.FirstOrDefault(candidate =>
+            !string.IsNullOrEmpty(candidate.FullPath) &&
+            (candidate.FullPath != fullPath) &&
+            !(candidate.Flags?.Contains("Deleted") ?? false));
+      }
+
+      /// <summary>
+      /// Find a file of the library with the very content of a file that has just arrived and isn't
+      /// in the index yet, if there's any.
+      /// </summary>
+      /// <param name="fullPath">The full path of the new file.</param>
+      private Models.MediaContainer? FindExistingContent(string fullPath)
+      {
+         try
+         {
+            using IServiceScope scope = _services.CreateScope();
+            ISolrIndexService<Models.MediaContainer> solrIndexService = scope.ServiceProvider.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();
+
+            // A file that was in the library already has been overwritten, which is no duplicate.
+            if (solrIndexService.Get("fullPath", fullPath).Count > 0) return null;
+
+            string checksum;
+            using (var stream = System.IO.File.OpenRead(fullPath))
+            {
+               if (stream.Length <= 0) return null;
+               checksum = MediaFile.CalculateChecksum(stream);
+            }
+
+            var existing = FindExisting(solrIndexService.Get("checksum", checksum), fullPath);
+
+            // The index may be behind the disk, so make sure the file is still there to stand in for the new one.
+            return ((existing?.FullPath != null) && System.IO.File.Exists(existing.FullPath)) ? existing : null;
+         }
+         catch (Exception ex)
+         {
+            _logger.LogWarning("Failed To Look Up The Content Of: {}, Because: {}", fullPath, ex.Message);
+            _logger.LogDebug("{}", ex.ToString());
+
+            return null;
+         }
+      }
+
       // GET: /api/library/upload
+      /// <summary>
+      /// Download a media file from a URL into the library.
+      /// </summary>
+      /// <param name="url">The URL to download the media file from.</param>
+      /// <param name="path">The directory where the file shall be downloaded to.</param>
+      /// <param name="overwrite">If true, the file shall be overwritten.</param>
+      /// <param name="duplicate">If true, the file will be created with an index if one exists with the same name.</param>
+      /// <param name="skipExisting">If true, the file is removed again when its content turns out to be in the library already.</param>
       [HttpGet]
       [Route("upload")]
-      public async Task Upload([FromQuery] String url, [FromQuery] string path, [FromQuery] bool overwrite = false, [FromQuery] bool duplicate = false)
+      public async Task Upload([FromQuery] String url, [FromQuery] string path, [FromQuery] bool overwrite = false, [FromQuery] bool duplicate = false, [FromQuery] bool skipExisting = false)
       {
          if (_settings.CurrentValue.Security.Library.ReadOnly)
          {
@@ -609,6 +685,21 @@ namespace Arcadeia.Controllers
 
             if (file != null)
             {
+               // The content is only known now that the file is here, unlike that of an uploaded file.
+               Models.MediaContainer? existing = skipExisting ? FindExistingContent(file) : null;
+
+               if (existing != null)
+               {
+                  System.IO.File.Delete(file);
+
+                  _logger.LogInformation("File Skipped: {}, Already In The Library As: {}", file, existing.FullPath);
+
+                  string existingJson = JsonSerializer.Serialize(new { name = existing.Name, path = existing.Path, fullPath = existing.FullPath });
+                  await WriteAsync(Response, $"Skipped: {existingJson}\n");
+
+                  return;
+               }
+
                await WriteAsync(Response, $"Processing: {file}\n");
                using MediaFile? mediaFile = _mediaLibrary.InsertMediaFile(file, processingProgress);
                if (mediaFile != null)
