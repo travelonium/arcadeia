@@ -20,7 +20,7 @@ Both are filters in the toolbar above the library, next to **Favorites** and **S
 2. Turn on **Subfolders** to include the folders below it, at any depth.
 3. Turn on **Duplicates**.
 
-The view lists every file that has the same content as another file among those listed. Each file shows the count of its other copies.
+The view lists every file that has the same content as another file among those listed. Each file shows the count of its other copies and, below its name, the folder it is in. Click the folder to open it. The **Similar** view and the results of a search show it as well.
 
 Things to know:
 

@@ -52,7 +52,7 @@ export class MediaContainer extends Component {
         const currentState = this.state;
 
         // check if significant differences exist in props or state, excluding specific keys
-        const havePropsChanged = !isEqualExcluding(currentProps, nextProps, 'ref', 'forwardedRef', 'library', 'onOpen', 'onView', 'onUpdate', 'onSelect');
+        const havePropsChanged = !isEqualExcluding(currentProps, nextProps, 'ref', 'forwardedRef', 'library', 'onOpen', 'onLocate', 'onView', 'onUpdate', 'onSelect');
         const hasStateChanged = !isEqualExcluding(currentState, nextState);
 
         // calculate the differences in state and props
@@ -178,6 +178,33 @@ export class MediaContainer extends Component {
         this.props.navigate(this.props.location.pathname + "?" + params.toString());
     }
 
+    // open the folder the item is located in, instead of the item itself
+    onLocation(event) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.props.onLocate?.(this.state.current.path);
+    }
+
+    /**
+     * Where the item is located, for the listings gathering the files of several folders. The folder
+     * it's in is always shown and it's the ones above it that give way when there's no room, as the
+     * files of a group mostly share where their paths begin.
+     */
+    location(source) {
+        const path = source?.path;
+        if (!this.props.located || !path) return <></>;
+        const folders = path.split('/').filter((folder) => folder);
+        const folder = folders.pop() ?? "Library";
+        const above = folders.length ? (folders.join('/') + '/') : "";
+        return (
+            <div className="location" role="button" title={"Open " + path} onClick={this.onLocation.bind(this)}>
+                <i className="bi bi-folder2"></i>
+                {above ? <span className="above">{above}</span> : <></>}
+                <span className="folder">{folder}</span>
+            </div>
+        );
+    }
+
     onEditing(editing) {
         this.props.library.current.editing = editing;
     }
@@ -260,6 +287,7 @@ export class MediaContainer extends Component {
                 </OverlayTrigger>
                 <div className="content-container">
                     <EditableText name="Name" className="name text-overflow-ellipsis" row={1} value={source.name} onEditing={this.onEditing.bind(this)} onChange={this.rename.bind(this)} />
+                    {this.location(source)}
                     <div className="meta">
                         {(source.size) ? <span>{size(source.size)}</span> : <></>}
                         {(source.width && source.height) ? <span>{`${source.width} × ${source.height}`}</span> : <></>}
@@ -287,7 +315,7 @@ export class MediaContainer extends Component {
                 break
         }
         return (
-            <a href={href} className={cx("media-container" + (source.type ? (" " + source.type.toLowerCase()) : ""), (view.toLowerCase() + "-view"), {"selected": this.props.selected})} onClick={(event) => event.preventDefault()} >
+            <a href={href} className={cx("media-container" + (source.type ? (" " + source.type.toLowerCase()) : ""), (view.toLowerCase() + "-view"), {"selected": this.props.selected, "located": this.props.located})} onClick={(event) => event.preventDefault()} >
             {
                 this.tile(source)
             }

@@ -1026,6 +1026,43 @@ h1, h2, h3, h4, h5, h6 {
                 line-height: 1.4;
             }
 
+            // where the item is located: the folder it's in stays, the ones above it give way
+            .location {
+                display: flex;
+                align-items: center;
+                gap: 0.25rem;
+                min-width: 0;
+                color: var(--arc-muted);
+                font-size: 0.78rem;
+                line-height: 1.5;
+                white-space: nowrap;
+                cursor: pointer;
+
+                i {
+                    flex: 0 0 auto;
+                }
+
+                .above {
+                    flex: 0 1 auto;
+                    min-width: 0;
+                    margin-right: -0.25rem;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                }
+
+                .folder {
+                    flex: 0 0 auto;
+                    // all but the icon when it's too long by itself
+                    max-width: calc(100% - 1.25rem);
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                }
+
+                &:hover {
+                    color: var(--arc-accent);
+                }
+            }
+
             .meta {
                 display: flex;
                 align-items: center;
@@ -1121,6 +1158,11 @@ h1, h2, h3, h4, h5, h6 {
                 display: none;
             }
 
+            // a line more for where the item is located, which the rows of the grid make room for
+            @at-root .located#{&} .content-container {
+                height: 5.75rem;
+            }
+
             @media all and (hover: hover) {
                 &:hover {
                     background-color: var(--arc-surface);
@@ -1185,6 +1227,16 @@ h1, h2, h3, h4, h5, h6 {
 
                 .description, .meta {
                     display: none !important;
+                }
+
+                .location {
+                    color: inherit;
+                    opacity: 0.8;
+
+                    &:hover {
+                        color: inherit;
+                        opacity: 1;
+                    }
                 }
             }
 

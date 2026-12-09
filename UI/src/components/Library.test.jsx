@@ -655,3 +655,23 @@ describe('similar photos', () => {
         expect(instance.duplicates).toBe(true);
     });
 });
+
+// ─── location ─────────────────────────────────────────────────────────────────
+
+describe('location', () => {
+    const items = [{ id: '1', name: 'a.jpg', path: '/photos/old/', fullPath: '/photos/old/a.jpg' }];
+    const container = (instance, located) => instance.cell({ columnIndex: 0, rowIndex: 0, style: {}, data: { columnCount: 1, view: 'card', located } }).props.children;
+
+    it('tells the tiles to say where they are located, as the grid sized its rows for', () => {
+        const instance = makeInstance({ items });
+        expect(container(instance, true).props.located).toBe(true);
+        expect(container(instance, false).props.located).toBe(false);
+    });
+
+    it('opens the folder of an item, out of the listing it was found in', () => {
+        const instance = makeInstance({ search: '?recursive=true&similar=true&like=1&query=beach&duplicates=true', items });
+        instance.props.navigate = vi.fn();
+        container(instance, true).props.onLocate('/photos/old #1/');
+        expect(instance.props.navigate).toHaveBeenCalledWith('/photos/old%20%231/?recursive=true');
+    });
+});

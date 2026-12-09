@@ -1235,6 +1235,16 @@ export class Library extends Component {
     }
 
     /**
+     * Open the folder an item is located in, leaving the search, the duplicates or the similar
+     * files it was listed among, as it's the folder itself that's asked for.
+     */
+    locate(path) {
+        const params = new URLSearchParams(this.props.location.search);
+        ['query', 'duplicates', 'similar', 'like'].forEach((param) => params.delete(param));
+        this.props.navigate(encodePath(path) + (params.size ? ("?" + params.toString()) : ""));
+    }
+
+    /**
      * Find the item the location refers to. The item being viewed is preferred when it matches,
      * as the names alone are not unique among the results of a search or the duplicates.
      */
@@ -1623,7 +1633,7 @@ export class Library extends Component {
         const entering = ((Date.now() - this.entered) < ENTRANCE_WINDOW) && this.atRest;
         return (
             <div className="grid-item" style={entering ? { ...style, '--i': Math.min(rowIndex + columnIndex, ENTRANCE_STEPS), '--rise': '0.75rem' } : style}>
-                <MediaContainer ref={this.mediaContainers[index]} library={this.props.forwardedRef} view={data.view} source={source} index={index} selected={this.selected.has(source.id)} onSelect={this.toggleSelect.bind(this)} onOpen={this.open.bind(this)} onView={this.view.bind(this)} onUpdate={this.update.bind(this)} />
+                <MediaContainer ref={this.mediaContainers[index]} library={this.props.forwardedRef} view={data.view} located={data.located} source={source} index={index} selected={this.selected.has(source.id)} onSelect={this.toggleSelect.bind(this)} onOpen={this.open.bind(this)} onLocate={this.locate.bind(this)} onView={this.view.bind(this)} onUpdate={this.update.bind(this)} />
             </div>
         );
     }
@@ -1641,10 +1651,12 @@ export class Library extends Component {
                 // the thumbnails are square, the cards a 16:9 thumbnail with the name and the details below it,
                 // which along with the padding around them are sized in rem in the stylesheet
                 const rem = parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16;
-                const rowHeight = (view === "thumbnail") ? columnWidth : Math.round(((columnWidth - (1.5 * rem)) * 9 / 16) + (6 * rem));
+                // the listings gathering the files of several folders say where each one is located, on a line of its own
+                const located = this.searching || this.duplicates || this.similar;
+                const rowHeight = (view === "thumbnail") ? columnWidth : Math.round(((columnWidth - (1.5 * rem)) * 9 / 16) + ((located ? 7.25 : 6) * rem));
                 const rowCount = Math.ceil(items.length / columnCount);
                 return (
-                    <Grid ref={this.grid} className="grid" columnCount={columnCount} columnWidth={columnWidth} height={height} rowCount={rowCount} rowHeight={rowHeight} width={width + offset} itemData={{ columnCount, view }} onScroll={this.onScroll.bind(this)} >
+                    <Grid ref={this.grid} className="grid" columnCount={columnCount} columnWidth={columnWidth} height={height} rowCount={rowCount} rowHeight={rowHeight} width={width + offset} itemData={{ columnCount, view, located }} onScroll={this.onScroll.bind(this)} >
                         {this.cell}
                     </Grid>
                 )}
