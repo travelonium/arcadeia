@@ -20,8 +20,22 @@
  *
  */
 
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { VideoPlayer } from './VideoPlayer';
+
+// the subtitles beside each video, of none unless a test says otherwise
+let external = {};
+
+beforeEach(() => {
+    external = {};
+    globalThis.fetch = vi.fn((url) => {
+        const id = url.match(/video\/([^/]+)\/subtitles\.json$/)?.[1];
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(external[id] ?? []) });
+    });
+});
+
+// for the subtitles asked for to have come
+const settle = () => new Promise((done) => setTimeout(done));
 
 const video = (id, extra = {}) => ({ id, name: `${id}.mp4`, extension: 'mp4', fullPath: `/videos/${id}.mp4`, ...extra });
 
@@ -38,6 +52,8 @@ function makeInstance(source) {
         remoteTextTracks: () => tracks,
         addRemoteTextTrack: vi.fn((track) => { tracks.push(track); return track; }),
         removeRemoteTextTrack: vi.fn((track) => tracks.splice(tracks.indexOf(track), 1)),
+        readyState: vi.fn(() => 0),
+        currentTime: vi.fn(),
     };
     instance.attempt = 0;
     instance.sources([source]);
@@ -103,6 +119,42 @@ describe('VideoPlayer', () => {
     });
 });
 
+describe('the subtitles beside a video', () => {
+    it('are added after the ones in it, of the names they are listed by', async () => {
+        external.a = [
+            { file: 'a.en.srt', language: 'en' },
+            { file: 'a sv forced.srt', language: 'sv', forced: true },
+            { file: 'a.commentary.ass', title: 'commentary' },
+            { file: 'a.vtt' },
+        ];
+        const { tracks } = makeInstance(video('a'));
+        await settle();
+        expect(globalThis.fetch).toHaveBeenCalledWith('/api/preview/video/a/subtitles.json');
+        expect(tracks.map(track => [track.src, track.srclang, track.label])).toEqual([
+            [window.location.origin + '/api/preview/video/a/subtitles.vtt', 'en', 'Transcript'],
+            [window.location.origin + '/api/preview/video/a/subtitles/external/a.en.srt', 'en', 'EN'],
+            [window.location.origin + '/api/preview/video/a/subtitles/external/a%20sv%20forced.srt', 'sv', 'SV (Forced)'],
+            [window.location.origin + '/api/preview/video/a/subtitles/external/a.commentary.ass', 'und', 'commentary'],
+            [window.location.origin + '/api/preview/video/a/subtitles/external/a.vtt', 'und', 'a.vtt'],
+        ]);
+    });
+
+    it('are not added to the video switched to while they were asked for', async () => {
+        external.a = [{ file: 'a.en.srt', language: 'en' }];
+        const { instance, tracks } = makeInstance(video('a'));
+        switchTo(instance, video('b'));
+        await settle();
+        expect(tracks.map(track => track.src)).toEqual([window.location.origin + '/api/preview/video/b/subtitles.vtt']);
+    });
+
+    it('leave the others be when they cannot be asked for', async () => {
+        globalThis.fetch = vi.fn(() => Promise.reject(new Error('offline')));
+        const { tracks } = makeInstance(video('a'));
+        await settle();
+        expect(tracks).toHaveLength(1);
+    });
+});
+
 describe('the sound', () => {
     function makePlayer(sound, volume, muted) {
         const onSoundChange = vi.fn();
@@ -140,5 +192,67 @@ describe('the sound', () => {
         const instance = new VideoPlayer({ sources: [video('a')], options: {} });
         instance.player = { volume: () => 0.5, muted: () => false };
         expect(() => instance.onPlayerVolumeChange()).not.toThrow();
+    });
+
+    describe('starting at a time, such as of a chapter', () => {
+        function start(instance, start) {
+            const prevProps = instance.props;
+            instance.props = { ...prevProps, start };
+            instance.componentDidUpdate(prevProps);
+        }
+
+        it('seeks once the metadata of the video is loaded', () => {
+            const { instance } = makeInstance(video('a'));
+            start(instance, { id: 'a', time: 312.5 });
+            expect(instance.player.currentTime).not.toHaveBeenCalled();
+            instance.player.readyState.mockReturnValue(1);
+            instance.onPlayerLoadedMetadata();
+            expect(instance.player.currentTime).toHaveBeenCalledWith(312.5);
+            // and only once, not on every load of it after
+            instance.onPlayerLoadedMetadata();
+            expect(instance.player.currentTime).toHaveBeenCalledTimes(1);
+        });
+
+        it('seeks right away in a video playing already, and again to a time it has sought to before', () => {
+            const { instance } = makeInstance(video('a'));
+            instance.player.readyState.mockReturnValue(4);
+            start(instance, { id: 'a', time: 60 });
+            start(instance, { id: 'a', time: 60 });
+            expect(instance.player.currentTime.mock.calls).toEqual([[60], [60]]);
+        });
+
+        it('seeks the video it is switched to, not the one playing before it', () => {
+            const { instance } = makeInstance(video('a'));
+            instance.player.readyState.mockReturnValue(4);
+            const prevProps = instance.props;
+            instance.props = { ...prevProps, sources: [video('b')], start: { id: 'b', time: 45 } };
+            instance.componentDidUpdate(prevProps);
+            expect(instance.player.currentTime).not.toHaveBeenCalled();
+            instance.onPlayerLoadedMetadata();
+            expect(instance.player.currentTime).toHaveBeenCalledWith(45);
+        });
+
+        it('keeps the time through a reload of the video converted', () => {
+            const { instance } = makeInstance(video('a'));
+            start(instance, { id: 'a', time: 90 });
+            instance.reload(true);
+            instance.player.readyState.mockReturnValue(1);
+            instance.onPlayerLoadedMetadata();
+            expect(instance.player.currentTime).toHaveBeenCalledWith(90);
+        });
+
+        it('starts no other video at the time', () => {
+            const { instance } = makeInstance(video('a'));
+            start(instance, { id: 'b', time: 30 });
+            const pending = makeInstance(video('a')).instance;
+            start(pending, { id: 'a', time: 30 });
+            switchTo(pending, video('c'));
+            pending.player.readyState.mockReturnValue(1);
+            pending.onPlayerLoadedMetadata();
+            instance.player.readyState.mockReturnValue(1);
+            instance.onPlayerLoadedMetadata();
+            expect(instance.player.currentTime).not.toHaveBeenCalled();
+            expect(pending.player.currentTime).not.toHaveBeenCalled();
+        });
     });
 });

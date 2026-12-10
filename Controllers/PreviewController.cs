@@ -23,6 +23,7 @@ using System.Text.RegularExpressions;
 using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.Mvc;
 using Arcadeia.Configuration;
+using Arcadeia.Solr;
 
 // For more information on enabling MVC for empty projects, visit https://go.microsoft.com/fwlink/?LinkID=397860
 
@@ -170,6 +171,57 @@ namespace Arcadeia.Controllers
          using VideoFile videoFile = new(_logger, _services, _settings, _thumbnailsDatabase, _mediaLibrary, id: id);
 
          string? subtitle = videoFile.GenerateEmbeddedSubtitle(index);
+
+         if (string.IsNullOrEmpty(subtitle)) return NotFound();
+
+         return Content(subtitle, "text/vtt", Encoding.UTF8);
+      }
+
+      /// <summary>
+      /// The full path of a video of the library, of the index alone, without a VideoFile made of
+      /// it, which would be saved again once it's disposed of, or nothing when there's none.
+      /// </summary>
+      private string? VideoPath(string id)
+      {
+         using IServiceScope scope = _services.CreateScope();
+         ISolrIndexService<Models.MediaContainer> solrIndexService = scope.ServiceProvider.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();
+         var container = solrIndexService.Get("id", id).FirstOrDefault();
+
+         if ((container?.Type != MediaContainerType.Video.ToString()) || (container.FullPath == null) || !System.IO.File.Exists(container.FullPath)) return null;
+
+         return container.FullPath;
+      }
+
+      // GET: /api/preview/video/{id}/subtitles.json
+      /// <summary>
+      /// The subtitles beside a video the player can show, each of a file of its own.
+      /// </summary>
+      [HttpGet]
+      [Route("video/{id}/subtitles.json")]
+      [Produces("application/json")]
+      public ActionResult<List<Models.SubtitleStream>> ExternalSubtitles(string id)
+      {
+         string? path = VideoPath(id);
+
+         if (path == null) return NotFound();
+
+         return MediaMetadata.FindPlayableSubtitles(path);
+      }
+
+      // GET: /api/preview/video/{id}/subtitles/external/{file}
+      /// <summary>
+      /// A subtitle beside a video, of the name it was listed by, in WebVTT.
+      /// </summary>
+      [HttpGet]
+      [Route("video/{id}/subtitles/external/{file}")]
+      public IActionResult ExternalSubtitle(string id, string file)
+      {
+         string? path = VideoPath(id);
+
+         if (path == null) return NotFound();
+
+         string executable = Path.Combine(_settings.CurrentValue.FFmpeg.Path ?? "", "ffmpeg" + Platform.Extension.Executable);
+         string? subtitle = MediaMetadata.ReadSubtitle(path, file, executable, _settings.CurrentValue.FFmpeg.TimeoutMilliseconds, _logger);
 
          if (string.IsNullOrEmpty(subtitle)) return NotFound();
 

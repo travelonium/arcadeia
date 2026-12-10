@@ -21,7 +21,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { Details, date, web } from './Details';
+import { Details, date, web, exposure, coordinate, map, photoSections, videoSections, codec, bitrate, language, channels } from './Details';
 import { MediaContainer } from './MediaContainer';
 
 vi.mock('react-toastify', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -109,6 +109,240 @@ describe('Details', () => {
         expect(date(null)).toBeNull();
         expect(date('not a date')).toBeNull();
         expect(date('2026-12-08T21:14:00Z')).toEqual(expect.any(String));
+    });
+});
+
+const photo = (extra = {}) => ({
+    make: 'FUJIFILM', model: 'X-T5', lens: 'XF23mmF1.4 R LM WR', aperture: 2.8, exposureTime: 0.004, iso: 400,
+    focalLength: 23, focalLength35mm: 35, exposureBias: -0.6667, flash: false, latitude: -33.85, longitude: 151.21,
+    altitude: 28.4, timeZone: '+10:00', bitDepth: 8, keywords: ['harbour', 'dusk'], ...extra,
+});
+
+describe('Details of a photo', () => {
+    const titles = (sections) => sections.map((section) => section.title);
+    const rows = (sections, title) => Object.fromEntries(sections.find((section) => section.title === title)?.rows ?? []);
+
+    it('tells the shutter speed as a fraction of a second under one', () => {
+        expect(exposure(0.004)).toBe('1/250 s');
+        expect(exposure(1 / 3)).toBe('1/3 s');
+        expect(exposure(2.5)).toBe('2.5 s');
+        expect(exposure(30)).toBe('30 s');
+        expect(exposure(0)).toBeNull();
+        expect(exposure(undefined)).toBeNull();
+    });
+
+    it('tells the side of a coordinate', () => {
+        expect(coordinate(59.329444, 'N', 'S')).toBe('59.32944° N');
+        expect(coordinate(-18.068611, 'E', 'W')).toBe('18.06861° W');
+    });
+
+    it('reads the sections of what a photo says of itself', () => {
+        const sections = photoSections(photo());
+        expect(titles(sections)).toEqual(['Camera', 'Exposure', 'Location', 'Image', 'Authoring']);
+        expect(rows(sections, 'Camera')).toEqual({ Camera: 'FUJIFILM X-T5', Lens: 'XF23mmF1.4 R LM WR', 'Time zone': 'UTC+10:00' });
+        expect(rows(sections, 'Exposure')).toEqual({
+            Aperture: 'ƒ/2.8', Shutter: '1/250 s', ISO: '400', 'Focal length': '23 mm (35 mm in 35 mm)',
+            'Exposure bias': '-0.7 EV', Flash: 'Did not fire',
+        });
+        expect(rows(sections, 'Location')).toEqual({ Coordinates: '33.85000° S, 151.21000° E', Altitude: '28 m' });
+        expect(sections.find((section) => section.title === 'Location').coordinates).toEqual({ latitude: -33.85, longitude: 151.21 });
+        expect(rows(sections, 'Authoring')).toEqual({ Keywords: 'harbour, dusk' });
+    });
+
+    it('leaves out the make of the camera the model starts with', () => {
+        expect(rows(photoSections({ make: 'Canon', model: 'Canon EOS R5' }), 'Camera').Camera).toBe('Canon EOS R5');
+        expect(rows(photoSections({ make: 'Apple' }), 'Camera').Camera).toBe('Apple');
+    });
+
+    it('signs a positive exposure bias and none of zero', () => {
+        expect(rows(photoSections({ exposureBias: 1 }), 'Exposure')['Exposure bias']).toBe('+1 EV');
+        expect(rows(photoSections({ exposureBias: 0 }), 'Exposure')['Exposure bias']).toBe('0 EV');
+    });
+
+    it('leaves out an uncalibrated color space of a photo of a color profile', () => {
+        expect(rows(photoSections({ colorSpace: 'Uncalibrated', colorProfile: 'Display P3' }), 'Image')).toEqual({ 'Color profile': 'Display P3' });
+        expect(rows(photoSections({ colorSpace: 'Uncalibrated' }), 'Image')).toEqual({ 'Color space': 'Uncalibrated' });
+    });
+
+    it('says nothing of what a photo does not say', () => {
+        expect(photoSections(null)).toEqual([]);
+        expect(photoSections({})).toEqual([]);
+        expect(titles(photoSections({ bitDepth: 8 }))).toEqual(['Image']);
+        expect(titles(photoSections({ timeZone: '+01:00' }))).toEqual(['Camera']);
+    });
+
+    it('links the location to a map', () => {
+        expect(map(-33.85, 151.21)).toBe('https://www.openstreetmap.org/?mlat=-33.85&mlon=151.21#map=16/-33.85/151.21');
+    });
+
+    it('shows the sections of the photo it has read the metadata of', () => {
+        const source = video({ id: 'p', type: 'Photo', name: 'harbour.jpg', duration: null });
+        const details = new Details({ source });
+        expect(find(details.render(), byClass('details-location'))).toHaveLength(0);
+        details.state = { metadata: { photo: photo() }, metadataId: 'p' };
+        const element = details.render();
+        expect(labels(element)).toEqual(expect.arrayContaining(['Camera', 'Aperture', 'Coordinates', 'Keywords']));
+        const location = find(element, byClass('details-location'))[0];
+        const link = find(location, (e) => e.type === 'a')[0];
+        expect(link.props.href).toBe(map(-33.85, 151.21));
+        expect(link.props.rel).toBe('noopener noreferrer');
+        expect(find(location, (e) => e.props?.['aria-label'] === 'Copy the coordinates')).toHaveLength(1);
+    });
+
+    it('shows nothing of the metadata of another file', () => {
+        const details = new Details({ source: video({ id: 'other', type: 'Photo' }) });
+        details.state = { metadata: { photo: photo() }, metadataId: 'p' };
+        expect(find(details.render(), byClass('details-camera'))).toHaveLength(0);
+    });
+
+    it('reads the metadata of a photo or a video alone, and drops what comes for a file no longer shown', async () => {
+        const resolves = [];
+        globalThis.fetch = vi.fn(() => new Promise((done) => { resolves.push(done); }));
+        const details = new Details({ source: video({ id: 'p', type: 'Photo' }) });
+        details.setState = vi.fn((state) => { details.state = { ...details.state, ...state }; });
+        details.componentDidMount();
+        expect(globalThis.fetch).toHaveBeenLastCalledWith('/api/library/metadata/p');
+        details.props = { source: video({ id: 'v' }) };
+        details.componentDidUpdate({ source: video({ id: 'p', type: 'Photo' }) });
+        expect(globalThis.fetch).toHaveBeenLastCalledWith('/api/library/metadata/v');
+        resolves[0]({ ok: true, json: () => Promise.resolve({ photo: photo() }) });
+        await new Promise((done) => setTimeout(done));
+        expect(details.state.metadataId).toBeNull();
+        resolves[1]({ ok: true, json: () => Promise.resolve({ video: {} }) });
+        await new Promise((done) => setTimeout(done));
+        expect(details.state.metadataId).toBe('v');
+        details.props = { source: video({ id: 'a', type: 'Audio' }) };
+        details.componentDidUpdate({ source: video({ id: 'v' }) });
+        expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+        expect(details.state.metadataId).toBeNull();
+    });
+});
+
+const clip = (extra = {}) => ({
+    format: 'QuickTime / MOV', bitrate: 48851339, timecode: '01:00:00:00', encoder: 'Lavf61.7.100', recorded: '2026-06-01T14:30:00+10:00',
+    make: 'Apple', model: 'iPhone 17 Pro', software: '27.2', latitude: -33.8568, longitude: 151.2153, altitude: 12.5,
+    video: [{ codec: 'hevc', profile: 'Main 10', width: 3840, height: 2160, frameRate: 30000 / 1001, bitrate: 48520113, bitDepth: 10, chroma: '4:2:0', hdr: 'HLG', rotation: 90 }],
+    audio: [
+        { codec: 'aac', channels: 2, channelLayout: 'stereo', sampleRate: 48000, bitrate: 187383, language: 'eng', default: true },
+        { codec: 'eac3', channels: 6, channelLayout: '5.1(side)', sampleRate: 48000, language: 'swe', title: 'Commentary', default: false },
+        { codec: 'opus', channels: 1, default: false },
+    ],
+    subtitles: [{ codec: 'subrip', language: 'swe', forced: true, default: false }],
+    chapters: [{ start: 0, end: 312.5, title: 'Opening' }, { start: 312.5, end: 640 }],
+    ...extra,
+});
+
+describe('Details of a video', () => {
+    const titles = (sections) => sections.map((section) => section.title);
+    const rows = (sections, title) => Object.fromEntries(sections.find((section) => section.title === title)?.rows ?? []);
+
+    it('names the codecs, the bitrates, the languages and the channels', () => {
+        expect(codec('hevc')).toBe('HEVC');
+        expect(codec('pcm_s16le')).toBe('PCM');
+        expect(codec('weird')).toBe('WEIRD');
+        expect(codec(null)).toBeNull();
+        expect(bitrate(48520113)).toBe('48.5 Mb/s');
+        expect(bitrate(187383)).toBe('187 kb/s');
+        expect(bitrate(0)).toBeNull();
+        expect(language('eng')).toBe('English');
+        expect(language('xx1')).toBe('xx1');
+        expect(channels({ channelLayout: '5.1(side)', channels: 6 })).toBe('5.1');
+        expect(channels({ channelLayout: 'stereo' })).toBe('Stereo');
+        expect(channels({ channels: 1 })).toBe('Mono');
+        expect(channels({ channels: 8 })).toBe('8 channels');
+        expect(channels({})).toBeNull();
+    });
+
+    it('reads the sections of what a video says of itself', () => {
+        const sections = videoSections(clip());
+        expect(titles(sections)).toEqual(['Video', 'Audio', 'Subtitles', 'Chapters', 'Camera', 'Location', 'Container']);
+        expect(rows(sections, 'Video')).toEqual({
+            Codec: 'HEVC · Main 10', 'Frame rate': '29.97 fps', Bitrate: '48.5 Mb/s', Color: '10-bit · 4:2:0', HDR: 'HLG', Rotation: '90° clockwise',
+        });
+        expect(rows(sections, 'Audio')).toEqual({
+            English: 'AAC · Stereo · 48 kHz · 187 kb/s · Default',
+            Commentary: 'E-AC-3 · 5.1 · 48 kHz · Swedish',
+            'Track 3': 'Opus · Mono',
+        });
+        expect(rows(sections, 'Subtitles')).toEqual({ Swedish: 'SRT · Forced' });
+        expect(rows(sections, 'Chapters')).toEqual({ '00:00': 'Opening', '05:12': 'Chapter 2' });
+        expect(rows(sections, 'Camera')).toEqual({ Camera: 'Apple iPhone 17 Pro', Software: '27.2' });
+        expect(rows(sections, 'Location')).toEqual({ Coordinates: '33.85680° S, 151.21530° E', Altitude: '13 m' });
+        expect(rows(sections, 'Container')).toEqual({
+            Format: 'QuickTime / MOV', Bitrate: '48.9 Mb/s', Timecode: '01:00:00:00', Encoder: 'Lavf61.7.100',
+        });
+    });
+
+    it('numbers the streams of a video of several and tells their resolutions apart', () => {
+        const sections = videoSections(clip({ video: [{ codec: 'h264', width: 1920, height: 1080 }, { codec: 'h264', width: 640, height: 360 }] }));
+        expect(titles(sections).slice(0, 2)).toEqual(['Video 1', 'Video 2']);
+        expect(rows(sections, 'Video 2').Resolution).toBe('640 × 360');
+        expect(rows(videoSections(clip()), 'Video').Resolution).toBeUndefined();
+    });
+
+    it('shows every track of a language of several', () => {
+        const english = { codec: 'aac', language: 'eng' };
+        const details = new Details({ source: video({ id: 'v' }) });
+        details.state = { metadata: { video: { video: [], audio: [english, english], subtitles: [english, english], chapters: [{ start: 1 }, { start: 1.5 }] } }, metadataId: 'v' };
+        const element = details.render();
+        for (const name of ['details-audio', 'details-subtitles', 'details-chapters']) {
+            const rendered = find(find(element, byClass(name))[0], (e) => e.type === 'div' && e.key !== null && e.key !== undefined);
+            expect(rendered.map((e) => e.key)).toEqual(['0', '1']);
+        }
+        details.state = { metadata: { video: { video: [{ codec: 'h264' }, { codec: 'h264' }] } }, metadataId: 'v' };
+        expect(find(details.render(), byClass('details-video-2'))).toHaveLength(1);
+    });
+
+    it('lists the subtitles beside a video after the ones in it', () => {
+        const sections = videoSections(clip({ subtitles: [
+            { codec: 'subrip', language: 'swe', forced: true },
+            { codec: 'webvtt', language: 'en', file: 'clip.en.vtt' },
+            { codec: 'subrip', language: 'eng', title: 'sdh', file: 'clip.eng.sdh.srt' },
+            { codec: 'ass', file: 'clip.ass' },
+        ] }));
+        expect(sections.find((section) => section.title === 'Subtitles').rows).toEqual([
+            ['Swedish', 'SRT · Forced'],
+            ['English', 'WebVTT · External'],
+            ['sdh', 'SRT · English · External'],
+            ['clip.ass', 'ASS · External'],
+        ]);
+    });
+
+    it('plays the video from a chapter chosen', () => {
+        const onSeek = vi.fn();
+        const source = video({ id: 'v' });
+        const details = new Details({ source, onSeek });
+        details.state = { metadata: { video: clip() }, metadataId: 'v' };
+        const chapters = find(details.render(), byClass('details-chapters'))[0];
+        const buttons = find(chapters, (e) => e.type === 'button');
+        expect(buttons.map((button) => button.props.children)).toEqual(['Opening', 'Chapter 2']);
+        buttons[1].props.onClick();
+        expect(onSeek).toHaveBeenCalledWith(source, 312.5);
+        // and no more than its other rows are buttons
+        expect(find(find(details.render(), byClass('details-audio'))[0], (e) => e.type === 'button')).toHaveLength(0);
+    });
+
+    it('lists the chapters alone without a player to play them from', () => {
+        const details = new Details({ source: video({ id: 'v' }) });
+        details.state = { metadata: { video: clip() }, metadataId: 'v' };
+        expect(find(find(details.render(), byClass('details-chapters'))[0], (e) => e.type === 'button')).toHaveLength(0);
+    });
+
+    it('says nothing of what a video does not say', () => {
+        expect(videoSections(null)).toEqual([]);
+        expect(videoSections({ video: [], audio: [], subtitles: [], chapters: [] })).toEqual([]);
+        expect(titles(videoSections({ video: [{ codec: 'h264' }], audio: [], subtitles: [], chapters: [] }))).toEqual(['Video']);
+    });
+
+    it('shows when a video was recorded among the dates', () => {
+        const source = video({ id: 'v' });
+        const details = new Details({ source });
+        expect(labels(details.render())).not.toContain('Recorded');
+        details.state = { metadata: { video: clip() }, metadataId: 'v' };
+        const element = details.render();
+        expect(labels(element)).toContain('Recorded');
+        expect(find(element, byClass('details-location'))).toHaveLength(1);
+        expect(find(element, byClass('details-chapters'))).toHaveLength(1);
     });
 });
 

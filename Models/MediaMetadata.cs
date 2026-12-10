@@ -1,0 +1,154 @@
+/* 
+ *  Copyright © 2024 Travelonium AB
+ *  
+ *  This file is part of Arcadeia.
+ *  
+ *  Arcadeia is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU Affero General Public License as published
+ *  by the Free Software Foundation, either version 3 of the License, or
+ *  (at your option) any later version.
+ *  
+ *  Arcadeia is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ *  GNU Affero General Public License for more details.
+ *  
+ *  You should have received a copy of the GNU Affero General Public License
+ *  along with Arcadeia. If not, see <https://www.gnu.org/licenses/>.
+ *  
+ */
+
+namespace Arcadeia.Models
+{
+   /// <summary>
+   /// What a file says of itself beyond what's indexed of it, read of the file when its details are
+   /// shown. Only the part of the kind of the file is set.
+   /// </summary>
+   public class MediaMetadata
+   {
+      public PhotoMetadata? Photo { get; set; }
+
+      public VideoMetadata? Video { get; set; }
+   }
+
+   /// <summary>
+   /// What the EXIF and the IPTC profiles of a photo say of it, of which anything may be missing.
+   /// </summary>
+   public class PhotoMetadata
+   {
+      // The camera
+      public string? Make { get; set; }
+      public string? Model { get; set; }
+      public string? Lens { get; set; }
+      public string? Software { get; set; }
+
+      // The exposure
+      public double? Aperture { get; set; }
+      public double? ExposureTime { get; set; }
+      public int? Iso { get; set; }
+      public double? FocalLength { get; set; }
+      public int? FocalLength35mm { get; set; }
+      public double? ExposureBias { get; set; }
+      public bool? Flash { get; set; }
+      public string? ExposureProgram { get; set; }
+      public string? MeteringMode { get; set; }
+      public string? WhiteBalance { get; set; }
+
+      // The location, in degrees, the south and the west being negative, and the altitude in meters
+      public double? Latitude { get; set; }
+      public double? Longitude { get; set; }
+      public double? Altitude { get; set; }
+      public double? Direction { get; set; }
+
+      // The offset of the time the photo was taken at from UTC, such as +02:00
+      public string? TimeZone { get; set; }
+
+      // The image
+      public string? ColorSpace { get; set; }
+      public string? ColorProfile { get; set; }
+      public int? BitDepth { get; set; }
+
+      // The authoring
+      public string? Artist { get; set; }
+      public string? Copyright { get; set; }
+      public string? Caption { get; set; }
+      public string[]? Keywords { get; set; }
+   }
+
+   /// <summary>
+   /// What ffprobe says of a video, of its container, its streams and its chapters, of which
+   /// anything may be missing.
+   /// </summary>
+   public class VideoMetadata
+   {
+      // The container
+      public string? Format { get; set; }
+      public long? Bitrate { get; set; }
+      public string? Encoder { get; set; }
+      public string? Timecode { get; set; }
+
+      // When it was recorded, of the local time of the camera with its offset when it's known
+      public DateTimeOffset? Recorded { get; set; }
+
+      // The camera, of the tags a phone writes
+      public string? Make { get; set; }
+      public string? Model { get; set; }
+      public string? Software { get; set; }
+
+      // The location, in degrees, the south and the west being negative, and the altitude in meters
+      public double? Latitude { get; set; }
+      public double? Longitude { get; set; }
+      public double? Altitude { get; set; }
+
+      public List<VideoStream> Video { get; set; } = [];
+      public List<AudioStream> Audio { get; set; } = [];
+      public List<SubtitleStream> Subtitles { get; set; } = [];
+      public List<Chapter> Chapters { get; set; } = [];
+   }
+
+   public class VideoStream
+   {
+      public string? Codec { get; set; }
+      public string? Profile { get; set; }
+      public long? Width { get; set; }
+      public long? Height { get; set; }
+      public double? FrameRate { get; set; }
+      public long? Bitrate { get; set; }
+      public int? BitDepth { get; set; }
+      public string? Chroma { get; set; }
+      // HDR10, HLG or Dolby Vision
+      public string? Hdr { get; set; }
+      public int? Rotation { get; set; }
+   }
+
+   public class AudioStream
+   {
+      public string? Codec { get; set; }
+      public string? Profile { get; set; }
+      public int? Channels { get; set; }
+      public string? ChannelLayout { get; set; }
+      public int? SampleRate { get; set; }
+      public long? Bitrate { get; set; }
+      public string? Language { get; set; }
+      public string? Title { get; set; }
+      public bool Default { get; set; }
+   }
+
+   public class SubtitleStream
+   {
+      public string? Codec { get; set; }
+      public string? Language { get; set; }
+      public string? Title { get; set; }
+      public bool Default { get; set; }
+      public bool Forced { get; set; }
+      // The name of the file of a subtitle beside the video rather than in it
+      public string? File { get; set; }
+   }
+
+   public class Chapter
+   {
+      public double Start { get; set; }
+      public double? End { get; set; }
+      public string? Title { get; set; }
+   }
+}

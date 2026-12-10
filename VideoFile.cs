@@ -599,7 +599,7 @@ namespace Arcadeia
 
       // Image-based subtitle formats (DVD/Blu-ray) are bitmaps, not text - they can't be converted
       // to WebVTT, so they're not worth exposing as a track.
-      private static readonly string[] UnsupportedSubtitleCodecs = ["dvd_subtitle", "hdmv_pgs_subtitle", "dvb_subtitle"];
+      internal static readonly string[] UnsupportedSubtitleCodecs = ["dvd_subtitle", "hdmv_pgs_subtitle", "dvb_subtitle"];
 
       private List<EmbeddedSubtitle> GetEmbeddedSubtitles()
       {

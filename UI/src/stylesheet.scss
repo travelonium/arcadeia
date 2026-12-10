@@ -637,6 +637,14 @@ h1, h2, h3, h4, h5, h6 {
 // the grid and what floats above it
 //
 
+// The library takes the height of the window, not of what's in it: a flex item is otherwise at
+// least as tall as its content, so the details beside the grid would stretch the grid and the
+// page beyond the window, where the root hides them, rather than scroll.
+.library,
+.grid-wrapper {
+    min-height: 0;
+}
+
 .grid-wrapper {
     .grid {
         overflow-x: hidden !important;
@@ -2392,7 +2400,7 @@ body:has(.selection-bar) {
         text-transform: uppercase;
     }
 
-    button.copy, button.close-details {
+    button.copy, button.close-details, a.map {
         display: inline-flex;
         flex: none;
         align-items: center;
@@ -2409,6 +2417,10 @@ body:has(.selection-bar) {
             background-color: var(--arc-hover);
             color: var(--arc-text);
         }
+    }
+
+    a.map {
+        text-decoration: none;
     }
 
     button.close-details {
@@ -2446,6 +2458,11 @@ body:has(.selection-bar) {
         flex-direction: column;
         gap: 1rem;
         padding: 1rem 1.25rem 1.25rem;
+
+        // what's in it scrolls rather than shrinks, which the preview, of its hidden overflow, would
+        > * {
+            flex-shrink: 0;
+        }
     }
 
     .details-preview {
@@ -2500,25 +2517,26 @@ body:has(.selection-bar) {
             overflow-wrap: anywhere;
         }
 
+        // the path of the file opening its folder, and a chapter of a video playing it from there
+        .link {
+            min-width: 0;
+            padding: 0;
+            border: 0;
+            background: transparent;
+            color: var(--arc-accent);
+            text-align: start;
+            overflow-wrap: anywhere;
+
+            &:hover {
+                text-decoration: underline;
+            }
+        }
+
         .location-row {
             display: flex;
             align-items: center;
             gap: 0.25rem;
             margin: -0.375rem 0;
-
-            .link {
-                min-width: 0;
-                padding: 0;
-                border: 0;
-                background: transparent;
-                color: var(--arc-accent);
-                text-align: start;
-                overflow-wrap: anywhere;
-
-                &:hover {
-                    text-decoration: underline;
-                }
-            }
         }
     }
 

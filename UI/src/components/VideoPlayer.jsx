@@ -54,6 +54,7 @@ export class VideoPlayer extends React.Component {
                 this.player.on('loadstart', this.onPlayerLoadStart.bind(this));
                 this.player.on('loadeddata', this.onPlayerLoadedData.bind(this));
                 this.player.on('error', this.onPlayerError.bind(this));
+                this.player.on('loadedmetadata', this.onPlayerLoadedMetadata.bind(this));
                 if (this.props.sources.length === 1) {
                     this.player.hlsQualitySelector({
                         vjsIconClass: "vjs-icon-cog",
@@ -61,8 +62,37 @@ export class VideoPlayer extends React.Component {
                     });
                 }
                 this.attach();
+                this.start(this.props.start);
             }
         }
+    }
+
+    /**
+     * Seek to where the video is to start at, such as a chapter of it, once it's known how long it
+     * is, which is right away when it's playing already. It's kept until then, even through a
+     * reload of the video converted, and dropped once another video is played.
+     */
+    start(start, now = true) {
+        if (!start || (start.id !== this.props.sources[0]?.id)) return;
+        this.pending = start;
+        if (now) this.seek();
+    }
+
+    seek() {
+        const pending = this.pending;
+        if (!pending || !this.player) return;
+        if (pending.id !== this.props.sources[0]?.id) {
+            this.pending = null;
+            return;
+        }
+        // nothing can be sought before the metadata of the video is loaded
+        if (this.player.readyState() < 1) return;
+        this.pending = null;
+        this.player.currentTime(pending.time);
+    }
+
+    onPlayerLoadedMetadata() {
+        this.seek();
     }
 
     /**
@@ -120,7 +150,32 @@ export class VideoPlayer extends React.Component {
                     default: false,
                 }, false);
             }
+            this.attachExternal(source);
         });
+    }
+
+    /**
+     * Add the subtitles of files of their own beside the video, which aren't known until they're
+     * asked for, after the ones in it or its transcript.
+     */
+    attachExternal(source) {
+        fetch("/api/preview/video/" + source.id + "/subtitles.json")
+            .then((response) => response.ok ? response.json() : [])
+            .then((subtitles) => {
+                // the source may have changed, or the player gone, while they were asked for
+                if (!this.player || this.player.isDisposed?.() || (this.props.sources[0] !== source)) return;
+                (Array.isArray(subtitles) ? subtitles : []).forEach((subtitle) => {
+                    const name = subtitle.title ?? (subtitle.language ? subtitle.language.toUpperCase() : subtitle.file);
+                    this.player.addRemoteTextTrack({
+                        kind: "subtitles",
+                        src: window.location.origin + "/api/preview/video/" + source.id + "/subtitles/external/" + encodeURIComponent(subtitle.file),
+                        srclang: subtitle.language || "und",
+                        label: subtitle.forced ? `${name} (Forced)` : name,
+                        default: false,
+                    }, false);
+                });
+            })
+            .catch(() => {});
     }
 
     // destroy player on unmount
@@ -132,6 +187,7 @@ export class VideoPlayer extends React.Component {
     }
 
     componentDidUpdate(prevProps) {
+        let reloaded = false;
         if (!isEqual(this.props.sources, prevProps.sources)) {
             // a reload becomes necessary only when the fullPath of one or more sources have changed
             let reload = prevProps.sources.reduce((previousValue, currentValue, currentIndex) => {
@@ -143,8 +199,11 @@ export class VideoPlayer extends React.Component {
                 this.attempt = 0;
                 this.reload();
                 this.attach();
+                reloaded = true;
             }
         }
+        // a video just loaded is sought once its metadata is, not the one playing before it
+        if (this.props.start !== prevProps.start) this.start(this.props.start, !reloaded);
     }
 
     /**

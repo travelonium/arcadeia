@@ -1274,13 +1274,13 @@ export class Library extends Component {
         return (source?.type === "Photo") || (source?.type === "Video");
     }
 
-    view(source, index = 0, player = true) {
+    view(source, index = 0, player = true, time = null) {
         console.debug("view()");
         this.current = index;
         if (player) {
             const path = source.fullPath;
             // did the view request come from a direct link to the file?
-            this.mediaViewer.current.view([source], 0);
+            this.mediaViewer.current.view([source], 0, time);
             if (path !== this.pathname) {
                 const url = encodePath(path) + this.props.location.search;
                 // when switching from one item to another, keep where the first one was opened from
@@ -1364,6 +1364,14 @@ export class Library extends Component {
      * @param {number} index The index of the MediaContainer in the items.
      * @param {boolean} range Selects everything from the last individually selected item to this one.
      */
+    /**
+     * Play a video from the time given, in seconds, such as of a chapter of it in its details.
+     */
+    seek(source, time) {
+        const index = (this.state.items ?? []).findIndex(x => x.id === source.id);
+        this.view(source, Math.max(index, 0), true, time);
+    }
+
     /**
      * Show the details of a file beside the grid, or hide them when they're of that file already.
      */
@@ -1825,7 +1833,7 @@ export class Library extends Component {
                             </Modal>
                             <Uploads ref={this.uploads} onShow={this.onUploadsShow.bind(this)} onHide={this.onUploadsHide.bind(this)} onUpload={() => this.uploadZone.current?.upload(null, true)} onOpen={this.onUploadsOpen.bind(this)} />
                         </UploadZone>
-                        <Details source={details} onClose={() => this.setState({ details: null })} onLocate={this.locate.bind(this)} />
+                        <Details source={details} onClose={() => this.setState({ details: null })} onLocate={this.locate.bind(this)} onSeek={this.seek.bind(this)} />
                     </div>
                 </div>
             </>

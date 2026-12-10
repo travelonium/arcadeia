@@ -261,6 +261,14 @@ describe('viewer navigation', () => {
         instance.onMediaViewerShow();
     }
 
+    it('plays a video from a chapter of its details, in its place among the items', () => {
+        const instance = makeViewer();
+        instance.seek(items[3], 312.5);
+        expect(instance.mediaViewer.current.view).toHaveBeenCalledWith([items[3]], 0, 312.5);
+        expect(instance.current).toBe(3);
+        expect(instance.props.location.pathname).toBe('/photos/c.mp4');
+    });
+
     it('steps through the items one at a time in both directions', () => {
         const instance = makeViewer();
         open(instance, 3);

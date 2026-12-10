@@ -805,6 +805,53 @@ namespace Arcadeia.Controllers
          return downloading ? Ok() : NotFound();
       }
 
+      // GET: /api/library/metadata/{id}
+      /// <summary>
+      /// What a file of the library says of itself beyond what's indexed of it, read of the file when
+      /// its details are shown. Nothing of the index is changed by it.
+      /// </summary>
+      [HttpGet]
+      [Route("metadata/{id}")]
+      [Produces("application/json")]
+      public ActionResult<Models.MediaMetadata> Metadata(string id)
+      {
+         Models.MediaContainer? container;
+
+         using (IServiceScope scope = _services.CreateScope())
+         {
+            ISolrIndexService<Models.MediaContainer> solrIndexService = scope.ServiceProvider.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();
+            container = solrIndexService.Get("id", id).FirstOrDefault();
+         }
+
+         if ((container?.FullPath == null) || !System.IO.File.Exists(container.FullPath))
+         {
+            return NotFound();
+         }
+
+         var metadata = new Models.MediaMetadata();
+
+         if (container.Type == MediaContainerType.Photo.ToString())
+         {
+            metadata.Photo = MediaMetadata.ReadPhoto(container.FullPath);
+         }
+         else if (container.Type == MediaContainerType.Video.ToString())
+         {
+            string executable = Path.Combine(_settings.CurrentValue.FFmpeg.Path ?? "", "ffprobe" + Platform.Extension.Executable);
+            metadata.Video = MediaMetadata.ReadVideo(container.FullPath, executable, _settings.CurrentValue.FFmpeg.TimeoutMilliseconds, _logger);
+
+            // the subtitles beside the video, after the ones in it
+            var subtitles = MediaMetadata.FindSubtitles(container.FullPath);
+
+            if (subtitles.Count > 0)
+            {
+               metadata.Video ??= new Models.VideoMetadata();
+               metadata.Video.Subtitles.AddRange(subtitles);
+            }
+         }
+
+         return metadata;
+      }
+
       // GET: /api/library/clear/history
       [HttpGet]
       [Route("clear/history")]

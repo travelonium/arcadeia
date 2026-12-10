@@ -29,7 +29,7 @@ import { EditableText } from './EditableText';
 import { extract, clone, withRouter } from '../utils';
 import { setPlayerSound } from '../features/ui/slice';
 
-class MediaViewer extends Component {
+export class MediaViewer extends Component {
 
     static displayName = MediaViewer.name;
 
@@ -40,6 +40,7 @@ class MediaViewer extends Component {
         this.state = {
             index: -1,
             sources: [],
+            start: null,    // where the video is to start at, of a chapter its details were opened at
             show: false,
             expanded: false,
             videoJsOptions: {
@@ -110,13 +111,18 @@ class MediaViewer extends Component {
         this.props.library.current.editing = editing;
     }
 
-    view(sources, index) {
+    /**
+     * Show a file of the sources, a video starting at the time given, in seconds, if any.
+     */
+    view(sources, index, time = null) {
         let source = sources[index];
         if ((source.type !== "Photo") && (source.type !== "Video")) return;
         this.setState({
             show: true,
             index: index,
             sources: sources,
+            // a new object each time, for the player to seek again to a time it has sought to before
+            start: ((time != null) && (source.type === "Video")) ? { id: source.id, time } : null,
         }, () => {
             if (this.props.onShow !== undefined) {
                 this.props.onShow();
@@ -136,7 +142,7 @@ class MediaViewer extends Component {
             case "Photo":
                 return <PhotoViewer ref={this.photoViewer} options={this.state.viewerJsOptions} sources={this.state.sources} />
             case "Video":
-                return <VideoPlayer ref={this.videoPlayer} options={this.state.videoJsOptions} sources={this.state.sources} sound={this.props.sound} onSoundChange={this.props.setPlayerSound} />
+                return <VideoPlayer ref={this.videoPlayer} options={this.state.videoJsOptions} sources={this.state.sources} start={this.state.start} sound={this.props.sound} onSoundChange={this.props.setPlayerSound} />
             default:
                 return <></>;
         }
