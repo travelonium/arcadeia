@@ -18,6 +18,7 @@
  *  
  */
 
+using System.Text;
 using Xunit;
 
 namespace Arcadeia.Tests
@@ -104,6 +105,31 @@ namespace Arcadeia.Tests
         }
     
 
+        [Theory]
+        [InlineData("movie.mkv.nfo")]
+        [InlineData("movie.mkv.md5")]
+        [InlineData("movie.mkv.part")]
+        [InlineData("movie.mkv.info.json")]
+        public void FindSubtitles_AFileNamedAfterTheVideoWithItsExtension_TakesNoneOfItsSubtitles(string other)
+        {
+            var subtitles = Find("movie.mkv", other, "movie.mkv.srt", "movie.mkv.en.srt", "movie.sv.srt");
+
+            Assert.Equal(["movie.mkv.en.srt", "movie.mkv.srt", "movie.sv.srt"], subtitles.Select(subtitle => subtitle.File));
+            Assert.Equal(["en", null, "sv"], subtitles.Select(subtitle => subtitle.Language));
+        }
+
+        [Fact]
+        public void FindPlayableSubtitles_LeavesOutTheOnesFFmpegCantRead()
+        {
+            var subtitles = Find("movie.mkv", "movie.en.ttml", "movie.en.srt");
+            var playable = MediaMetadata.FindPlayableSubtitles(Path.Combine(_folder, "movie.mkv"));
+
+            // Still found, as a subtitle of the video rather than as a file that takes its other one
+            Assert.Equal(["movie.en.srt", "movie.en.ttml"], subtitles.Select(subtitle => subtitle.File));
+            Assert.Equal(["movie.en.srt"], playable.Select(subtitle => subtitle.File));
+            Assert.Null(MediaMetadata.ReadSubtitle(Path.Combine(_folder, "movie.mkv"), "movie.en.ttml", "ffmpeg-is-not-needed", 1000));
+        }
+
         [Fact]
         public void FindPlayableSubtitles_LeavesOutTheOnesOfPictures()
         {
@@ -138,6 +164,70 @@ namespace Arcadeia.Tests
             Find("movie.mp4", "other.vtt", "movie.idx", "movie.sub");
 
             Assert.Null(MediaMetadata.ReadSubtitle(Path.Combine(_folder, "movie.mp4"), file, "ffmpeg-is-not-needed", 1000));
+        }
+
+        private const string Smorgas = "WEBVTT\n\n00:00.000 --> 00:01.000\nSmörgås 日本語\n";
+
+        [Fact]
+        public void ReadSubtitle_ReadsAWebVttOfUtf16()
+        {
+            Find("movie.mp4");
+            File.WriteAllBytes(Path.Combine(_folder, "movie.le.vtt"), [0xFF, 0xFE, .. Encoding.Unicode.GetBytes(Smorgas)]);
+            File.WriteAllBytes(Path.Combine(_folder, "movie.be.vtt"), [0xFE, 0xFF, .. Encoding.BigEndianUnicode.GetBytes(Smorgas)]);
+
+            string video = Path.Combine(_folder, "movie.mp4");
+
+            Assert.Equal(Smorgas, MediaMetadata.ReadSubtitle(video, "movie.le.vtt", "ffmpeg-is-not-needed", 1000));
+            Assert.Equal(Smorgas, MediaMetadata.ReadSubtitle(video, "movie.be.vtt", "ffmpeg-is-not-needed", 1000));
+
+            // and of UTF-32, which FFmpeg reads of no subtitle
+            File.WriteAllBytes(Path.Combine(_folder, "movie.wide.vtt"), [0xFF, 0xFE, 0x00, 0x00, .. new UTF32Encoding(false, false).GetBytes(Smorgas)]);
+
+            Assert.Equal(Smorgas, MediaMetadata.ReadSubtitle(video, "movie.wide.vtt", "ffmpeg-is-not-needed", 1000));
+        }
+
+        [Fact]
+        public void ReadSubtitle_TellsFFmpegTheCodePageOfWindowsOfNoSubtitleOfUnicode()
+        {
+            // echo, in the place of ffmpeg, answers with the arguments it's given
+            if (OperatingSystem.IsWindows()) return;
+
+            Find("movie.mp4");
+            File.WriteAllBytes(Path.Combine(_folder, "movie.le.srt"), [0xFF, 0xFE, .. Encoding.Unicode.GetBytes("1\n00:00:01,000 --> 00:00:02,000\nSmörgås\n")]);
+            File.WriteAllBytes(Path.Combine(_folder, "movie.be.srt"), [0xFE, 0xFF, .. Encoding.BigEndianUnicode.GetBytes("1\n00:00:01,000 --> 00:00:02,000\nSmörgås\n")]);
+            File.WriteAllBytes(Path.Combine(_folder, "movie.u8.srt"), "1\n00:00:01,000 --> 00:00:02,000\nSmörgås\n"u8.ToArray());
+            File.WriteAllBytes(Path.Combine(_folder, "movie.cp.srt"), [.. "1\n00:00:01,000 --> 00:00:02,000\nSm"u8.ToArray(), 0xF6, .. "rg"u8.ToArray(), 0xE5, .. "s\n"u8.ToArray()]);
+
+            string video = Path.Combine(_folder, "movie.mp4");
+
+            foreach (string file in new[] { "movie.le.srt", "movie.be.srt", "movie.u8.srt" })
+            {
+                string? arguments = MediaMetadata.ReadSubtitle(video, file, "echo", 5000);
+
+                Assert.NotNull(arguments);
+                Assert.Contains("-map 0:s:0", arguments);
+                Assert.DoesNotContain("-sub_charenc", arguments);
+            }
+
+            Assert.Contains("-sub_charenc CP1252", MediaMetadata.ReadSubtitle(video, "movie.cp.srt", "echo", 5000));
+        }
+
+        [Fact]
+        public void MarkedEncoding_TellsUtf16AndUtf32OfTheirMarks()
+        {
+            Assert.Equal("utf-16", MediaMetadata.MarkedEncoding([0xFF, 0xFE, 0x41, 0x00])?.WebName);
+            Assert.Equal("utf-16BE", MediaMetadata.MarkedEncoding([0xFE, 0xFF, 0x00, 0x41])?.WebName);
+            Assert.Equal("utf-32", MediaMetadata.MarkedEncoding([0xFF, 0xFE, 0x00, 0x00, 0x41, 0x00, 0x00, 0x00])?.WebName);
+            Assert.Equal("utf-32BE", MediaMetadata.MarkedEncoding([0x00, 0x00, 0xFE, 0xFF, 0x00, 0x00, 0x00, 0x41])?.WebName);
+        }
+
+        [Fact]
+        public void MarkedEncoding_OfATextWithoutAMarkOfThem_IsNone()
+        {
+            Assert.Null(MediaMetadata.MarkedEncoding("Smörgås"u8.ToArray()));
+            Assert.Null(MediaMetadata.MarkedEncoding([0xEF, 0xBB, 0xBF, 0x41]));
+            Assert.Null(MediaMetadata.MarkedEncoding([0xFF]));
+            Assert.Null(MediaMetadata.MarkedEncoding([]));
         }
 
         [Fact]

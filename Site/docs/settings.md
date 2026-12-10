@@ -238,7 +238,7 @@ A missing model file is downloaded on demand from the whisper.cpp model reposito
 
 ## Subtitles
 
-Arcadeia detects supported embedded text subtitle streams and converts them to WebVTT for the browser. Image-based DVD and Blu-ray subtitle formats are not supported by this conversion.
+Arcadeia detects supported embedded text subtitle streams and converts them to WebVTT for the browser. Image-based DVD and Blu-ray subtitle formats are not supported by this conversion, and neither is TTML, which FFmpeg cannot read.
 
 The player lists each embedded subtitle by its language and, where the video gives one that says more, its title: for example **English [SDH]** or **Portuguese (Português)**. Two that would still read the same are numbered. The names are read from the video when it opens, so a video whose embedded subtitles were already detected shows them without a rescan.
 

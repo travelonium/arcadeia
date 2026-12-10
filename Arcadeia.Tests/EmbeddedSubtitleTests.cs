@@ -119,6 +119,19 @@ namespace Arcadeia.Tests
             ], tracks);
         }
 
+        [Fact]
+        public void ParseSubtitleTracks_LeavesOutTheOnesFFmpegCantRead()
+        {
+            var tracks = Parse("""
+                {"streams":[
+                    {"index":2,"codec_name":"ttml","tags":{"language":"eng"}},
+                    {"index":3,"codec_name":"subrip","tags":{"language":"eng"}}
+                ]}
+                """);
+
+            Assert.Equal([3], tracks.Select(track => track.Index));
+        }
+
         [Theory]
         [InlineData("{}")]
         [InlineData("""{"streams":[]}""")]

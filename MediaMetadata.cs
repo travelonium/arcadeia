@@ -258,10 +258,13 @@ namespace Arcadeia
          }
 
          // The names of the other files of the folder, of which a subtitle of a longer one is theirs,
-         // such as movie.part2.srt of movie.part2.mp4 rather than of movie.mp4
+         // such as movie.part2.srt of movie.part2.mp4 rather than of movie.mp4. A file named after
+         // the video with its extension, such as movie.mp4.nfo, is of the video itself and takes
+         // none of its subtitles, such as movie.mp4.en.srt
          string[] others = [.. files.Where(file => !SubtitleExtensions.ContainsKey(Path.GetExtension(file)) && !file.Equals(name, StringComparison.OrdinalIgnoreCase))
                                     .Select(Path.GetFileNameWithoutExtension).OfType<string>()
-                                    .Where(other => (other.Length > stem.Length) && other.StartsWith(stem + ".", StringComparison.OrdinalIgnoreCase))];
+                                    .Where(other => (other.Length > stem.Length) && other.StartsWith(stem + ".", StringComparison.OrdinalIgnoreCase))
+                                    .Where(other => !other.Equals(name, StringComparison.OrdinalIgnoreCase) && !other.StartsWith(name + ".", StringComparison.OrdinalIgnoreCase))];
 
          foreach (string file in files.Order(StringComparer.OrdinalIgnoreCase))
          {
@@ -305,7 +308,8 @@ namespace Arcadeia
 
       /// <summary>
       /// The subtitles beside a video a player can show, which are all but the ones of pictures,
-      /// such as of a VobSub or of a Blu-ray, which can't be made text of.
+      /// such as of a VobSub or of a Blu-ray, which can't be made text of, and the ones of TTML,
+      /// which FFmpeg writes and doesn't read.
       /// </summary>
       public static List<Models.SubtitleStream> FindPlayableSubtitles(string path)
       {
@@ -341,11 +345,16 @@ namespace Arcadeia
          }
 
          // Subtitles are often of the code page of Windows rather than of UTF-8, of which ffmpeg
-         // drops every line it can't read
-         bool unicode = IsUtf8(bytes);
+         // drops every line it can't read. One of UTF-16, which starts with a mark of it, ffmpeg
+         // reads as it is, and would read twice over if told it's of the code page. One of UTF-32
+         // it can't read, whatever it's told, unless it's a WebVTT, which is read here
+         Encoding? marked = MarkedEncoding(bytes);
+         bool unicode = (marked != null) || IsUtf8(bytes);
 
          if (subtitle.Codec == "webvtt")
          {
+            if (marked != null) return marked.GetString(bytes).TrimStart('\uFEFF');
+
             return unicode ? new UTF8Encoding(false).GetString(bytes).TrimStart('\uFEFF') : Encoding.Latin1.GetString(bytes);
          }
 
@@ -373,6 +382,23 @@ namespace Arcadeia
          }
 
          return ((output == null) || (output.Length == 0)) ? null : Encoding.UTF8.GetString(output);
+      }
+
+      /// <summary>
+      /// The encoding a text says it's of with the byte order mark it starts with, of UTF-16 or
+      /// UTF-32 of either order, or nothing when it starts with none of them.
+      /// </summary>
+      internal static Encoding? MarkedEncoding(byte[] bytes)
+      {
+         static bool Starts(byte[] bytes, params byte[] mark) => bytes.Length >= mark.Length && bytes.AsSpan(0, mark.Length).SequenceEqual(mark);
+
+         // The mark of UTF-32 of the little end first starts as that of UTF-16 does
+         if (Starts(bytes, 0xFF, 0xFE, 0x00, 0x00)) return new UTF32Encoding(false, true);
+         if (Starts(bytes, 0x00, 0x00, 0xFE, 0xFF)) return new UTF32Encoding(true, true);
+         if (Starts(bytes, 0xFF, 0xFE)) return new UnicodeEncoding(false, true);
+         if (Starts(bytes, 0xFE, 0xFF)) return new UnicodeEncoding(true, true);
+
+         return null;
       }
 
       internal static bool IsUtf8(byte[] bytes)
