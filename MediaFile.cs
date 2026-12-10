@@ -119,6 +119,11 @@ namespace Arcadeia
       public double? Sharpness { get; set; }
 
       /// <summary>
+      /// Gets or sets the URL the file was downloaded from, if it was uploaded as one.
+      /// </summary>
+      public string? Url { get; set; }
+
+      /// <summary>
       /// Gets a tailored MediaContainer model describing a media file.
       /// </summary>
       public override Models.MediaContainer Model
@@ -136,6 +141,7 @@ namespace Arcadeia
             model.DateAccessed = DateAccessed;
             model.Fingerprint = Fingerprint;
             model.Sharpness = Sharpness;
+            model.Url = Url;
 
             return model;
          }
@@ -152,6 +158,7 @@ namespace Arcadeia
             DateAccessed = value.DateAccessed;
             Fingerprint = value.Fingerprint;
             Sharpness = value.Sharpness;
+            Url = value.Url;
 
             if (string.IsNullOrEmpty(Id)) throw new ArgumentNullException(nameof(Id), "The Id cannot be null or empty.");
 

@@ -685,3 +685,36 @@ describe('location', () => {
         expect(instance.props.navigate).toHaveBeenCalledWith('/photos/old%20%231/?recursive=true');
     });
 });
+
+// ─── bands ────────────────────────────────────────────────────────────────────
+
+describe('bands', () => {
+    const file = (id, checksum, group) => ({ id, name: `${id}.jpg`, path: '/photos/', fullPath: `/photos/${id}.jpg`, checksum, group });
+    const items = [file('1', 'aa', 'x'), file('2', 'aa', 'x'), file('3', 'aa', 'y'), file('4', 'bb', 'y'), file('5', 'bb', 'y')];
+    const classes = (instance) => instance.state.items.map((item, index) => instance.cell({ columnIndex: index, rowIndex: 0, style: {}, data: { columnCount: 5, view: 'card' } }).props.className);
+
+    it('joins the duplicates of each other on a band, in a tint the next group does not share', () => {
+        expect(classes(makeInstance({ search: '?duplicates=true', items }))).toEqual([
+            'grid-item band band-odd band-first',
+            'grid-item band band-odd',
+            'grid-item band band-odd band-last',
+            'grid-item band band-even band-first',
+            'grid-item band band-even band-last',
+        ]);
+    });
+
+    it('goes by the groups of the files that look alike', () => {
+        expect(classes(makeInstance({ search: '?similar=true', items }))).toEqual([
+            'grid-item band band-odd band-first',
+            'grid-item band band-odd band-last',
+            'grid-item band band-even band-first',
+            'grid-item band band-even',
+            'grid-item band band-even band-last',
+        ]);
+    });
+
+    it('leaves the tiles as they are when there are no groups to tell apart', () => {
+        expect(classes(makeInstance({ items }))).toEqual(Array(5).fill('grid-item'));
+        expect(classes(makeInstance({ search: '?duplicates=true', items: items.slice(0, 3) }))).toEqual(Array(3).fill('grid-item'));
+    });
+});

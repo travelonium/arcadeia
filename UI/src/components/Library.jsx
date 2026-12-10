@@ -810,7 +810,7 @@ export class Library extends Component {
             fl: `${FIELDS},children:[subquery],duplicates:[subquery]`,
             "q.op": "AND",
             defType: "edismax",
-            qf: "name_ngram^20 description_ngram^10 path_ngram^5 transcript^2",
+            qf: "name_ngram^20 description_ngram^10 path_ngram^5 url_ngram^3 transcript^2",
             // TODO: Replace qf with the following when parents filtering is properly in place fields are available
             // qf: "name_ngram^20 description_ngram^10",
             wt: "json",
@@ -1624,6 +1624,31 @@ export class Library extends Component {
     }
 
     /**
+     * The bands joining the tiles of the files that are duplicates of each other or look alike, as
+     * they're listed one group after the other: which of the two tints the group of each item
+     * takes, alternating from a group to the next, and whether the item begins or ends its group.
+     * There are none unless there are groups to tell apart.
+     */
+    get bands() {
+        const items = this.state.items ?? [];
+        const key = this.similar ? ((item) => item.group) : (this.duplicates ? ((item) => item.checksum) : null);
+        if (this.banded?.items === items && this.banded?.key === (this.similar ? "group" : (this.duplicates ? "checksum" : null))) return this.banded.bands;
+        let bands = null;
+        if (key && items.length) {
+            let groups = 0;
+            bands = items.map((item, index) => {
+                const first = (index === 0) || (key(items[index - 1]) !== key(item));
+                const last = (index === (items.length - 1)) || (key(items[index + 1]) !== key(item));
+                if (first) groups++;
+                return { odd: (groups % 2) === 1, first, last };
+            });
+            if (groups < 2) bands = null;
+        }
+        this.banded = { items, key: this.similar ? "group" : (this.duplicates ? "checksum" : null), bands };
+        return bands;
+    }
+
+    /**
      * Render a cell of the grid. It has to be the same function on every render or the grid takes it
      * for a new component and remounts every visible MediaContainer, restarting their thumbnails.
      */
@@ -1633,11 +1658,12 @@ export class Library extends Component {
         const source = items[index];
         if (source === undefined) return <div style={style}></div>;
         this.mediaContainers[index] = React.createRef();
+        const band = this.bands?.[index];
         // only the tiles there when the items arrive are staggered, by how far they are from the first,
         // the ones scrolled to later, or restored further down the grid, simply fade in
         const entering = ((Date.now() - this.entered) < ENTRANCE_WINDOW) && this.atRest;
         return (
-            <div className="grid-item" style={entering ? { ...style, '--i': Math.min(rowIndex + columnIndex, ENTRANCE_STEPS), '--rise': '0.75rem' } : style}>
+            <div className={cx("grid-item", band && ["band", band.odd ? "band-odd" : "band-even", { "band-first": band.first, "band-last": band.last }])} style={entering ? { ...style, '--i': Math.min(rowIndex + columnIndex, ENTRANCE_STEPS), '--rise': '0.75rem' } : style}>
                 <MediaContainer ref={this.mediaContainers[index]} library={this.props.forwardedRef} view={data.view} located={data.located} source={source} index={index} selected={this.selected.has(source.id)} onSelect={this.toggleSelect.bind(this)} onOpen={this.open.bind(this)} onLocate={this.locate.bind(this)} onView={this.view.bind(this)} onUpdate={this.update.bind(this)} />
             </div>
         );

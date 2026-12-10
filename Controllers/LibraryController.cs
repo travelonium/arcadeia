@@ -176,6 +176,7 @@ namespace Arcadeia.Controllers
          modified.Subtitles = stored.Subtitles;
          modified.Fingerprint = stored.Fingerprint;
          modified.Sharpness = stored.Sharpness;
+         modified.Url = stored.Url;
       }
 
       // PATCH: /api/library/{path}
@@ -705,6 +706,8 @@ namespace Arcadeia.Controllers
                using MediaFile? mediaFile = _mediaLibrary.InsertMediaFile(file, processingProgress);
                if (mediaFile != null)
                {
+                  // Indexed along with the file when it's disposed of, as it's only known here.
+                  mediaFile.Url = url;
                   string mediaFileJson = JsonSerializer.Serialize(mediaFile.Model);
                   await WriteAsync(Response, $"Result: {mediaFileJson}\n");
                }

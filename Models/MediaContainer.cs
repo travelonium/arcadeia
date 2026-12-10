@@ -112,6 +112,9 @@ namespace Arcadeia.Models
       [SolrField("sharpness")]
       public double? Sharpness { get; set; }
 
+      [SolrField("url")]
+      public string? Url { get; set; }
+
       [SolrField("flags")]
       public string[]? Flags { get; set; }
 

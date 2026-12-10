@@ -68,6 +68,10 @@ $upload-zone-overlay-z-index: $zindex-modal + 1;
     --arc-shadow-md: 0 6px 20px -6px rgba(16, 24, 40, 0.14), 0 1px 2px rgba(16, 24, 40, 0.05);
     --arc-shadow-lg: 0 24px 48px -16px rgba(16, 24, 40, 0.22), 0 2px 6px rgba(16, 24, 40, 0.06);
     --arc-wash: 0.17;
+    --arc-band-odd: rgba(31, 116, 212, 0.24);
+    --arc-band-even: rgba(232, 144, 24, 0.28);
+    --arc-band-odd-strong: rgba(31, 116, 212, 0.9);
+    --arc-band-even-strong: rgba(232, 144, 24, 0.95);
 }
 
 [data-bs-theme="dark"] {
@@ -85,6 +89,10 @@ $upload-zone-overlay-z-index: $zindex-modal + 1;
     --arc-shadow-md: 0 8px 24px -8px rgba(0, 0, 0, 0.6), 0 1px 2px rgba(0, 0, 0, 0.4);
     --arc-shadow-lg: 0 24px 48px -16px rgba(0, 0, 0, 0.7), 0 2px 6px rgba(0, 0, 0, 0.4);
     --arc-wash: 0.09;
+    --arc-band-odd: rgba(90, 164, 242, 0.3);
+    --arc-band-even: rgba(240, 168, 60, 0.3);
+    --arc-band-odd-strong: rgba(90, 164, 242, 0.95);
+    --arc-band-even-strong: rgba(240, 168, 60, 0.95);
 }
 
 :root {
@@ -641,6 +649,71 @@ h1, h2, h3, h4, h5, h6 {
         padding: 0.25rem;
         animation: tile-in 0.4s var(--arc-ease) backwards;
         animation-delay: calc(var(--i, 0) * 28ms);
+    }
+
+    // The files that are duplicates of each other or look alike sit on a band of their own, which
+    // runs on from a tile to the next and onto the next row, in a color the next group doesn't share.
+    .grid-item.band {
+
+        &::before {
+            content: "";
+            position: absolute;
+            inset: 0.125rem 0;
+            background-color: var(--arc-band-odd);
+            pointer-events: none;
+        }
+
+        &.band-even::before {
+            background-color: var(--arc-band-even);
+        }
+
+        &.band-first::before {
+            left: 0.125rem;
+            border-top-left-radius: 1.25rem;
+            border-bottom-left-radius: 1.25rem;
+        }
+
+        &.band-last::before {
+            right: 0.125rem;
+            border-top-right-radius: 1.25rem;
+            border-bottom-right-radius: 1.25rem;
+        }
+
+        .media-container {
+            position: relative;
+        }
+
+        // a selected card would be lost on a band of its own color, so it's lifted off it instead
+        .media-container.card-view.selected .card {
+            background-color: var(--arc-surface);
+            box-shadow: inset 0 0 0 2px var(--arc-accent);
+        }
+
+        // the thumbnails leave little of the band to be seen, so it's the frame they share
+        // and they give way a little for it to be a wider one
+        &:has(.thumbnail-view) {
+            padding: 0.4375rem;
+        }
+
+        &:has(.thumbnail-view)::before {
+            inset: 0;
+            border-radius: 0;
+            background-color: var(--arc-band-odd-strong);
+        }
+
+        &.band-even:has(.thumbnail-view)::before {
+            background-color: var(--arc-band-even-strong);
+        }
+
+        &.band-first:has(.thumbnail-view)::before {
+            border-top-left-radius: 0.875rem;
+            border-bottom-left-radius: 0.875rem;
+        }
+
+        &.band-last:has(.thumbnail-view)::before {
+            border-top-right-radius: 0.875rem;
+            border-bottom-right-radius: 0.875rem;
+        }
     }
 
     .loading {

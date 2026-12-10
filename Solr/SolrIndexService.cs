@@ -405,6 +405,16 @@ namespace Arcadeia.Solr
                { "stored", true },
             }
          },
+         {  "url", new Dictionary<string, object>
+            {
+               // The URL a file was downloaded from when it was uploaded as one.
+               { "name", "url" },
+               { "type", "string" },
+               { "multiValued", false },
+               { "indexed", true },
+               { "stored", true },
+            }
+         },
          // TODO(embedding): once an embedding model is chosen and Solr is upgraded to 9.x+, add a
          // "knn_vector" field type (class: solr.DenseVectorField, vectorDimension: <N>, similarityFunction:
          // "cosine") and a corresponding "embedding" field here for multimodal similarity search.
@@ -445,6 +455,13 @@ namespace Arcadeia.Solr
             {
                { "source", "path" },
                { "dest", "path_ngram" },
+            }
+         },
+         {
+            "url_ngram", new Dictionary<string, object>
+            {
+               { "source", "url" },
+               { "dest", "url_ngram" },
             }
          },
       };

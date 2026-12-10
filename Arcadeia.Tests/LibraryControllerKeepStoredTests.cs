@@ -41,6 +41,7 @@ namespace Arcadeia.Tests
             Subtitles = "[]",
             Fingerprint = "ef7f1f43c1f1f0f0",
             Sharpness = 84.25,
+            Url = "https://example.com/clip",
             Flags = [],
         };
 
@@ -56,6 +57,7 @@ namespace Arcadeia.Tests
             Assert.Equal(Stored().TranscriptSegments, modified.TranscriptSegments);
             Assert.Equal("ef7f1f43c1f1f0f0", modified.Fingerprint);
             Assert.Equal(84.25, modified.Sharpness);
+            Assert.Equal("https://example.com/clip", modified.Url);
         }
 
         [Fact]
@@ -71,6 +73,7 @@ namespace Arcadeia.Tests
                 Subtitles = "[{\"Index\":2}]",
                 Fingerprint = "0000000000000000",
                 Sharpness = 1.0,
+                Url = "https://example.com/other",
             };
 
             LibraryController.KeepStored(modified, Stored());
@@ -81,6 +84,7 @@ namespace Arcadeia.Tests
             Assert.Equal("[]", modified.Subtitles);
             Assert.Equal("ef7f1f43c1f1f0f0", modified.Fingerprint);
             Assert.Equal(84.25, modified.Sharpness);
+            Assert.Equal("https://example.com/clip", modified.Url);
         }
 
         [Fact]
@@ -98,13 +102,14 @@ namespace Arcadeia.Tests
         [Fact]
         public void KeepStored_KeepsNothingWhereNothingIsStored()
         {
-            var modified = new Models.MediaContainer { Id = "folder", Transcript = "Made up.", Fingerprint = "0000000000000000", Sharpness = 1.0 };
+            var modified = new Models.MediaContainer { Id = "folder", Transcript = "Made up.", Fingerprint = "0000000000000000", Sharpness = 1.0, Url = "https://example.com/made-up" };
 
             LibraryController.KeepStored(modified, new Models.MediaContainer { Id = "folder" });
 
             Assert.Null(modified.Transcript);
             Assert.Null(modified.Fingerprint);
             Assert.Null(modified.Sharpness);
+            Assert.Null(modified.Url);
         }
     }
 }

@@ -22,6 +22,8 @@ Both are filters in the toolbar above the library, next to **Favorites** and **S
 
 The view lists every file that has the same content as another file among those listed. Each file shows the count of its other copies and, below its name, the folder it is in. Click the folder to open it. The **Similar** view and the results of a search show it as well.
 
+The copies of a file are listed next to each other on a shared band, which alternates between two tints from one group to the next. A band that reaches the end of a row runs on at the start of the next one. The **Similar** view groups the files that look alike the same way.
+
 Things to know:
 
 - A file is only listed when its copy is also among the files listed. If the only copy is in another folder, open a folder that contains both and turn on **Subfolders**.
