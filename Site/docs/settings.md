@@ -278,7 +278,7 @@ If you change the database directory, update the Docker volume configuration to 
 
 FFmpeg and FFprobe extract media properties, generate thumbnails and transcode videos for browser playback. They are bundled in the Docker image.
 
-`Streaming.Segments.Duration` defaults to `10` seconds. Transcoded playback uses an HLS playlist whose segments are generated as the browser requests them. Each segment holds the first video and the first audio stream of the file; other audio tracks, subtitles, data streams and attachments are left out. At most half as many segments as the host has processor cores (at least one) are transcoded at once; further requests wait for a free slot. A segment that can't be generated is answered with an HTTP 500 error, and the reason is logged.
+`Streaming.Segments.Duration` defaults to `10` seconds. Transcoded playback uses an HLS playlist whose segments are generated as the browser requests them. The player picks a quality on its own, starting low and moving up to the highest one the connection, the size of the player and the speed of transcoding keep up with, and the cog in its controls picks one by hand: 240p up to 2160p, each fitted to the frame of a 16:9 video of its height and never larger than the video itself. Each segment holds the first video and the first audio stream of the file; other audio tracks, subtitles, data streams and attachments are left out. At most half as many segments as the host has processor cores (at least one) are transcoded at once; further requests wait for a free slot. A segment that can't be generated is answered with an HTTP 500 error, and the reason is logged.
 
 | FFmpeg setting | Default | Purpose |
 | --- | --- | --- |

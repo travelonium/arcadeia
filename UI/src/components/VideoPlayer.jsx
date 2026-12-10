@@ -245,7 +245,7 @@ export class VideoPlayer extends React.Component {
         // a maximum of two attempts are enough to give up
         if (this.attempt > 2) return null;
         return items.map((item) => {
-            if (force) return "/api/preview/video/" + item.id + "/original.m3u8";
+            if (force) return "/api/preview/video/" + item.id + "/master.m3u8";
             switch (item.extension) {
                 case "wmv":
                 case "flv":
@@ -254,7 +254,7 @@ export class VideoPlayer extends React.Component {
                 case "asf":
                 case "vob":
                 case "mkv":
-                    return "/api/preview/video/" + item.id + "/original.m3u8"; // To enable quality selection: "/master.m3u8"
+                    return "/api/preview/video/" + item.id + "/master.m3u8";
                 default:
                     return "/api/preview/video/" + item.id + "/" + item.name;
             }

@@ -36,8 +36,8 @@ namespace Arcadeia.Tests
             Decoder = new FFmpegTranscoderSettings { Video = dcv, Audio = dca },
         };
 
-        private static string[] Build(FFmpegSettings? settings = null, string quality = "", int sequence = 3, int duration = 10, int count = 1, double? length = 60.0) =>
-            VideoFile.BuildSegmentArguments(Path, quality, sequence, duration, count, length, settings ?? Settings());
+        private static string[] Build(FFmpegSettings? settings = null, string quality = "", int sequence = 3, int duration = 10, int count = 1, double? length = 60.0, ResolutionType? source = null) =>
+            VideoFile.BuildSegmentArguments(Path, quality, sequence, duration, count, length, settings ?? Settings(), source);
 
         private static int IndexOf(string[] arguments, string argument)
         {
@@ -213,7 +213,7 @@ namespace Arcadeia.Tests
         [Theory]
         [InlineData("240p", "-vf scale=-2:240 -b:v 700k -maxrate 700k -bufsize 1400k -b:a 128k")]
         [InlineData("720", "-vf scale=-2:720 -b:v 4000k -maxrate 4000k -bufsize 8000k -b:a 128k")]
-        [InlineData("4K", "-vf scale=-2:2160 -b:v 45000k -maxrate 45000k -bufsize 90000k -b:a 128k")]
+        [InlineData("4K", "-vf scale=-2:2160 -b:v 18000k -maxrate 18000k -bufsize 36000k -b:a 128k")]
         public void Quality_ScalesBeforeTheOutput(string quality, string expected)
         {
             string[] arguments = Build(quality: quality);
@@ -231,6 +231,123 @@ namespace Arcadeia.Tests
             string[] arguments = Build(quality: quality);
 
             Assert.DoesNotContain(arguments, x => x.StartsWith("-vf") || x.Contains("-b:v"));
+        }
+
+        // ── Qualities ───────────────────────────────────────────────────────────
+
+        [Theory]
+        [InlineData(3840, 2160, 2160, 3840, 2160)]
+        [InlineData(3840, 2160, 1080, 1920, 1080)]
+        [InlineData(3840, 2160, 480, 854, 480)]
+        [InlineData(1920, 800, 1080, 1920, 800)]   // wide, fits the 1080 frame whole
+        [InlineData(1920, 800, 720, 1280, 534)]
+        [InlineData(3840, 1600, 1080, 1920, 800)]
+        [InlineData(1080, 1920, 1080, 1080, 1920)] // portrait, fits the upright 1080 frame whole
+        [InlineData(1080, 1920, 720, 720, 1280)]
+        [InlineData(1440, 1080, 720, 960, 720)]    // 4:3
+        [InlineData(640, 360, 1080, 640, 360)]     // never larger than the video
+        [InlineData(853, 480, 480, 852, 480)]      // odd sides made even
+        public void QualitySize_FitsTheVideoInTheFrameOfTheQuality(long width, long height, int quality, long expectedWidth, long expectedHeight)
+        {
+            Assert.Equal((expectedWidth, expectedHeight), VideoFile.QualitySize(new ResolutionType(width, height), quality));
+        }
+
+        [Fact]
+        public void QualitySize_OfAnUnknownSize_IsNull()
+        {
+            Assert.Null(VideoFile.QualitySize(new ResolutionType(null, null), 1080));
+            Assert.Null(VideoFile.QualitySize(new ResolutionType(0, 0), 1080));
+        }
+
+        [Fact]
+        public void Quality_ScalesToTheFittedSizeOfTheVideo()
+        {
+            string[] arguments = Build(quality: "720", source: new ResolutionType(1920, 800));
+
+            Assert.Contains(arguments, x => x.StartsWith("-vf scale=1280:534 "));
+        }
+
+        private static List<string> Variants(string playlist) =>
+            playlist.Split('\n').Where(x => x.EndsWith(".m3u8")).ToList();
+
+        [Fact]
+        public void MasterPlaylist_Of4K_HasEveryQuality()
+        {
+            string playlist = VideoFile.BuildMasterPlaylist(new ResolutionType(3840, 2160));
+
+            Assert.Equal(["2160.m3u8", "1080.m3u8", "720.m3u8", "480.m3u8", "360.m3u8", "240.m3u8"], Variants(playlist));
+            Assert.Contains("BANDWIDTH=18000000,RESOLUTION=3840x2160,", playlist);
+            Assert.StartsWith("#EXTM3U", playlist);
+        }
+
+        [Fact]
+        public void MasterPlaylist_OfAWideVideo_HasTheQualityItFitsInWhole()
+        {
+            string playlist = VideoFile.BuildMasterPlaylist(new ResolutionType(1920, 800));
+
+            Assert.Equal(["1080.m3u8", "720.m3u8", "480.m3u8", "360.m3u8", "240.m3u8"], Variants(playlist));
+            Assert.Contains("RESOLUTION=1920x800,", playlist);
+            Assert.Contains("RESOLUTION=1280x534,", playlist);
+        }
+
+        [Fact]
+        public void MasterPlaylist_OfABetweenSize_HasTheQualityAboveItAtItsOwnSize()
+        {
+            // 2560x1440 is larger than 1080 and fits 2160 whole, at its own size
+            string playlist = VideoFile.BuildMasterPlaylist(new ResolutionType(2560, 1440));
+
+            Assert.Equal("2160.m3u8", Variants(playlist)[0]);
+            Assert.Contains("RESOLUTION=2560x1440,", playlist);
+        }
+
+        [Fact]
+        public void MasterPlaylist_OfAPortraitVideo_IsUpright()
+        {
+            string playlist = VideoFile.BuildMasterPlaylist(new ResolutionType(1080, 1920));
+
+            Assert.Equal("1080.m3u8", Variants(playlist)[0]);
+            Assert.Contains("RESOLUTION=1080x1920,", playlist);
+        }
+
+        [Fact]
+        public void MasterPlaylist_OfATinyVideo_HasTheLowestQualityAtItsOwnSize()
+        {
+            string playlist = VideoFile.BuildMasterPlaylist(new ResolutionType(160, 120));
+
+            Assert.Equal(["240.m3u8"], Variants(playlist));
+            Assert.Contains("RESOLUTION=160x120,", playlist);
+        }
+
+        [Fact]
+        public void MasterPlaylist_OfAnOddSize_StopsAtTheQualityItFitsInWhole()
+        {
+            // 853 is made 852, which isn't the size of the video but fits it in 480 all the same
+            Assert.Equal(["480.m3u8", "360.m3u8", "240.m3u8"], Variants(VideoFile.BuildMasterPlaylist(new ResolutionType(853, 480))));
+        }
+
+        [Fact]
+        public void MasterPlaylist_OfAnUnknownSize_HasTheOriginalQuality()
+        {
+            Assert.Equal(["original.m3u8"], Variants(VideoFile.BuildMasterPlaylist(new ResolutionType(null, null))));
+        }
+
+        [Fact]
+        public void MasterPlaylist_IgnoresTheCurrentCulture()
+        {
+            CultureInfo culture = CultureInfo.CurrentCulture;
+
+            try
+            {
+                CultureInfo spaced = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+                spaced.NumberFormat.NumberGroupSeparator = " ";
+                CultureInfo.CurrentCulture = spaced;
+
+                Assert.Contains("BANDWIDTH=18000000,", VideoFile.BuildMasterPlaylist(new ResolutionType(3840, 2160)));
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = culture;
+            }
         }
 
         // ── Last segment ──────────────────────────────────────────────────────────

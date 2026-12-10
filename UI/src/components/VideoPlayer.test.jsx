@@ -89,7 +89,7 @@ describe('VideoPlayer', () => {
         const { instance } = makeInstance(video('a'));
         instance.reload(true);
         expect(instance.player.src).toHaveBeenCalledTimes(1);
-        expect(instance.player.src.mock.calls[0][0]).toEqual(['/api/preview/video/a/original.m3u8']);
+        expect(instance.player.src.mock.calls[0][0]).toEqual(['/api/preview/video/a/master.m3u8']);
         instance.reload(true);
         expect(instance.player.src).toHaveBeenCalledTimes(1);
     });
@@ -101,9 +101,9 @@ describe('VideoPlayer', () => {
         switchTo(instance, video('b'));
         instance.reload(true);
         expect(instance.player.src.mock.calls.map(([sources]) => sources[0])).toEqual([
-            '/api/preview/video/a/original.m3u8',
+            '/api/preview/video/a/master.m3u8',
             '/api/preview/video/b/b.mp4',
-            '/api/preview/video/b/original.m3u8',
+            '/api/preview/video/b/master.m3u8',
         ]);
     });
 

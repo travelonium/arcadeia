@@ -955,48 +955,86 @@ namespace Arcadeia
          return TimeSpan.FromMilliseconds(milliseconds).ToString(@"hh\:mm\:ss\.fff");
       }
 
-      public string GeneratePlaylist()
+      public string GeneratePlaylist() => BuildMasterPlaylist(Resolution);
+
+      /// <summary>
+      /// The qualities of the master playlist from the highest down: the name of the playlist of
+      /// each, the height of the 16:9 frame it fits in, its bandwidth in bit/s and its codecs.
+      /// </summary>
+      private static readonly (string name, int height, int bandwidth, string codecs)[] MasterQualities =
+      [
+         ("2160", 2160, 18000000, "avc1.640033,mp4a.40.2"),
+         ("1080", 1080, 6000000, "avc1.640028,mp4a.40.2"),
+         ("720", 720, 4000000, "avc1.64001f,mp4a.40.2"),
+         ("480", 480, 2000000, "avc1.64001e,mp4a.40.2"),
+         ("360", 360, 1000000, "avc1.640015,mp4a.40.2"),
+         ("240", 240, 700000, "avc1.64000d,mp4a.40.2"),
+      ];
+
+      /// <summary>
+      /// The 16:9 frame of the height of a quality, turned upright for a portrait video, or null if
+      /// the size of the video isn't known.
+      /// </summary>
+      private static (long width, long height)? QualityFrame(ResolutionType source, int height)
+      {
+         if (source.Width is not long width || source.Height is not long tall || width <= 0 || tall <= 0) return null;
+
+         // The long side of the frame, rounded up to an even number: 3840, 1920, 1280, 854, 640, 428
+         long side = (long)Math.Ceiling(height * 16.0 / 9.0 / 2.0) * 2;
+
+         return (width >= tall) ? (side, height) : (height, side);
+      }
+
+      /// <summary>
+      /// The size of a video transcoded to a quality: fitted in a 16:9 frame of the height of the
+      /// quality, turned upright for a portrait video, and never larger than the video itself.
+      /// Both sides are even, as libx264 requires. Null if the size of the video isn't known.
+      /// </summary>
+      /// <param name="source">The resolution of the video.</param>
+      /// <param name="height">The height of the quality, e.g. 1080.</param>
+      internal static (long width, long height)? QualitySize(ResolutionType source, int height)
+      {
+         if (QualityFrame(source, height) is not var (boxWidth, boxHeight)) return null;
+
+         long width = source.Width!.Value, tall = source.Height!.Value;
+         double scale = Math.Min(1.0, Math.Min((double)boxWidth / width, (double)boxHeight / tall));
+
+         static long Even(double value) => Math.Max(2, (long)Math.Round(value / 2.0) * 2);
+
+         return (Even(width * scale), Even(tall * scale));
+      }
+
+      /// <summary>
+      /// Builds the master playlist of a video, of the qualities up to the first one it fits in
+      /// whole, so neither a wide nor a portrait video is left without a quality of its own size.
+      /// A video of an unknown size only gets the playlist of its original quality.
+      /// </summary>
+      /// <param name="source">The resolution of the video.</param>
+      internal static string BuildMasterPlaylist(ResolutionType source)
       {
          var content = new StringBuilder();
 
          content.AppendLine("#EXTM3U");
          content.AppendLine("#EXT-X-VERSION:7");
 
-         if (Resolution.Height >= 2160)
+         List<string> variants = [];
+
+         foreach (var quality in MasterQualities.Reverse())
          {
-            content.AppendLine(string.Format("#EXT-X-STREAM-INF:BANDWIDTH=45000000,RESOLUTION={0}x2160,CODECS=\"avc1.640033,mp4a.40.2\"", (long)((Resolution.Width * 2160) / Resolution.Height)));
-            content.AppendLine("2160.m3u8\n");
+            if (QualitySize(source, quality.height) is not var (width, height) || QualityFrame(source, quality.height) is not var (frameWidth, frameHeight)) break;
+
+            variants.Insert(0, string.Format(CultureInfo.InvariantCulture, "#EXT-X-STREAM-INF:BANDWIDTH={0},RESOLUTION={1}x{2},CODECS=\"{3}\"\n{4}.m3u8\n", quality.bandwidth, width, height, quality.codecs, quality.name));
+
+            // The video fits in the frame of this quality whole, so the ones above would be the same
+            if (source.Width <= frameWidth && source.Height <= frameHeight) break;
          }
 
-         if (Resolution.Height >= 1080)
+         if (variants.Count == 0)
          {
-            content.AppendLine(string.Format("#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION={0}x1080,CODECS=\"avc1.640028,mp4a.40.2\"", (long)((Resolution.Width * 1080) / Resolution.Height)));
-            content.AppendLine("1080.m3u8\n");
+            variants.Add("#EXT-X-STREAM-INF:BANDWIDTH=6000000,CODECS=\"avc1.640028,mp4a.40.2\"\noriginal.m3u8\n");
          }
 
-         if (Resolution.Height >= 720)
-         {
-            content.AppendLine(string.Format("#EXT-X-STREAM-INF:BANDWIDTH=4000000,RESOLUTION={0}x720,CODECS=\"avc1.64001f,mp4a.40.2\"", (long)((Resolution.Width * 720) / Resolution.Height)));
-            content.AppendLine("720.m3u8\n");
-         }
-
-         if (Resolution.Height >= 480)
-         {
-            content.AppendLine(string.Format("#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION={0}x480,CODECS=\"avc1.64001e,mp4a.40.2\"", (long)((Resolution.Width * 480) / Resolution.Height)));
-            content.AppendLine("480.m3u8\n");
-         }
-
-         if (Resolution.Height >= 360)
-         {
-            content.AppendLine(string.Format("#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION={0}x360,CODECS=\"avc1.640015,mp4a.40.2\"", (long)((Resolution.Width * 360) / Resolution.Height)));
-            content.AppendLine("360.m3u8\n");
-         }
-
-         if (Resolution.Height >= 240)
-         {
-            content.AppendLine(string.Format("#EXT-X-STREAM-INF:BANDWIDTH=700000,RESOLUTION={0}x240,CODECS=\"avc1.64000d,mp4a.40.2\"", (long)((Resolution.Width * 240) / Resolution.Height)));
-            content.AppendLine("240.m3u8\n");
-         }
+         foreach (string variant in variants) content.AppendLine(variant);
 
          return content.ToString();
       }
@@ -1047,9 +1085,9 @@ namespace Arcadeia
          { "720",    (720, 4000, 4000, 8000) },
          { "1080p",  (1080, 6000, 6000, 12000) },
          { "1080",   (1080, 6000, 6000, 12000) },
-         { "4k",     (2160, 45000, 45000, 90000) },
-         { "2160p",  (2160, 45000, 45000, 90000) },
-         { "2160",   (2160, 45000, 45000, 90000) }
+         { "4k",     (2160, 18000, 18000, 36000) },
+         { "2160p",  (2160, 18000, 18000, 36000) },
+         { "2160",   (2160, 18000, 18000, 36000) }
       };
 
       /// <summary>
@@ -1104,7 +1142,8 @@ namespace Arcadeia
       /// <param name="count">The number of segments to transcode, or 0 for the rest of the video.</param>
       /// <param name="length">The duration of the video in seconds, needed when count is 0.</param>
       /// <param name="ffmpeg">The FFmpeg settings: hardware acceleration, encoders and decoders.</param>
-      internal static string[] BuildSegmentArguments(string path, string quality, int sequence, int duration, int count, double? length, FFmpegSettings ffmpeg)
+      /// <param name="source">The resolution of the video, which a quality is fitted to if known.</param>
+      internal static string[] BuildSegmentArguments(string path, string quality, int sequence, int duration, int count, double? length, FFmpegSettings ffmpeg, ResolutionType? source = null)
       {
          string? ecv = ffmpeg.Encoder?.Video;
          string? eca = ffmpeg.Encoder?.Audio;
@@ -1153,8 +1192,11 @@ namespace Arcadeia
 
          if (SegmentQualities.TryGetValue(quality ?? "", out var settings))
          {
-            // The width is rounded to an even number, which libx264 requires
-            arguments.Add($"-vf scale=-2:{settings.height} -b:v {settings.bitrate}k -maxrate {settings.maxrate}k -bufsize {settings.bufsize}k -b:a 128k");
+            // The size the master playlist lists for the quality, or the height of the quality with
+            // the width rounded to an even number, which libx264 requires, if the size isn't known
+            string scale = (source is not null && QualitySize(source, settings.height) is var (width, height)) ? $"{width}:{height}" : $"-2:{settings.height}";
+
+            arguments.Add($"-vf scale={scale} -b:v {settings.bitrate}k -maxrate {settings.maxrate}k -bufsize {settings.bufsize}k -b:a 128k");
          }
 
          // MPEG-TS on the standard output
@@ -1191,7 +1233,7 @@ namespace Arcadeia
       public byte[]? GenerateSegments(string quality, int sequence, int duration, int count = 0, CancellationToken cancellationToken = default)
       {
          string executable = System.IO.Path.Combine(Settings.CurrentValue.FFmpeg.Path ?? "", $"ffmpeg{Platform.Extension.Executable}");
-         string[] arguments = BuildSegmentArguments(FullPath ?? "", quality, sequence, duration, count, Duration, Settings.CurrentValue.FFmpeg);
+         string[] arguments = BuildSegmentArguments(FullPath ?? "", quality, sequence, duration, count, Duration, Settings.CurrentValue.FFmpeg, Resolution);
          double seconds = (count > 0) ? (double)count * duration : (Duration ?? 0) - (double)sequence * duration;
          int timeout = SegmentTimeout(Settings.CurrentValue.FFmpeg.TimeoutMilliseconds, seconds, Resolution);
 
