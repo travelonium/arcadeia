@@ -57,6 +57,7 @@ namespace Arcadeia.Tests
 
             Assert.Contains("-c:v libx264", arguments);
             Assert.Contains("-preset veryfast", arguments);
+            Assert.Contains("-pix_fmt yuv420p", arguments);
             Assert.Contains("-c:a aac", arguments);
         }
 
@@ -69,6 +70,7 @@ namespace Arcadeia.Tests
 
             Assert.Contains($"-c:v {encoder}", arguments);
             Assert.Contains("-preset veryfast", arguments);
+            Assert.Contains("-pix_fmt yuv420p", arguments);
         }
 
         [Theory]
@@ -82,6 +84,7 @@ namespace Arcadeia.Tests
 
             Assert.Contains($"-c:v {encoder}", arguments);
             Assert.DoesNotContain(arguments, x => x.StartsWith("-preset"));
+            Assert.DoesNotContain(arguments, x => x.StartsWith("-pix_fmt"));
             Assert.DoesNotContain("-c:v libx264", arguments);
         }
 
@@ -196,6 +199,15 @@ namespace Arcadeia.Tests
             Assert.Equal("-f mpegts", arguments[^2]);
             Assert.DoesNotContain(arguments, x => x.Contains("segment"));
             Assert.DoesNotContain(arguments, x => x.Contains(".ts"));
+        }
+
+        [Fact]
+        public void PixelFormat_ComesAfterTheInputAndBeforeTheOutput()
+        {
+            string[] arguments = Build(quality: "720p");
+
+            Assert.True(IndexOf(arguments, "-pix_fmt yuv420p") > Input(arguments));
+            Assert.True(IndexOf(arguments, "-pix_fmt yuv420p") < IndexOf(arguments, "pipe:1"));
         }
 
         [Theory]

@@ -1144,6 +1144,9 @@ namespace Arcadeia
             !string.IsNullOrEmpty(ecv) ? $"-c:v {ecv}" : "-c:v libx264",
             // The default medium preset of libx264 encodes 1080p slower than real time
             x264 ? "-preset veryfast" : "",
+            // 8-bit 4:2:0, as libx264 otherwise keeps the 10 bits or the 4:2:2 or 4:4:4 of a source
+            // in profiles browsers other than Chrome don't decode, such as High 10
+            x264 ? "-pix_fmt yuv420p" : "",
             // Audio encoder, or AAC by default
             !string.IsNullOrEmpty(eca) ? $"-c:a {eca}" : "-c:a aac",
          ];
