@@ -515,3 +515,32 @@ describe('the quality playing', () => {
         expect(() => instance.showQuality()).not.toThrow();
     });
 });
+
+describe('the room for the menu of the qualities', () => {
+    function makePlayer(height) {
+        const style = { setProperty: vi.fn() };
+        const instance = new VideoPlayer({ sources: [video('a')], options: {} });
+        instance.player = { currentHeight: () => height, el: () => ({ style }) };
+        return { instance, style };
+    }
+
+    it('is told to the stylesheet as the height of the player', () => {
+        const { instance, style } = makePlayer(432);
+        instance.measure();
+        expect(style.setProperty).toHaveBeenCalledWith('--player-height', '432px');
+    });
+
+    it('is left as it was while the player has no height', () => {
+        const { instance, style } = makePlayer(0);
+        instance.measure();
+        expect(style.setProperty).not.toHaveBeenCalled();
+    });
+
+    it('leaves a player that is gone alone', () => {
+        const instance = new VideoPlayer({ sources: [video('a')], options: {} });
+        instance.player = null;
+        expect(() => instance.measure()).not.toThrow();
+        instance.player = {};
+        expect(() => instance.measure()).not.toThrow();
+    });
+});

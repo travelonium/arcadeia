@@ -1927,6 +1927,13 @@ h1, h2, h3, h4, h5, h6 {
                 margin-left: -5em;
             }
 
+            // and as tall as the player has room for above its controls, of 3em, and the gap of
+            // 1.5em over them, so every quality and the automatic choice show without scrolling
+            // where they fit. It's 15em, as video.js has it, until the player is measured
+            .vjs-menu .vjs-menu-content {
+                max-height: calc(var(--player-height, 20em) - 5em);
+            }
+
             .vjs-quality-playing {
                 font-size: 1.1em;
                 white-space: nowrap;

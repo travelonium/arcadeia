@@ -64,6 +64,9 @@ export class VideoPlayer extends React.Component {
                     this.player.ready(() => this.switchQualityAtOnce());
                     // the picture changes size as the quality playing does, and has none while loading
                     this.player.on(['resize', 'loadstart', 'loadedmetadata'], () => this.showQuality());
+                    // the menu of the qualities is as tall as the player has room for
+                    this.player.ready(() => this.measure());
+                    this.player.on(['playerresize', 'fullscreenchange'], () => this.measure());
                 }
                 this.attach();
                 this.start(this.props.start);
@@ -116,6 +119,17 @@ export class VideoPlayer extends React.Component {
         // a playlist it has is switched to by now, and one it hasn't once it's loaded
         if (loader.media() === media) controller.runFastQualitySwitch_();
         else controller.waitingForFastQualityPlaylistReceived_ = true;
+    }
+
+    /**
+     * Tell the stylesheet how tall the player is, for the menu of the qualities to take the room
+     * there is above the controls rather than the few rows video.js gives the menu of a player
+     * that isn't wide, which left the automatic choice at its end out of sight.
+     */
+    measure() {
+        const player = this.player;
+        const height = player?.currentHeight?.();
+        if (height > 0) player.el?.()?.style?.setProperty?.('--player-height', `${height}px`);
     }
 
     /**
