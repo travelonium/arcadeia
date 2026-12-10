@@ -62,7 +62,8 @@ export const selectSkipped = createSelector(
 );
 
 // the uploads saved before there was such a setting are treated the way the new ones are
-export const selectSkipExisting = (state) => state.ui.uploads.skipExisting ?? true;
+export const selectReupload = (state) => state.ui.uploads.reupload ?? false;
+export const selectConflict = (state) => state.ui.uploads.conflict ?? 'rename';
 
 // the states saved before there was one have none
 export const selectSimilarSensitivity = (state) => state.ui.similar?.sensitivity ?? "normal";

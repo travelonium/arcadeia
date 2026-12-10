@@ -23,6 +23,7 @@ import About from './settings/About';
 import Mounts from './settings/Mounts';
 import Logging from './settings/Logging';
 import Scanner from './settings/Scanner';
+import Interface from './settings/Interface';
 import { Nav, Tab } from 'react-bootstrap';
 import Transcoding from './settings/Transcoding';
 import Transcription from './settings/Transcription';
@@ -102,6 +103,9 @@ export default function Settings() {
                                     <Nav.Link eventKey="transcription"><i className="bi bi-mic me-3"></i>Transcription</Nav.Link>
                                 </Nav.Item>
                                 <Nav.Item>
+                                    <Nav.Link eventKey="interface"><i className="bi bi-window me-3"></i>Interface</Nav.Link>
+                                </Nav.Item>
+                                <Nav.Item>
                                     <Nav.Link eventKey="logging"><i className="bi bi-file-earmark-text me-3"></i>Logging</Nav.Link>
                                 </Nav.Item>
                                 <Nav.Item>
@@ -122,6 +126,9 @@ export default function Settings() {
                                 </Tab.Pane>
                                 <Tab.Pane eventKey="transcription">
                                     {activeKey === 'transcription' && <Transcription />}
+                                </Tab.Pane>
+                                <Tab.Pane eventKey="interface">
+                                    {activeKey === 'interface' && <Interface />}
                                 </Tab.Pane>
                                 <Tab.Pane eventKey="logging">
                                     {activeKey === 'logging' && <Logging />}

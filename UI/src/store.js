@@ -35,6 +35,7 @@ import activityReducer from './features/activity/slice';
 import storage from 'redux-persist/lib/storage';
 import searchReducer from './features/search/slice';
 import uiInitialState from './features/ui/initialState';
+import { migrateUploadSettings } from './features/ui/migrations';
 import settingsReducer from './features/settings/slice';
 import createMigrate from 'redux-persist/es/createMigrate';
 import searchInitialState from './features/search/initialState';
@@ -43,7 +44,7 @@ const persistConfig = {
     key: 'root',
     // the jobs of the activity panel are only meaningful while the page that reported them is open
     blacklist: ['search', 'settings', 'activity'],
-    version: 11,
+    version: 12,
     storage,
     migrate: createMigrate({
         2: (state) => {
@@ -169,7 +170,8 @@ const persistConfig = {
                     similar: state?.ui?.similar ?? uiInitialState.similar,
                 }
             };
-        }
+        },
+        12: migrateUploadSettings,
     }, { debug: false })
 };
 

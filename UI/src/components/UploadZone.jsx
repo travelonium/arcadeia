@@ -28,7 +28,7 @@ import Badge from 'react-bootstrap/Badge';
 import { checksum, findExisting } from '../checksum';
 import { extract, withRouter, encodePath } from '../utils';
 import { Container, Row, Col } from 'react-bootstrap';
-import { selectAll, selectActive, selectQueued, selectSucceeded, selectFailed, selectSkipExisting } from '../features/ui/selectors';
+import { selectAll, selectActive, selectQueued, selectSucceeded, selectFailed, selectReupload, selectConflict } from '../features/ui/selectors';
 import { queueUpload, startUploadThunk, updateUpload, switchUploadState, switchUploadStateThunk } from '../features/ui/slice';
 
 export class UploadZone extends Component {
@@ -319,7 +319,7 @@ export class UploadZone extends Component {
     uploadFile(file, key, path, force = false) {
         const taken = { file, path, skipped: false };
         this.taken.push(taken);
-        if (force || !this.props.ui.uploads.skipExisting) return this.sendFile(file, key, path);
+        if (force || this.props.ui.uploads.reupload) return this.sendFile(file, key, path);
         const index = this.started.length;
         this.props.dispatch(updateUpload({
             key: key,
@@ -378,8 +378,7 @@ export class UploadZone extends Component {
         };
         this.props.signalRConnection?.on("ShowUploadProgress", onShowUploadProgress.bind(this));
         const target = new URL("/api/library" + encodePath(path), window.location.origin);
-        target.searchParams.set('overwrite', this.props.ui.uploads.overwrite);
-        target.searchParams.set('duplicate', this.props.ui.uploads.duplicate);
+        target.searchParams.set('conflict', this.props.ui.uploads.conflict);
         axios.post(target.toString(), data, config)
         .then((response) => {
             subtitle = extract(file.name, response, 'data', 0, 'name');
@@ -421,10 +420,10 @@ export class UploadZone extends Component {
     }
 
     /**
-     * Have the server download a URL. Its content isn't known before the server has it, so it's the
-     * server that removes the file again when it's in the library already and such files are to be
-     * left out.
-     * @param {boolean} force Whether to keep it even then.
+     * Have the server download a URL. Whether it's in the library already is for the server to tell,
+     * by the page a file was downloaded from or by the content once it's downloaded, so it's the server
+     * that leaves it out unless it's to be uploaded again.
+     * @param {boolean} force Whether to upload it again even then.
      */
     uploadUrl(url, key, path, force = false) {
         const index = this.started.length;
@@ -444,9 +443,8 @@ export class UploadZone extends Component {
         let progress = null;
         let existing = null;
         const target = new URL("/api/library/upload", window.location.origin);
-        target.searchParams.set('skipExisting', !force && (this.props.ui.uploads.skipExisting ?? true));
-        target.searchParams.set('overwrite', this.props.ui.uploads.overwrite);
-        target.searchParams.set('duplicate', this.props.ui.uploads.duplicate);
+        target.searchParams.set('reupload', force || this.props.ui.uploads.reupload);
+        target.searchParams.set('conflict', this.props.ui.uploads.conflict);
         target.searchParams.set('path', path);
         target.searchParams.set('url', url);
         fetch(target.toString())
@@ -726,7 +724,8 @@ const mapStateToProps = (state) => ({
     ui: {
         uploads: {
             ...state.ui.uploads,
-            skipExisting: selectSkipExisting(state),
+            reupload: selectReupload(state),
+            conflict: selectConflict(state),
             all: selectAll(state),
             queued: selectQueued(state),
             active: selectActive(state),

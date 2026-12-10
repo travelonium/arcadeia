@@ -33,8 +33,8 @@ import { Container, Row, Col } from 'react-bootstrap';
 import { useDispatch, useSelector } from 'react-redux';
 import React, { useState, useRef, useEffect, useMemo, useCallback, forwardRef, useImperativeHandle } from 'react';
 import Form from 'react-bootstrap/Form';
-import { switchUploadStateThunk, removeUploads, pauseUploads, updateUpload, setSkipExistingUploads } from '../../features/ui/slice';
-import { selectAll, selectActive, selectQueued, selectSucceeded, selectFailed, selectSkipped, selectSkipExisting, selectProgress } from '../../features/ui/selectors';
+import { switchUploadStateThunk, removeUploads, pauseUploads, updateUpload, setReupload } from '../../features/ui/slice';
+import { selectAll, selectActive, selectQueued, selectSucceeded, selectFailed, selectSkipped, selectReupload, selectProgress } from '../../features/ui/selectors';
 
 // the row heights fit up to two lines of name, the path and, for active uploads, the status row
 const ITEM_HEIGHT = 90;
@@ -253,7 +253,7 @@ const Uploads = forwardRef((props, ref) => {
     const failed = useSelector(selectFailed);
     const succeeded = useSelector(selectSucceeded);
     const skipped = useSelector(selectSkipped);
-    const skipExisting = useSelector(selectSkipExisting);
+    const reupload = useSelector(selectReupload);
     const paused = useSelector((state) => state.ui.uploads.paused);
 
     useImperativeHandle(ref, () => ({
@@ -318,7 +318,7 @@ const Uploads = forwardRef((props, ref) => {
                 <Modal.Title className="ms-2 flex-grow-1" id="contained-modal-title-vcenter">
                     Uploads
                 </Modal.Title>
-                <Form.Check id="uploads-skip-existing" className="me-3 small text-nowrap" type="switch" label="Skip what's already in the library" title="Leave out the files whose content is in the library already, whatever their name or folder" checked={skipExisting} onChange={(event) => dispatch(setSkipExistingUploads(event.target.checked))} />
+                <Form.Check id="uploads-reupload" className="me-3 small text-nowrap" type="switch" label="Reupload what's already in the library" title="Upload the files whose content is in the library already, whatever their name or folder, and the URLs of pages a file was downloaded from already, rather than leave them out" checked={reupload} onChange={(event) => dispatch(setReupload(event.target.checked))} />
                 {
                     (queued.length > 0) ?
                     <Button className="me-3" variant={paused ? "outline-info" : "outline-secondary"} size="sm" onClick={onPause} title={paused ? "Resume starting queued uploads" : "Stop starting queued uploads, the active ones will finish"}>

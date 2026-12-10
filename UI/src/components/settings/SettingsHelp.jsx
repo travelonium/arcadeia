@@ -26,15 +26,17 @@ const help = {
     transcoding: ['Choose how FFmpeg processes video and audio for browser playback. Changes save automatically and apply to new processing work; restart playback to try them.', 'playback-and-ffmpeg'],
     transcription: ['Make spoken words searchable with local speech recognition. Changes save automatically. Transcription runs in the background and can use significant CPU and disk space.', 'transcription'],
     logging: ['Control which messages appear in the application logs. Changes save automatically. More detailed logging can expose media paths and produce large logs.', 'logging'],
+    // kept in the browser rather than on the server, so a read-only instance doesn't lock them
+    interface: ['Choose how the interface looks and uploads. Changes save automatically in this browser only, so other browsers and devices keep their own.', 'interface-tab', true],
 };
 
 export default function SettingsHelp({ section }) {
     const readOnly = useSelector(state => state.settings.current?.Security?.Settings?.ReadOnly);
-    const [text, anchor] = help[section];
+    const [text, anchor, local = false] = help[section];
     return (
         <div className="mb-3">
             <p className="text-muted mb-2">{text}</p>
-            {readOnly && <p className="text-muted mb-2">Settings are read-only on this instance. An administrator must unlock configuration outside this screen.</p>}
+            {readOnly && !local && <p className="text-muted mb-2">Settings are read-only on this instance. An administrator must unlock configuration outside this screen.</p>}
             <a href={`https://www.arcadeia.org/docs/settings.html#${anchor}`} target="_blank" rel="noopener noreferrer">Read the settings guide <i className="bi bi-box-arrow-up-right" aria-hidden="true"></i></a>
         </div>
     );

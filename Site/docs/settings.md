@@ -85,6 +85,20 @@ After changing **Parallel Tasks** or **Catch Up On Startup**, switch transcripti
 
 To try speech search, leave Small and automatic language selected, enable transcription, then allow queued work to finish before searching for words spoken in a video. Supported embedded text subtitles can supply searchable text without speech recognition.
 
+### Interface tab
+
+These settings are kept in the browser rather than on the server, so each browser and device has its own, and a read-only instance doesn't lock them. They save when changed.
+
+| UI control | How to use it | Default |
+| --- | --- | --- |
+| **Theme** | Choose LIGHT or DARK. The button in the navigation bar switches it too. | LIGHT |
+| **Default View** | Choose how folders are shown, as **Cards** or **Thumbnails**. A view set for a folder from the toolbar takes precedence for that folder. | Cards |
+| **Similarity** | Choose how alike photos and videos have to look to be listed in the [**Similar** view](/docs/duplicates.html#find-similar-photos-and-videos): **Strict** lists fewer, **Loose** lists more. The toolbar of the Similar view changes it too. | Normal |
+| **Search History** | Enter how many past searches are kept to pick from, from 0 to 1000. None are kept at 0. | 100 |
+| **Simultaneous Uploads** | Enter how many files and URLs are uploaded at once, from 1 to 16. | 4 |
+| **Reupload** | Turn ON to upload the files whose content is in the library already, and the URLs of pages a file was downloaded from already, rather than [leave them out](/docs/duplicates.html#skip-uploads-that-are-already-in-the-library). The switch in the Uploads dialog changes it too, and **Upload Anyway** uploads a single one that was left out. | OFF |
+| **Conflict** | Choose what's done with an upload of the name of a file already in its folder: **Rename** saves it to the name with a number added, such as `name (1).mp4`, and **Overwrite** saves it over the file there. A URL whose page a file was downloaded from already is still left out unless **Reupload** is ON or it's uploaded anyway. | Rename |
+
 ### Logging tab
 
 Each category has a severity dropdown. Selecting a level saves immediately. Levels run from the most detailed **Trace** and **Debug**, through **Information**, **Warning**, **Error** and **Critical**; **None** suppresses messages for that filter.

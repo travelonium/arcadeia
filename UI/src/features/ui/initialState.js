@@ -48,7 +48,7 @@ const initialState = {
                 status: the last updated status of the upload item,
                 error: the last reported error message,
                 existing: the name, path and fullPath of the file of the library with the same content, of a skipped item,
-                force: whether the item is to be uploaded even when its content is in the library already,
+                force: whether the item is to be uploaded even when it's in the library already,
             }
             */
         ],
@@ -61,11 +61,11 @@ const initialState = {
             */
         },
         simultaneous: 4,
-        duplicate: true,
-        overwrite: false,
+        // what's done with a file of the name of one already in its folder: 'rename' saves it to the
+        // name with a number added and 'overwrite' replaces the one there
+        conflict: 'rename',
+        // whether the files and URLs already in the library are uploaded again rather than left out
         reupload: false,
-        // whether the files whose content is in the library already are left out
-        skipExisting: true,
         paused: false,
     },
     history: {

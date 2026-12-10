@@ -77,14 +77,11 @@ export const uiSlice = createSlice({
                     console.log("Already Queued:", item.url ?? item.name);
                     return;
                 };
-                if (item.state === 'succeeded' && !state.uploads.reupload) {
-                    console.log("Already Uploaded:", item.url ?? item.name);
-                    return;
-                }
                 // remove the item from the array
                 state.uploads.items.splice(index, 1);
             }
-            // in case the item has a url, check if it has already been uploaded or is in the queue, unless reupload is enabled
+            // in case the item has a url, check whether it's being uploaded or is in the queue already, as
+            // whether it has been uploaded is for the server to tell by the library rather than the queue
             if (value.url) {
                 const url = value.url;
                 index = state.uploads.items.findIndex(item => item.url === url);
@@ -98,10 +95,6 @@ export const uiSlice = createSlice({
                         console.log("Already Queued:", item.url);
                         return;
                     };
-                    if (item.state === 'succeeded' && !state.uploads.reupload) {
-                        console.log("Already Uploaded:", item.url);
-                        return;
-                    }
                 }
             }
             // now we can safely add the item to the queue
@@ -254,14 +247,8 @@ export const uiSlice = createSlice({
         setSimilarSensitivity: (state, action) => {
             state.similar = { ...state.similar, sensitivity: action.payload ?? initialState.similar.sensitivity };
         },
-        setSkipExistingUploads: (state, action) => {
-            state.uploads.skipExisting = action.payload ?? initialState.uploads.skipExisting;
-        },
-        setDuplicateUploads: (state, action) => {
-            state.uploads.duplicate = action.payload ?? initialState.uploads.duplicate;
-        },
-        setOverwriteUploads: (state, action) => {
-            state.uploads.overwrite = action.payload ?? initialState.uploads.overwrite;
+        setConflict: (state, action) => {
+            state.uploads.conflict = ['rename', 'overwrite'].includes(action.payload) ? action.payload : initialState.uploads.conflict;
         },
         setReupload: (state, action) => {
             state.uploads.reupload = action.payload ?? initialState.uploads.reupload;
@@ -323,9 +310,7 @@ export const {
     removeUploads,
     setSimultaneousUploads,
     setSimilarSensitivity,
-    setSkipExistingUploads,
-    setDuplicateUploads,
-    setOverwriteUploads,
+    setConflict,
     setReupload,
     pauseUploads,
     setHistory,

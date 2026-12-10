@@ -103,7 +103,7 @@ When you upload a file, Arcadeia checks whether a file with the same content is 
 
 - Skipped files are listed under **Skipped** in the Uploads dialog, with the file they were left out for.
 - **Upload Anyway** uploads a skipped file regardless. It is available until you reload the page.
-- The **Skip what's already in the library** switch in the Uploads dialog turns the check off. It is on by default.
+- The **Reupload what's already in the library** switch in the Uploads dialog, or **Reupload** in the [Interface settings](/docs/settings.html#interface-tab), turns the check off. It is off by default, so what's in the library already is left out.
 
 The same applies to URLs you drop into the library. A URL of a page that a file in the library was downloaded from already is skipped without downloading it again. Other addresses of the same page count too, such as a short link or one with a start time or a tracking parameter added: Arcadeia asks the site for the page's own address first, which takes a few seconds but not the download.
 

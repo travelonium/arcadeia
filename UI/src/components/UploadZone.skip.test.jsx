@@ -27,7 +27,7 @@ import { Provider } from 'react-redux';
 import { MemoryRouter } from 'react-router';
 import { configureStore } from '@reduxjs/toolkit';
 import axios from 'axios';
-import uiReducer, { setSkipExistingUploads, updateUpload, switchUploadState } from '../features/ui/slice';
+import uiReducer, { setReupload, setConflict, updateUpload, switchUploadState } from '../features/ui/slice';
 import UploadZone from './UploadZone';
 
 vi.mock('react-toastify', () => ({
@@ -165,7 +165,7 @@ describe('skipping the files that are in the library already', () => {
 
     it('uploads everything when the setting is off, without looking anything up', async () => {
         index = [{ size: 4, checksum: SAME, name: 'old.jpg', path: '/elsewhere/', fullPath: '/elsewhere/old.jpg' }];
-        await act(async () => store.dispatch(setSkipExistingUploads(false)));
+        await act(async () => store.dispatch(setReupload(true)));
         await upload(file('new.jpg', 'same'));
         expect(posted()).toEqual(['/photos/new.jpg']);
         expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).startsWith('/solr/'))).toEqual([]);
@@ -204,7 +204,8 @@ describe('skipping the URLs whose content is in the library already', () => {
     it('asks the server to leave out what is in the library already', async () => {
         const requests = mockDownload('Name: video.mp4', 'Result: {}');
         await upload(url);
-        expect(requests[0].get('skipExisting')).toBe('true');
+        expect(requests[0].get('reupload')).toBe('false');
+        expect(requests[0].get('conflict')).toBe('rename');
         expect(download().state).toBe('succeeded');
     });
 
@@ -216,10 +217,17 @@ describe('skipping the URLs whose content is in the library already', () => {
     });
 
     it('does not ask for it when the setting is off', async () => {
-        await act(async () => store.dispatch(setSkipExistingUploads(false)));
+        await act(async () => store.dispatch(setReupload(true)));
         const requests = mockDownload('Name: video.mp4', 'Result: {}');
         await upload(url);
-        expect(requests[0].get('skipExisting')).toBe('false');
+        expect(requests[0].get('reupload')).toBe('true');
+    });
+
+    it('asks to overwrite a file of the same name when set to', async () => {
+        await act(async () => store.dispatch(setConflict('overwrite')));
+        const requests = mockDownload('Name: video.mp4', 'Result: {}');
+        await upload(url);
+        expect(requests[0].get('conflict')).toBe('overwrite');
     });
 
     it('keeps the file when told to upload it anyway', async () => {
@@ -231,7 +239,7 @@ describe('skipping the URLs whose content is in the library already', () => {
         await act(async () => store.dispatch(switchUploadState({ key, to: 'queued' })));
         await act(async () => zone.current.upload(null, true));
         await settle();
-        expect(requests[0].get('skipExisting')).toBe('false');
+        expect(requests[0].get('reupload')).toBe('true');
         expect(download().state).toBe('succeeded');
         expect(download().existing).toBeUndefined();
     });

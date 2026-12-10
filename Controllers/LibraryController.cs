@@ -316,19 +316,18 @@ namespace Arcadeia.Controllers
 
       // POST: /api/library/{path}
       /// <summary>
-      /// Upload a file choosing whether to overwrite it or create one with an index if already exists.
+      /// Upload a file choosing what's done when one of the same name is in its folder already.
       /// </summary>
       /// <param name="files">List of files to upload.</param>
       /// <param name="path">The directory where the files shall be uploaded to.</param>
-      /// <param name="overwrite">If true, the file shall be overwritten.</param>
-      ///  <param name="duplicate">If true, the file will be created with an index if one exists with the same name.</param>
+      /// <param name="conflict">What's done with a file of the name of one already in its folder, which is rejected unless told otherwise.</param>
       /// <returns></returns>
       [HttpPost]
       [Route("{*path}")]
       [Produces("application/json")]
       [RequestSizeLimit(10L * 1024 * 1024 * 1024)]
       [RequestFormLimits(MultipartBodyLengthLimit = 10L * 1024 * 1024 * 1024)]
-      public async Task<IActionResult> Post(List<IFormFile> files, string path = "", [FromQuery] bool overwrite = false, [FromQuery] bool duplicate = false)
+      public async Task<IActionResult> Post(List<IFormFile> files, string path = "", [FromQuery] UploadConflict conflict = UploadConflict.Reject)
       {
          if (_settings.CurrentValue.Security.Library.ReadOnly)
          {
@@ -343,11 +342,6 @@ namespace Arcadeia.Controllers
 
          long size = files.Sum(file => file.Length);
          var result = new List<Models.MediaContainer>();
-
-         if (overwrite && duplicate)
-         {
-            return Problem(title: "Bad Request", detail: "Either overwrite or duplicate must be false.", statusCode: 400);
-         }
 
          if (!System.IO.Directory.Exists(path))
          {
@@ -372,11 +366,11 @@ namespace Arcadeia.Controllers
 
             if (System.IO.File.Exists(fullPath))
             {
-               if (overwrite)
+               if (conflict == UploadConflict.Overwrite)
                {
                   // It shall be overwritten then.
                }
-               else if (duplicate)
+               else if (conflict == UploadConflict.Rename)
                {
                   fullPath = GetUniqueFileName(path, file.FileName);
                }
@@ -563,7 +557,7 @@ namespace Arcadeia.Controllers
             return Problem(title: "Permission Denied", detail: "The library is read-only.", statusCode: 403);
          }
 
-         return await Post(files, path, overwrite: true, duplicate: false);
+         return await Post(files, path, UploadConflict.Overwrite);
       }
 
       /// <summary>
@@ -648,12 +642,11 @@ namespace Arcadeia.Controllers
       /// </summary>
       /// <param name="url">The URL to download the media file from.</param>
       /// <param name="path">The directory where the file shall be downloaded to.</param>
-      /// <param name="overwrite">If true, the file shall be overwritten.</param>
-      /// <param name="duplicate">If true, the file will be created with an index if one exists with the same name.</param>
-      /// <param name="skipExisting">If true, the URL isn't downloaded when a file of the library was downloaded from it already, and the file is removed again when its content turns out to be in the library already.</param>
+      /// <param name="conflict">What's done with a file of the name of one already in its folder, which is rejected unless told otherwise.</param>
+      /// <param name="reupload">Unless true, the URL isn't downloaded when a file of the library was downloaded from its page already, and the file is removed again when its content turns out to be in the library already.</param>
       [HttpGet]
       [Route("upload")]
-      public async Task Upload([FromQuery] String url, [FromQuery] string path, [FromQuery] bool overwrite = false, [FromQuery] bool duplicate = false, [FromQuery] bool skipExisting = false)
+      public async Task Upload([FromQuery] String url, [FromQuery] string path, [FromQuery] UploadConflict conflict = UploadConflict.Reject, [FromQuery] bool reupload = false)
       {
          if (_settings.CurrentValue.Security.Library.ReadOnly)
          {
@@ -690,7 +683,7 @@ namespace Arcadeia.Controllers
          try
          {
             // A URL a file of the library was downloaded from isn't downloaded again only to be found so.
-            Models.MediaContainer? downloaded = skipExisting ? FindExistingUrl(url) : null;
+            Models.MediaContainer? downloaded = reupload ? null : FindExistingUrl(url);
 
             if (downloaded != null)
             {
@@ -709,7 +702,7 @@ namespace Arcadeia.Controllers
             // is only told apart by the address of the page the site gives it.
             string? webpageUrl = info?.WebpageUrl;
 
-            if (skipExisting && !string.IsNullOrEmpty(webpageUrl) && (webpageUrl != url))
+            if (!reupload && !string.IsNullOrEmpty(webpageUrl) && (webpageUrl != url))
             {
                downloaded = FindExistingUrl(webpageUrl);
 
@@ -726,11 +719,11 @@ namespace Arcadeia.Controllers
 
             if (fileName != null)
             {
-               if (overwrite)
+               if (conflict == UploadConflict.Overwrite)
                {
                   // It shall be overwritten then.
                }
-               else if (duplicate)
+               else if (conflict == UploadConflict.Rename)
                {
                   fileName = GetUniqueFileName(path, fileName, false);
                }
@@ -742,12 +735,12 @@ namespace Arcadeia.Controllers
                fileName = "%(title)s.%(ext)s";
             }
 
-            string? file = await mediaFileDownloadService.DownloadMediaFileAsync(url, path, downloadingProgress, fileName, overwrite);
+            string? file = await mediaFileDownloadService.DownloadMediaFileAsync(url, path, downloadingProgress, fileName, conflict == UploadConflict.Overwrite);
 
             if (file != null)
             {
                // The content is only known now that the file is here, unlike that of an uploaded file.
-               Models.MediaContainer? existing = skipExisting ? FindExistingContent(file) : null;
+               Models.MediaContainer? existing = reupload ? null : FindExistingContent(file);
 
                if (existing != null)
                {

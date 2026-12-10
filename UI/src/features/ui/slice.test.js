@@ -19,7 +19,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { uiSlice, setSimilarSensitivity, setPlayerSound, setSkipExistingUploads, queueUpload, pauseUploads, removeUploads, updateUpload, switchUploadState } from './slice';
+import { uiSlice, setSimilarSensitivity, setPlayerSound, setReupload, setConflict, queueUpload, pauseUploads, removeUploads, updateUpload, switchUploadState } from './slice';
 
 const reducer = uiSlice.reducer;
 
@@ -29,8 +29,7 @@ function makeState(items = [], reupload = false) {
             items,
             progress: {},
             simultaneous: 4,
-            duplicate: true,
-            overwrite: false,
+            conflict: 'rename',
             reupload,
         },
     };
@@ -68,11 +67,11 @@ describe('queueUpload – URL deduplication', () => {
             expect(next.uploads.items[0].state).toBe('queued');
         });
 
-        it('skips when already succeeded and reupload is off', () => {
+        it('re-queues when succeeded and reupload is off, as the server tells whether it is in the library', () => {
             const state = makeState([makeItem(URL, PATH_A, 'succeeded')], false);
             const next = reducer(state, queueUpload({ key: PATH_A + URL, value: { url: URL, path: PATH_A } }));
             expect(next.uploads.items).toHaveLength(1);
-            expect(next.uploads.items[0].state).toBe('succeeded');
+            expect(next.uploads.items[0].state).toBe('queued');
         });
 
         it('re-queues when succeeded and reupload is on', () => {
@@ -100,12 +99,12 @@ describe('queueUpload – URL deduplication', () => {
             expect(next.uploads.items[0].path).toBe(PATH_A);
         });
 
-        it('skips when the same URL already succeeded at another path and reupload is off', () => {
+        it('allows re-upload when the same URL succeeded at another path and reupload is off, as the server tells whether it is in the library', () => {
             const state = makeState([makeItem(URL, PATH_A, 'succeeded')], false);
             const next = reducer(state, queueUpload({ key: PATH_B + URL, value: { url: URL, path: PATH_B } }));
-            expect(next.uploads.items).toHaveLength(1);
-            expect(next.uploads.items[0].state).toBe('succeeded');
-            expect(next.uploads.items[0].path).toBe(PATH_A);
+            expect(next.uploads.items).toHaveLength(2);
+            const newItem = next.uploads.items.find(i => i.path === PATH_B);
+            expect(newItem.state).toBe('queued');
         });
 
         it('allows re-upload when the same URL succeeded at another path and reupload is on', () => {
@@ -231,11 +230,25 @@ describe('the uploads left out for being in the library already', () => {
         expect(state.uploads.items.map(item => item.key)).toEqual(['b']);
     });
 
-    it('can be turned off and back on', () => {
-        let state = reducer(makeState(), setSkipExistingUploads(false));
-        expect(state.uploads.skipExisting).toBe(false);
-        state = reducer(state, setSkipExistingUploads());
-        expect(state.uploads.skipExisting).toBe(true);
+    it('can be uploaded again and back to being left out', () => {
+        let state = reducer(makeState(), setReupload(true));
+        expect(state.uploads.reupload).toBe(true);
+        state = reducer(state, setReupload());
+        expect(state.uploads.reupload).toBe(false);
+    });
+});
+
+describe('setConflict', () => {
+    it('takes renaming and overwriting', () => {
+        let state = reducer(makeState(), setConflict('overwrite'));
+        expect(state.uploads.conflict).toBe('overwrite');
+        state = reducer(state, setConflict('rename'));
+        expect(state.uploads.conflict).toBe('rename');
+    });
+
+    it('renames for anything else', () => {
+        const state = reducer(makeState(), setConflict('reject'));
+        expect(state.uploads.conflict).toBe('rename');
     });
 });
 
