@@ -136,8 +136,13 @@ namespace Arcadeia.Controllers
       {
          using VideoFile videoFile = new(_logger, _services, _settings, _thumbnailsDatabase, _mediaLibrary, id: id);
 
-         videoFile.Views += 1;
-         videoFile.DateAccessed = DateTime.UtcNow;
+         // A video is opened with its master playlist, then the playlist of each quality it's
+         // played in is asked for, which are all the one view of it
+         if (quality.Equals("master", StringComparison.OrdinalIgnoreCase))
+         {
+            videoFile.Views += 1;
+            videoFile.DateAccessed = DateTime.UtcNow;
+         }
 
          if (!videoFile.Exists())
          {
@@ -275,11 +280,9 @@ namespace Arcadeia.Controllers
             return NotFound();
          }
 
-         byte[]? segment = videoFile.GenerateSegments("", sequence, _settings.CurrentValue.Streaming.Segments.Duration, 1, HttpContext.RequestAborted);
+         byte[]? segment = videoFile.GenerateSegments("", sequence, _settings.CurrentValue.Streaming.Segments.Duration, 1, out var outcome, HttpContext.RequestAborted);
 
-         if (segment is null) return Problem(detail: $"Segment {sequence} of the video could not be generated.", statusCode: StatusCodes.Status500InternalServerError);
-
-         return File(segment, "video/mp2t", true);
+         return SegmentResult(segment, outcome, sequence);
       }
 
       // GET: /api/preview/video/{id}/{quality}/{sequence}.ts
@@ -296,11 +299,24 @@ namespace Arcadeia.Controllers
             return NotFound();
          }
 
-         byte[]? segment = videoFile.GenerateSegments(quality, sequence, _settings.CurrentValue.Streaming.Segments.Duration, 1, HttpContext.RequestAborted);
+         byte[]? segment = videoFile.GenerateSegments(quality, sequence, _settings.CurrentValue.Streaming.Segments.Duration, 1, out var outcome, HttpContext.RequestAborted);
 
-         if (segment is null) return Problem(detail: $"Segment {sequence} of the video could not be generated.", statusCode: StatusCodes.Status500InternalServerError);
+         return SegmentResult(segment, outcome, sequence);
+      }
 
-         return File(segment, "video/mp2t", true);
+      /// <summary>
+      /// The answer to a request for a segment of a video: the segment, that the video has none
+      /// of that number, nothing to a player that gave the request up, or that it failed.
+      /// </summary>
+      private IActionResult SegmentResult(byte[]? segment, VideoFile.SegmentOutcome outcome, int sequence)
+      {
+         return outcome switch
+         {
+            VideoFile.SegmentOutcome.Generated when segment is not null => File(segment, "video/mp2t", true),
+            VideoFile.SegmentOutcome.NoSuchSegment => NotFound(),
+            VideoFile.SegmentOutcome.Cancelled => new EmptyResult(),
+            _ => Problem(detail: $"Segment {sequence} of the video could not be generated.", statusCode: StatusCodes.Status500InternalServerError),
+         };
       }
    }
 }

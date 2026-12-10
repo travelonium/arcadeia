@@ -248,6 +248,49 @@ namespace Arcadeia.Tests
         }
 
         [Fact]
+        public void ExtractSubtitles_TellsToReadThemApart_WhenTheReadOfAllFailsAndThatOfTheOneDoesnt()
+        {
+            int runs = 0;
+
+            VideoFile.ExtractSubtitles(Video, 3, [2, 3, 4], 60000, _ => (++runs > 1) ? Vtt(3) : null, out bool apart);
+
+            Assert.True(apart);
+        }
+
+        [Fact]
+        public void ExtractSubtitles_DoesntTellToReadThemApart_WhenTheyreAllRead()
+        {
+            VideoFile.ExtractSubtitles(Video, 3, [2, 3, 4], 60000, Extract, out bool apart);
+
+            Assert.False(apart);
+        }
+
+        [Fact]
+        public void ExtractSubtitles_DoesntTellToReadThemApart_WhenTheOneFailsToo()
+        {
+            // As when the disk of the video is gone for a moment, which tells nothing of its subtitles
+            VideoFile.ExtractSubtitles(Video, 3, [2, 3, 4], 60000, _ => null, out bool apart);
+
+            Assert.False(apart);
+        }
+
+        [Fact]
+        public void ExtractSubtitles_DoesntTellToReadThemApart_WhenTheTimeRanOut()
+        {
+            VideoFile.ExtractSubtitles(Video, 3, [2, 3, 4], 0, _ => null, out bool apart);
+
+            Assert.False(apart);
+        }
+
+        [Fact]
+        public void ExtractSubtitles_DoesntTellToReadThemApart_WhenItsTheOnlyOne()
+        {
+            VideoFile.ExtractSubtitles(Video, 3, [3], 60000, _ => Vtt(3), out bool apart);
+
+            Assert.False(apart);
+        }
+
+        [Fact]
         public void ExtractSubtitles_TheTimeRanOut_IsNotTriedAgain()
         {
             int runs = 0;
@@ -416,6 +459,60 @@ namespace Arcadeia.Tests
             // Extracted by the read it gave up waiting for
             Assert.Equal(Vtt(3), await VideoFile.ReadEmbeddedSubtitleAsync(film.Path, 3, 30000, cache, () => Tracks, Run));
             Assert.Equal(1, runs);
+        }
+
+        [Fact]
+        public async Task ReadEmbeddedSubtitle_OneOfThemCantBeConverted_ReadsEachAloneOnceThatsKnown()
+        {
+            using Film film = new();
+            var cache = new VideoFile.SubtitleCache(1024 * 1024);
+            List<int> outputs = [];
+
+            // FFmpeg gives all of them up when it's to convert the one of index 4 among them
+            Task<byte[]?> Read(int index) => VideoFile.ReadEmbeddedSubtitleAsync(film.Path, index, 30000, cache, () => Tracks, (arguments, _) =>
+            {
+                outputs.Add(arguments.Count(argument => argument.StartsWith("-map ", StringComparison.Ordinal)));
+
+                return (outputs[^1] > 1) ? null : Extract(arguments);
+            });
+
+            Assert.Equal(Vtt(2), await Read(2));
+
+            // All three together, which fails, then the one alone
+            Assert.Equal([3, 1], outputs);
+
+            Assert.Equal(Vtt(3), await Read(3));
+
+            // The next one alone at once, without the read of all that fails
+            Assert.Equal([3, 1, 1], outputs);
+
+            // And the first one of what was kept
+            Assert.Equal(Vtt(2), await Read(2));
+            Assert.Equal([3, 1, 1], outputs);
+        }
+
+        [Fact]
+        public async Task ReadEmbeddedSubtitle_AReadThatFailsAltogether_IsTriedTogetherAgain()
+        {
+            using Film film = new();
+            var cache = new VideoFile.SubtitleCache(1024 * 1024);
+            List<int> outputs = [];
+            bool failing = true;
+
+            Task<byte[]?> Read(int index) => VideoFile.ReadEmbeddedSubtitleAsync(film.Path, index, 30000, cache, () => Tracks, (arguments, _) =>
+            {
+                outputs.Add(arguments.Count(argument => argument.StartsWith("-map ", StringComparison.Ordinal)));
+
+                return failing ? null : Extract(arguments);
+            });
+
+            Assert.Null(await Read(2));
+
+            failing = false;
+
+            Assert.Equal(Vtt(2), await Read(2));
+            Assert.Equal(Vtt(3), await Read(3));
+            Assert.Equal([3, 1, 3], outputs);
         }
 
         [Fact]

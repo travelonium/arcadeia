@@ -18,6 +18,7 @@
  *
  */
 
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using Xunit;
@@ -872,6 +873,170 @@ namespace Arcadeia.Tests
             {
                 CultureInfo.CurrentCulture = culture;
             }
+        }
+
+        // ── A video turned a quarter ──────────────────────────────────────────────
+
+        [Theory]
+        [InlineData(90)]
+        [InlineData(-90)]
+        [InlineData(270)]
+        [InlineData(-270)]
+        [InlineData(450)]
+        public void Upright_OfAVideoTurnedAQuarter_SwapsItsSides(int rotation)
+        {
+            var upright = VideoFile.Upright(new ResolutionType(1920, 1080), rotation);
+
+            Assert.Equal((1080L, 1920L), (upright.Width, upright.Height));
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(180)]
+        [InlineData(-180)]
+        [InlineData(360)]
+        public void Upright_OfAVideoNotTurnedAQuarter_IsItsSize(int rotation)
+        {
+            var upright = VideoFile.Upright(new ResolutionType(1920, 1080), rotation);
+
+            Assert.Equal((1920L, 1080L), (upright.Width, upright.Height));
+        }
+
+        [Fact]
+        public void Upright_OfAVideoOfAnUnknownSize_IsUnknown()
+        {
+            var upright = VideoFile.Upright(new ResolutionType(null, null), 90);
+
+            Assert.Equal((null, null), (upright.Width, upright.Height));
+        }
+
+        // a phone held upright: coded as it lies, 1920 by 1080, and turned a quarter when it's shown
+        private static VideoFile.SegmentPlan Turned(int rotation) => new(new VideoFile.StreamInfo("mov,mp4,m4a,3gp,3g2,mj2", "hevc", "yuv420p", "Main", 120, "aac", "LC", 8000000, "stereo", rotation, 2), null);
+
+        [Theory]
+        [InlineData(90)]
+        [InlineData(-90)]
+        public void Arguments_OfAVideoTurnedAQuarter_ScaleItAsItsShown(int rotation)
+        {
+            var (arguments, _) = VideoFile.TranscodeArguments("/clip.mov", Turned(rotation), 60.0, new ResolutionType(1920, 1080), Settings(), "720", 0, 10, 1)!.Value;
+
+            // fitted upright in the frame of 720 by 1280, where it was squeezed into 1280 by 720
+            Assert.Contains(arguments, argument => argument.Contains("scale=720:1280"));
+            Assert.DoesNotContain(arguments, argument => argument.Contains("scale=1280:720"));
+        }
+
+        [Fact]
+        public void Arguments_OfAVideoNotTurned_ScaleItAsItsCoded()
+        {
+            var (arguments, _) = VideoFile.TranscodeArguments("/clip.mov", Turned(0), 60.0, new ResolutionType(1920, 1080), Settings(), "720", 0, 10, 1)!.Value;
+
+            Assert.Contains(arguments, argument => argument.Contains("scale=1280:720"));
+        }
+
+        [Fact]
+        public void MasterPlaylist_OfAVideoTurnedAQuarter_IsUpright()
+        {
+            string playlist = VideoFile.BuildMasterPlaylist(VideoFile.Upright(new ResolutionType(1920, 1080), 90));
+
+            Assert.Equal("1080.m3u8", Variants(playlist)[0]);
+            Assert.Contains("RESOLUTION=1080x1920,", playlist);
+            Assert.Contains("RESOLUTION=720x1280,", playlist);
+        }
+
+        // ── The plan of the segments kept ─────────────────────────────────────────
+
+        private static readonly VideoFile.SegmentPlan Failed = new(null, null) { Failed = true };
+
+        private static readonly VideoFile.SegmentPlan Transcoded = new(new VideoFile.StreamInfo("matroska,webm", "hevc", "yuv420p10le", "Main 10", 150, "aac", "LC", 5000000), null);
+
+        [Fact]
+        public void SegmentPlan_IsProbedOnceAndKept()
+        {
+            ConcurrentDictionary<string, (VideoFile.SegmentPlan Plan, long Probed)> plans = new();
+            int probes = 0;
+
+            VideoFile.SegmentPlan Resolve(bool opening, long now) => VideoFile.ResolveSegmentPlan(plans, "film", opening, now, () => { probes++; return Keyframes; });
+
+            var first = Resolve(true, 0);
+
+            Assert.Same(first, Resolve(false, 1000));
+            Assert.Same(first, Resolve(true, 10 * VideoFile.SegmentPlanRetryMilliseconds));
+            Assert.Equal(1, probes);
+        }
+
+        [Fact]
+        public void SegmentPlan_OfAVideoThatCantBeCopied_IsNeverProbedAgain()
+        {
+            ConcurrentDictionary<string, (VideoFile.SegmentPlan Plan, long Probed)> plans = new();
+            int probes = 0;
+
+            VideoFile.SegmentPlan Resolve(bool opening, long now) => VideoFile.ResolveSegmentPlan(plans, "film", opening, now, () => { probes++; return Transcoded; });
+
+            Resolve(true, 0);
+            Resolve(true, 10 * VideoFile.SegmentPlanRetryMilliseconds);
+
+            Assert.Equal(1, probes);
+        }
+
+        [Fact]
+        public void SegmentPlan_WhoseProbeFailed_IsProbedAgainWhenTheVideoIsOpenedNext()
+        {
+            ConcurrentDictionary<string, (VideoFile.SegmentPlan Plan, long Probed)> plans = new();
+            Queue<VideoFile.SegmentPlan> probed = new([Failed, Keyframes]);
+
+            VideoFile.SegmentPlan Resolve(bool opening, long now) => VideoFile.ResolveSegmentPlan(plans, "film", opening, now, probed.Dequeue);
+
+            Assert.True(Resolve(true, 0).Failed);
+            Assert.True(Resolve(true, VideoFile.SegmentPlanRetryMilliseconds).Copy);
+            Assert.Empty(probed);
+        }
+
+        [Fact]
+        public void SegmentPlan_WhoseProbeFailed_IsKeptWhileTheVideoIsPlayed()
+        {
+            ConcurrentDictionary<string, (VideoFile.SegmentPlan Plan, long Probed)> plans = new();
+            int probes = 0;
+
+            VideoFile.SegmentPlan Resolve(bool opening, long now) => VideoFile.ResolveSegmentPlan(plans, "film", opening, now, () => { probes++; return Failed; });
+
+            Resolve(true, 0);
+
+            // The playlists of its qualities and its segments, however much later, are of the plan it was opened with
+            Assert.True(Resolve(false, 100 * VideoFile.SegmentPlanRetryMilliseconds).Failed);
+            Assert.Equal(1, probes);
+        }
+
+        [Fact]
+        public void SegmentPlan_WhoseProbeFailedJustNow_IsNotProbedAgainYet()
+        {
+            ConcurrentDictionary<string, (VideoFile.SegmentPlan Plan, long Probed)> plans = new();
+            int probes = 0;
+
+            VideoFile.SegmentPlan Resolve(bool opening, long now) => VideoFile.ResolveSegmentPlan(plans, "film", opening, now, () => { probes++; return Failed; });
+
+            Resolve(true, 0);
+            Resolve(true, VideoFile.SegmentPlanRetryMilliseconds - 1);
+
+            Assert.Equal(1, probes);
+
+            Resolve(true, VideoFile.SegmentPlanRetryMilliseconds);
+
+            Assert.Equal(2, probes);
+
+            // and is then left for as long again
+            Resolve(true, 2 * VideoFile.SegmentPlanRetryMilliseconds - 1);
+
+            Assert.Equal(2, probes);
+        }
+
+        [Fact]
+        public void SegmentPlan_OfAnotherVideo_IsItsOwn()
+        {
+            ConcurrentDictionary<string, (VideoFile.SegmentPlan Plan, long Probed)> plans = new();
+
+            Assert.True(VideoFile.ResolveSegmentPlan(plans, "one", true, 0, () => Failed).Failed);
+            Assert.True(VideoFile.ResolveSegmentPlan(plans, "other", true, 0, () => Keyframes).Copy);
+            Assert.True(VideoFile.ResolveSegmentPlan(plans, "one", false, 0, () => Keyframes).Failed);
         }
 
         // ── Arguments of a segment ────────────────────────────────────────────────

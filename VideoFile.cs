@@ -892,8 +892,18 @@ namespace Arcadeia
       /// <returns>The subtitles extracted by their index, without the one asked for if it failed.</returns>
       internal static Dictionary<int, byte[]> ExtractSubtitles(string path, int index, IReadOnlyCollection<int> indexes, int timeout, Func<string[], byte[]?> run)
       {
+         return ExtractSubtitles(path, index, indexes, timeout, run, out _);
+      }
+
+      /// <param name="apart">Whether the subtitles of the video are to be read apart from now on: the read of them all failed with time left, and that of the one alone didn't, so it's one of the others that can't be converted.</param>
+      /// <inheritdoc cref="ExtractSubtitles(string, int, IReadOnlyCollection{int}, int, Func{string[], byte[]?})"/>
+      internal static Dictionary<int, byte[]> ExtractSubtitles(string path, int index, IReadOnlyCollection<int> indexes, int timeout, Func<string[], byte[]?> run, out bool apart)
+      {
+         apart = false;
+
          Dictionary<int, byte[]> subtitles = [];
          int[] others = [.. indexes.Where(other => other != index).Distinct()];
+         bool refused = false;
 
          if (others.Length > 0)
          {
@@ -905,6 +915,9 @@ namespace Arcadeia
                Directory.CreateDirectory(folder);
 
                byte[]? output = run(BuildSubtitleArguments(path, index, others, folder));
+
+               // FFmpeg itself gave them up, rather than the folder they're written to
+               refused = output is not { Length: > 0 };
 
                // What's left of a read that failed or was stopped looks whole and isn't
                if (output is { Length: > 0 })
@@ -951,7 +964,11 @@ namespace Arcadeia
 
          byte[]? alone = run(BuildSubtitleArguments(path, index, [], ""));
 
-         if (alone is { Length: > 0 }) subtitles[index] = alone;
+         if (alone is { Length: > 0 })
+         {
+            subtitles[index] = alone;
+            apart = refused;
+         }
 
          return subtitles;
       }
@@ -1024,13 +1041,20 @@ namespace Arcadeia
 
             int timeout = SubtitleTimeout(file.Length, configured);
 
+            // A video one of whose subtitles can't be converted fails the read of them all each
+            // time, so once that's known each of them is read alone, in one read rather than two
+            string apartKey = video + "|apart";
+            int[] together = cache.TryGet(apartKey, out _) ? [] : [.. tracks.Select(track => track.Index)];
+
             // Not stopped when the request is: see above
-            var subtitles = ExtractSubtitles(path, index, [.. tracks.Select(track => track.Index)], timeout, arguments => run(arguments, timeout));
+            var subtitles = ExtractSubtitles(path, index, together, timeout, arguments => run(arguments, timeout), out bool apart);
 
             foreach (var subtitle in subtitles)
             {
                cache.Set(Key(subtitle.Key), subtitle.Value);
             }
+
+            if (apart) cache.Set(apartKey, []);
 
             return subtitles.GetValueOrDefault(index);
          }
@@ -1336,9 +1360,10 @@ namespace Arcadeia
       /// <param name="start">The time the player starts at in seconds, if not at the start.</param>
       public string GeneratePlaylist(double? start = null)
       {
-         SegmentPlan plan = GetSegmentPlan(Settings.CurrentValue.Streaming.Segments.Duration);
+         // The video is opened with this playlist, so it's when a probe of it that failed is tried again
+         SegmentPlan plan = GetSegmentPlan(Settings.CurrentValue.Streaming.Segments.Duration, true);
 
-         return BuildMasterPlaylist(Resolution, plan.Copy ? (plan.Info!.BitRate!.Value, OriginalCodecs(plan.Info)) : null, StartOffset(start, Duration));
+         return BuildMasterPlaylist(Upright(Resolution, plan.Info?.Rotation ?? 0), plan.Copy ? (plan.Info!.BitRate!.Value, OriginalCodecs(plan.Info)) : null, StartOffset(start, Duration));
       }
 
       /// <summary>
@@ -1373,6 +1398,12 @@ namespace Arcadeia
       internal sealed record SegmentPlan(StreamInfo? Info, List<double>? Starts)
       {
          public static readonly SegmentPlan None = new(null, null);
+
+         /// <summary>
+         /// Whether the probe of the video failed, as when it ran out of time on a busy disk,
+         /// rather than told that the video can't be copied. It's then tried again.
+         /// </summary>
+         public bool Failed { get; init; }
 
          /// <summary>Whether the video is copied into the segments of its original quality.</summary>
          public bool Copy => Starts is not null && Info is not null;
@@ -1616,11 +1647,11 @@ namespace Arcadeia
       }
 
       /// <summary>
-      /// The plans of the segments of the videos played lately, as the playlist and each segment
-      /// of a video are requested of a video of their own. A video is probed again once it's
-      /// changed, and the plans are all forgotten once there are too many.
+      /// The plans of the segments of the videos played lately, and when each was probed, as the
+      /// playlist and each segment of a video are requested of a video of their own. A video is
+      /// probed again once it's changed, and the plans are all forgotten once there are too many.
       /// </summary>
-      private static readonly ConcurrentDictionary<string, SegmentPlan> SegmentPlans = new();
+      private static readonly ConcurrentDictionary<string, (SegmentPlan Plan, long Probed)> SegmentPlans = new();
 
       /// <summary>
       /// The most plans of segments kept at once.
@@ -1628,11 +1659,47 @@ namespace Arcadeia
       private const int MaximumSegmentPlans = 256;
 
       /// <summary>
+      /// How long a probe that failed is left before it's tried again, in milliseconds, so that a
+      /// video whose probe runs out of time isn't waited for each time it's opened.
+      /// </summary>
+      internal const long SegmentPlanRetryMilliseconds = 60_000;
+
+      /// <summary>
+      /// The plan of the segments of a video of the ones kept, or of a probe of it when there's
+      /// none. A plan whose probe failed is kept too, as the playlists and the segments of a
+      /// video being played must all be of the one plan: the segments of every quality are cut
+      /// where it says. It's probed again when the video is next opened, if not just now.
+      /// </summary>
+      /// <param name="plans">The plans kept, and when each was probed.</param>
+      /// <param name="key">What the video is kept by: its path, size and time of change.</param>
+      /// <param name="opening">Whether the video is being opened, of its master playlist, rather than played on.</param>
+      /// <param name="now">The time now in milliseconds.</param>
+      /// <param name="probe">Probes the video.</param>
+      internal static SegmentPlan ResolveSegmentPlan(ConcurrentDictionary<string, (SegmentPlan Plan, long Probed)> plans, string key, bool opening, long now, Func<SegmentPlan> probe)
+      {
+         if (plans.TryGetValue(key, out var kept))
+         {
+            bool retry = kept.Plan.Failed && opening && (now - kept.Probed >= SegmentPlanRetryMilliseconds);
+
+            if (!retry) return kept.Plan;
+         }
+
+         SegmentPlan plan = probe();
+
+         if (plans.Count >= MaximumSegmentPlans) plans.Clear();
+
+         plans[key] = (plan, now);
+
+         return plan;
+      }
+
+      /// <summary>
       /// How the segments of the video are made: copied between its keyframes, if its streams can
       /// be and they're found, or transcoded at even steps.
       /// </summary>
       /// <param name="duration">The duration of each segment in seconds.</param>
-      private SegmentPlan GetSegmentPlan(int duration)
+      /// <param name="opening">Whether the video is being opened, of its master playlist.</param>
+      private SegmentPlan GetSegmentPlan(int duration, bool opening = false)
       {
          if (string.IsNullOrEmpty(FullPath) || Duration is not double length || length <= 0 || duration <= 0) return SegmentPlan.None;
 
@@ -1642,15 +1709,7 @@ namespace Arcadeia
 
          string key = string.Create(CultureInfo.InvariantCulture, $"{FullPath}|{file.Length}|{file.LastWriteTimeUtc.Ticks}|{duration}");
 
-         if (SegmentPlans.TryGetValue(key, out SegmentPlan? plan)) return plan;
-
-         plan = ProbeSegmentPlan(FullPath, length, file.Length, duration);
-
-         if (SegmentPlans.Count >= MaximumSegmentPlans) SegmentPlans.Clear();
-
-         SegmentPlans[key] = plan;
-
-         return plan;
+         return ResolveSegmentPlan(SegmentPlans, key, opening, Environment.TickCount64, () => ProbeSegmentPlan(FullPath, length, file.Length, duration));
       }
 
       /// <summary>
@@ -1675,10 +1734,24 @@ namespace Arcadeia
             byte[]? output = FFmpeg(executable, arguments, timeout, true, Logger);
             StreamInfo? info = (output is null) ? null : ParseStreamInfo(Encoding.UTF8.GetString(output), length, size);
 
-            if (info is null || !CanCopyVideo(info)) return new SegmentPlan(info, null);
+            if (info is null)
+            {
+               Logger.LogDebug("Streams Of {} Not Probed, So It's Transcoded Until They Are", path);
+               return new SegmentPlan(null, null) { Failed = true };
+            }
+
+            if (!CanCopyVideo(info)) return new SegmentPlan(info, null);
 
             output = FFmpeg(executable, BuildKeyframeArguments(path, length, duration), timeout, true, Logger);
-            List<double>? keyframes = (output is null) ? null : ParseKeyframes(Encoding.UTF8.GetString(output));
+
+            // The probe itself failed, as out of time, which tells nothing of the keyframes
+            if (output is null)
+            {
+               Logger.LogDebug("Keyframes Of {} Not Probed, So It's Transcoded Until They Are", path);
+               return new SegmentPlan(info, null) { Failed = true };
+            }
+
+            List<double>? keyframes = ParseKeyframes(Encoding.UTF8.GetString(output));
 
             if (keyframes is null)
             {
@@ -1699,7 +1772,7 @@ namespace Arcadeia
          catch (Exception e)
          {
             Logger.LogDebug("Streams Of {} Not Probed, Because: {}", path, e.Message);
-            return SegmentPlan.None;
+            return new SegmentPlan(null, null) { Failed = true };
          }
       }
 
@@ -1716,6 +1789,18 @@ namespace Arcadeia
          ("360", 360, 1000000, "avc1.640015,mp4a.40.2"),
          ("240", 240, 700000, "avc1.64000d,mp4a.40.2"),
       ];
+
+      /// <summary>
+      /// The size of a video as it's shown: with its sides swapped when it's turned a quarter, as
+      /// a phone held upright records it. The size a video is stored with is the one it's coded
+      /// in, while FFmpeg turns the picture upright before it's scaled.
+      /// </summary>
+      /// <param name="source">The resolution the video is coded in.</param>
+      /// <param name="rotation">The degrees the video is turned by when it's shown.</param>
+      internal static ResolutionType Upright(ResolutionType source, int rotation)
+      {
+         return (Math.Abs(rotation) % 180 == 90) ? new ResolutionType(source.Height, source.Width) : source;
+      }
 
       /// <summary>
       /// The 16:9 frame of the height of a quality, turned upright for a portrait video, or null if
@@ -2104,9 +2189,30 @@ namespace Arcadeia
       /// <param name="duration">The duration of each segment in seconds.</param>
       /// <param name="count">The number of segments to generate. If left 0, the rest of the video is generated as one.</param>
       /// <param name="cancellationToken">Cancels waiting for a free transcoding slot and stops FFmpeg, e.g. when the player went away.</param>
+      /// <param name="outcome">Whether the segments were generated and, if not, why.</param>
       /// <returns>The generated segments in mpegts format, or null if they couldn't be generated.</returns>
-      public byte[]? GenerateSegments(string quality, int sequence, int duration, int count = 0, CancellationToken cancellationToken = default)
+      public byte[]? GenerateSegments(string quality, int sequence, int duration, int count, out SegmentOutcome outcome, CancellationToken cancellationToken = default)
       {
+         byte[]? segments = GenerateSegments(quality, sequence, duration, count, out bool exists, cancellationToken);
+
+         outcome = (segments is not null) ? SegmentOutcome.Generated
+                 : !exists ? SegmentOutcome.NoSuchSegment
+                 : cancellationToken.IsCancellationRequested ? SegmentOutcome.Cancelled
+                 : SegmentOutcome.Failed;
+
+         return segments;
+      }
+
+      /// <summary>
+      /// What came of generating segments of a video: they were, the video has none of that
+      /// number, the request was given up meanwhile, or FFmpeg failed.
+      /// </summary>
+      public enum SegmentOutcome { Generated, NoSuchSegment, Cancelled, Failed }
+
+      private byte[]? GenerateSegments(string quality, int sequence, int duration, int count, out bool exists, CancellationToken cancellationToken)
+      {
+         exists = true;
+
          string path = FullPath ?? "";
          FFmpegSettings ffmpeg = Settings.CurrentValue.FFmpeg;
          SegmentPlan plan = GetSegmentPlan(duration);
@@ -2114,7 +2220,8 @@ namespace Arcadeia
 
          if (plan.Starts is { } starts && (sequence < 0 || sequence >= starts.Count))
          {
-            Logger.LogWarning("Segment {} Of {} Not Generated, Because: It Has {} Segments", sequence, FullPath, starts.Count);
+            Logger.LogDebug("Segment {} Of {} Not Generated, Because: It Has {} Segments", sequence, FullPath, starts.Count);
+            exists = false;
             return null;
          }
 
@@ -2151,7 +2258,8 @@ namespace Arcadeia
 
          if (TranscodeArguments(path, plan, Duration, Resolution, ffmpeg, quality, sequence, duration, count) is not var (arguments, seconds))
          {
-            Logger.LogWarning("Segment {} Of {} Not Generated, Because: The Video Has No Such Segment", sequence, FullPath);
+            Logger.LogDebug("Segment {} Of {} Not Generated, Because: The Video Has No Such Segment", sequence, FullPath);
+            exists = false;
             return null;
          }
 
@@ -2180,6 +2288,9 @@ namespace Arcadeia
       internal static (string[] arguments, double seconds)? TranscodeArguments(string path, SegmentPlan plan, double? length, ResolutionType resolution, FFmpegSettings ffmpeg, string quality, int sequence, int duration, int count)
       {
          if (sequence < 0) return null;
+
+         // The size the picture has once FFmpeg has turned it upright, which it's scaled from
+         resolution = Upright(resolution, plan.Info?.Rotation ?? 0);
 
          if (plan.Starts is { } starts)
          {
