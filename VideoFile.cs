@@ -1003,7 +1003,6 @@ namespace Arcadeia
 
       public string GeneratePlaylist(int segment, string quality = "")
       {
-         double interval = (double)segment;
          var content = new StringBuilder();
 
          content.AppendLine("#EXTM3U");
@@ -1013,9 +1012,11 @@ namespace Arcadeia
          content.AppendLine("#EXT-X-PLAYLIST-TYPE:VOD");
          content.AppendLine("#EXT-X-INDEPENDENT-SEGMENTS");
 
-         for (double index = 0; (index * interval) < Duration; index++)
+         List<double> durations = SegmentDurations(Duration, segment);
+
+         for (int index = 0; index < durations.Count; index++)
          {
-            content.AppendLine(string.Format("#EXTINF:{0:#.000000},", ((Duration - (index * interval)) > interval) ? interval : ((Duration - (index * interval)))));
+            content.AppendLine(string.Format(CultureInfo.InvariantCulture, "#EXTINF:{0:#.000000},", durations[index]));
             if (!string.IsNullOrEmpty(quality)) content.AppendLine(string.Format("{0}/{1:00000}.ts", quality, index));
             else content.AppendLine(string.Format("{0:00000}.ts", index));
          }
@@ -1052,6 +1053,40 @@ namespace Arcadeia
       };
 
       /// <summary>
+      /// The shortest segment listed on its own. A shorter rest at the end of a video is added to
+      /// the segment before it, since it may hold no frame at all, which the player fails on. Half a
+      /// second keeps that segment within the target duration once rounded, as HLS requires.
+      /// </summary>
+      internal const double MinimumSegmentSeconds = 0.5;
+
+      /// <summary>
+      /// The durations of the segments of a video in its playlist: all of the segment duration but
+      /// the last, which holds the rest of the video and at least <see cref="MinimumSegmentSeconds"/>
+      /// unless the video is shorter than that.
+      /// </summary>
+      /// <param name="length">The duration of the video in seconds.</param>
+      /// <param name="duration">The duration of each segment in seconds.</param>
+      internal static List<double> SegmentDurations(double? length, int duration)
+      {
+         List<double> durations = [];
+
+         if (length is null || length <= 0 || duration <= 0) return durations;
+
+         for (int index = 0; (double)index * duration < length; index++)
+         {
+            durations.Add(Math.Min(duration, length.Value - (double)index * duration));
+         }
+
+         if (durations.Count > 1 && durations[^1] < MinimumSegmentSeconds)
+         {
+            durations[^2] += durations[^1];
+            durations.RemoveAt(durations.Count - 1);
+         }
+
+         return durations;
+      }
+
+      /// <summary>
       /// The milliseconds a software encode is allowed for each second of a 1080p segment: a
       /// quarter of real time, which a slow processor still keeps up with at the veryfast preset.
       /// </summary>
@@ -1078,6 +1113,10 @@ namespace Arcadeia
          string? hwaccel = ffmpeg.HardwareAcceleration;
          double start = (double)sequence * duration;
          double? time = (count > 0) ? (double)count * duration : length - start;
+
+         // The last segment also holds a rest too short to be a segment of its own, as listed
+         double? rest = length - (start + time);
+         if (count > 0 && rest > 0 && rest < MinimumSegmentSeconds) time = length - start;
          bool x264 = string.IsNullOrEmpty(ecv) || ecv.Equals("libx264", StringComparison.OrdinalIgnoreCase);
 
          List<string> arguments =

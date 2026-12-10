@@ -221,6 +221,63 @@ namespace Arcadeia.Tests
             Assert.DoesNotContain(arguments, x => x.StartsWith("-vf") || x.Contains("-b:v"));
         }
 
+        // ── Last segment ──────────────────────────────────────────────────────────
+
+        [Fact]
+        public void Durations_AreTheSegmentDurationAndTheRest()
+        {
+            Assert.Equal([10.0, 10.0, 5.0], VideoFile.SegmentDurations(25.0, 10));
+            Assert.Equal([10.0, 10.0], VideoFile.SegmentDurations(20.0, 10));
+        }
+
+        [Fact]
+        public void Durations_AddATooShortRestToTheSegmentBefore()
+        {
+            // 60.006 s used to list a 6 ms segment without a single frame
+            List<double> durations = VideoFile.SegmentDurations(60.006, 10);
+
+            Assert.Equal(6, durations.Count);
+            Assert.Equal(10.006, durations[^1], 6);
+            Assert.Equal(60.006, durations.Sum(), 6);
+        }
+
+        [Fact]
+        public void Durations_KeepARestOfHalfASecond()
+        {
+            Assert.Equal([10.0, 0.5], VideoFile.SegmentDurations(10.5, 10));
+        }
+
+        [Fact]
+        public void Durations_KeepAVideoShorterThanTheMinimum()
+        {
+            Assert.Equal([0.2], VideoFile.SegmentDurations(0.2, 10));
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData(0.0)]
+        public void Durations_OfAnUnknownOrEmptyVideo_AreNone(double? length)
+        {
+            Assert.Empty(VideoFile.SegmentDurations(length, 10));
+        }
+
+        [Fact]
+        public void LastSegment_AlsoTranscodesATooShortRest()
+        {
+            string[] arguments = Build(sequence: 5, duration: 10, count: 1, length: 60.006);
+
+            Assert.Contains("-ss 50", arguments);
+            Assert.Contains(arguments, x => x.StartsWith("-t 10.006"));
+        }
+
+        [Fact]
+        public void OtherSegments_KeepTheirDuration()
+        {
+            Assert.Contains("-t 10", Build(sequence: 4, duration: 10, count: 1, length: 60.006));
+            Assert.Contains("-t 10", Build(sequence: 5, duration: 10, count: 1, length: 60.5));
+            Assert.Contains("-t 10", Build(sequence: 9, duration: 10, count: 1, length: 60.006));
+        }
+
         // ── Timeout ───────────────────────────────────────────────────────────────
 
         [Fact]
