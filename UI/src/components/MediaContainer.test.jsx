@@ -92,3 +92,42 @@ describe('MediaContainer sharpness', () => {
         expect(find(makeInstance(photo({ blurred: false })).tile(photo({ blurred: false })), 'blurred')).toHaveLength(0);
     });
 });
+
+describe('MediaContainer origin', () => {
+    it('says nothing of where a file came from unless it was downloaded', () => {
+        const instance = makeInstance(photo());
+        expect(instance.origin(photo()).props.className).toBeUndefined();
+    });
+
+    it('names the site a file was downloaded from, with a button rather than a link inside the item', () => {
+        const source = photo({ url: 'https://www.example.com/watch?v=abc' });
+        const element = makeInstance(source).origin(source);
+        expect(element.props.className).toBe('origin');
+        const button = element.props.children;
+        expect(button.type).toBe('button');
+        expect(button.props.title).toBe('Open https://www.example.com/watch?v=abc');
+        expect([].concat(button.props.children)).toContain('example.com');
+    });
+
+    it('opens the URL in a new tab instead of the file when clicked', () => {
+        const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+        const source = photo({ url: 'https://example.com/a' });
+        const instance = makeInstance(source);
+        const button = instance.origin(source).props.children;
+        const event = { preventDefault: vi.fn(), stopPropagation: vi.fn() };
+        button.props.onClick(event);
+        expect(open).toHaveBeenCalledWith('https://example.com/a', '_blank', 'noopener,noreferrer');
+        expect(event.stopPropagation).toHaveBeenCalled();
+        expect(instance.props.onView).not.toHaveBeenCalled();
+        open.mockRestore();
+    });
+
+    it('opens nothing but a web address', () => {
+        const script = photo({ url: 'javascript:alert(1)' });
+        expect(makeInstance(script).origin(script).props.children).not.toContainEqual(expect.objectContaining({ type: 'button' }));
+        const text = photo({ url: 'not a url' });
+        const element = makeInstance(text).origin(text);
+        expect(element.props.title).toBe('not a url');
+        expect([].concat(element.props.children)).toContain('not a url');
+    });
+});

@@ -35,6 +35,7 @@ import { isEqual, isEmpty } from 'lodash';
 import Modal from 'react-bootstrap/Modal';
 import Button from 'react-bootstrap/Button';
 import MediaContainer from './MediaContainer';
+import Details from './Details';
 import Container from 'react-bootstrap/Container';
 import Breadcrumb from 'react-bootstrap/Breadcrumb';
 import AutoSizer from 'react-virtualized-auto-sizer';
@@ -47,7 +48,7 @@ import { FixedSizeGrid as Grid } from 'react-window';
 // "subtitles" are kept - they're just a short language code and a small list of stream metadata.
 const FIELDS = "id,name,type,parent,parentType,parents,description,path,fullPath,flags,views,size," +
                "checksum,dateAdded,dateCreated,dateModified,dateTaken,dateAccessed,contentType,extension," +
-               "thumbnails,duration,width,height,sharpness,transcriptLanguage,subtitles,name_ngram,description_ngram,path_ngram";
+               "thumbnails,duration,width,height,sharpness,url,transcriptLanguage,subtitles,name_ngram,description_ngram,path_ngram";
 
 import { findDuplicates, findHeirs, pickOriginal } from '../duplicates';
 import { filterQueries } from '../filters';
@@ -94,6 +95,7 @@ export class Library extends Component {
             status: "",
             confirming: false,  // indicates that the deletion of the selected items is awaiting a confirmation
             items: null,    // a null value indicates that no search has yet been performed
+            details: null,  // the id of the file whose details are shown beside the grid
             options: {
                 videoPlayer: {
                     seekStep: {
@@ -259,6 +261,10 @@ export class Library extends Component {
 
     componentDidUpdate(prevProps) {
         console.debug("componentDidUpdate()");
+        // the details are of a file of the folder they were opened in
+        if ((this.state.details !== null) && (this.getPath(prevProps.location?.pathname) !== this.path)) {
+            this.setState({ details: null });
+        }
         // the files that look alike are grouped again when how alike they have to look has changed,
         // without retrieving their fingerprints again
         if (this.similar && (prevProps.ui?.similar?.sensitivity !== this.props.ui?.similar?.sensitivity) && isEqualExcluding(prevProps.location, this.props.location, 'key')) {
@@ -1358,6 +1364,13 @@ export class Library extends Component {
      * @param {number} index The index of the MediaContainer in the items.
      * @param {boolean} range Selects everything from the last individually selected item to this one.
      */
+    /**
+     * Show the details of a file beside the grid, or hide them when they're of that file already.
+     */
+    toggleDetails(source) {
+        this.setState((state) => ({ details: (state.details === source.id) ? null : source.id }));
+    }
+
     toggleSelect(source, index, range = false) {
         const items = this.state.items ?? [];
         if (range && (this.anchor !== null) && (this.anchor < items.length)) {
@@ -1664,7 +1677,7 @@ export class Library extends Component {
         const entering = ((Date.now() - this.entered) < ENTRANCE_WINDOW) && this.atRest;
         return (
             <div className={cx("grid-item", band && ["band", band.odd ? "band-odd" : "band-even", { "band-first": band.first, "band-last": band.last }])} style={entering ? { ...style, '--i': Math.min(rowIndex + columnIndex, ENTRANCE_STEPS), '--rise': '0.75rem' } : style}>
-                <MediaContainer ref={this.mediaContainers[index]} library={this.props.forwardedRef} view={data.view} located={data.located} source={source} index={index} selected={this.selected.has(source.id)} onSelect={this.toggleSelect.bind(this)} onOpen={this.open.bind(this)} onLocate={this.locate.bind(this)} onView={this.view.bind(this)} onUpdate={this.update.bind(this)} />
+                <MediaContainer ref={this.mediaContainers[index]} library={this.props.forwardedRef} view={data.view} located={data.located} source={source} index={index} selected={this.selected.has(source.id)} detailed={this.state.details === source.id} onDetails={this.toggleDetails.bind(this)} onSelect={this.toggleSelect.bind(this)} onOpen={this.open.bind(this)} onLocate={this.locate.bind(this)} onView={this.view.bind(this)} onUpdate={this.update.bind(this)} />
             </div>
         );
     }
@@ -1676,7 +1689,10 @@ export class Library extends Component {
                 const items = this.state.items ?? [];
                 const size = (window.innerWidth > 0) ? window.innerWidth : window.screen.width;
                 const offset = (size - this.gridWrapper.current.offsetWidth) / 2;
-                const columnCount = Math.ceil(size / 400);
+                // what's taken of the width beside the grid, by the details of a file, isn't counted for
+                // its columns, which would otherwise be as many as with the whole width to themselves
+                const taken = Math.max(0, this.gridWrapper.current.offsetWidth - width);
+                const columnCount = Math.max(1, Math.ceil((size - taken) / 400));
                 const columnWidth = width / columnCount;
                 const view = this.props.ui.view[this.searching ? "search" : this.path] ?? this.props.ui.view.default;
                 // the thumbnails are square, the cards a 16:9 thumbnail with the name and the details below it,
@@ -1707,6 +1723,8 @@ export class Library extends Component {
         const files = this.files();
         const total = items.reduce((sum, item) => sum + (item.size ?? 0), 0);
         const selected = (this.selected.size > 0) ? items.filter(item => this.selected.has(item.id)) : [];
+        // the details are hidden once their file is no longer listed, deleted or moved elsewhere
+        const details = (this.state.details !== null) ? items.find(item => item.id === this.state.details) : undefined;
         return (
             <>
                 <div className="library d-flex flex-column align-content-stretch" style={{flexGrow: 1, flexShrink: 1, flexBasis: 'auto'}}>
@@ -1807,6 +1825,7 @@ export class Library extends Component {
                             </Modal>
                             <Uploads ref={this.uploads} onShow={this.onUploadsShow.bind(this)} onHide={this.onUploadsHide.bind(this)} onUpload={() => this.uploadZone.current?.upload(null, true)} onOpen={this.onUploadsOpen.bind(this)} />
                         </UploadZone>
+                        <Details source={details} onClose={() => this.setState({ details: null })} onLocate={this.locate.bind(this)} />
                     </div>
                 </div>
             </>

@@ -52,7 +52,7 @@ export class MediaContainer extends Component {
         const currentState = this.state;
 
         // check if significant differences exist in props or state, excluding specific keys
-        const havePropsChanged = !isEqualExcluding(currentProps, nextProps, 'ref', 'forwardedRef', 'library', 'onOpen', 'onLocate', 'onView', 'onUpdate', 'onSelect');
+        const havePropsChanged = !isEqualExcluding(currentProps, nextProps, 'ref', 'forwardedRef', 'library', 'onOpen', 'onLocate', 'onView', 'onUpdate', 'onSelect', 'onDetails');
         const hasStateChanged = !isEqualExcluding(currentState, nextState);
 
         // calculate the differences in state and props
@@ -205,6 +205,46 @@ export class MediaContainer extends Component {
         );
     }
 
+    onDetails(event) {
+        // showing the details doesn't open the item
+        event.preventDefault();
+        event.stopPropagation();
+        this.props.onDetails?.(this.state.current);
+    }
+
+    onOrigin(event) {
+        // the URL opens on its own, not the item as well
+        event.preventDefault();
+        event.stopPropagation();
+        const url = this.state.current?.url;
+        if (url) window.open(url, "_blank", "noopener,noreferrer");
+    }
+
+    /**
+     * The site a file was downloaded from, opening the URL it was downloaded from. It's a button
+     * rather than a link as the whole item is one already, and a link can't be in another. Only a
+     * web address is opened, as anything else isn't one to be opened from a page.
+     */
+    origin(source) {
+        const url = source?.url;
+        if (!url) return <></>;
+        let address = null;
+        try {
+            address = new URL(url);
+        } catch {
+            return <span className="origin" title={url}><i className="bi bi-link-45deg"></i>{url}</span>;
+        }
+        const host = address.hostname.replace(/^www\./, "") || url;
+        if ((address.protocol !== "http:") && (address.protocol !== "https:")) {
+            return <span className="origin" title={url}><i className="bi bi-link-45deg"></i>{host}</span>;
+        }
+        return (
+            <span className="origin">
+                <button type="button" className="link" title={"Open " + url} onClick={this.onOrigin.bind(this)} onAuxClick={this.onOrigin.bind(this)}><i className="bi bi-link-45deg"></i>{host}</button>
+            </span>
+        );
+    }
+
     onEditing(editing) {
         this.props.library.current.editing = editing;
     }
@@ -286,7 +326,14 @@ export class MediaContainer extends Component {
                             <span className="select" role="checkbox" aria-checked={selected} aria-label="Select" title={selected ? "Deselect" : "Select, hold Shift to select a range"} onClick={this.onSelect.bind(this)}>
                                 <i className={cx("bi", selected ? "bi-check-circle-fill" : "bi-circle")}></i>
                             </span>
+                            <span className="spacer"></span>
                             <Flag name="favorite" tooltip={(favorite ? "Unflag" : "Flag") + " Favorite"} value={favorite} set="bi-star-fill" unset="bi-star" onChange={this.onToggleFavorite.bind(this)} />
+                            {
+                                (source.type !== "Folder") ?
+                                <button type="button" className={cx("details", { "open": this.props.detailed })} aria-label={this.props.detailed ? "Hide the details" : "Show the details"} aria-pressed={this.props.detailed ?? false} title={this.props.detailed ? "Hide the details" : "Details"} onClick={this.onDetails.bind(this)}>
+                                    <i className={cx("bi", this.props.detailed ? "bi-info-circle-fill" : "bi-info-circle")}></i>
+                                </button> : <></>
+                            }
                         </div>
                     </div>
                 </OverlayTrigger>
@@ -297,6 +344,7 @@ export class MediaContainer extends Component {
                         {(source.size) ? <span>{size(source.size)}</span> : <></>}
                         {(source.width && source.height) ? <span>{`${source.width} × ${source.height}`}</span> : <></>}
                         {(media && (source.views > 0)) ? <span>{source.views + ((source.views === 1) ? " view" : " views")}</span> : <></>}
+                        {this.origin(source)}
                     </div>
                     <EditableText name="Description" className="description text-overflow-ellipsis" row={1} value={source.description} onEditing={this.onEditing.bind(this)} onChange={this.redescribe.bind(this)} />
                 </div>
