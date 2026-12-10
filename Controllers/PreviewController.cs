@@ -171,15 +171,43 @@ namespace Arcadeia.Controllers
       // GET: /api/preview/video/{id}/subtitles/{index}.vtt
       [HttpGet]
       [Route("video/{id}/subtitles/{index}.vtt")]
-      public IActionResult EmbeddedSubtitle(string id, int index)
+      public async Task<IActionResult> EmbeddedSubtitle(string id, int index)
       {
-         using VideoFile videoFile = new(_logger, _services, _settings, _thumbnailsDatabase, _mediaLibrary, id: id);
+         string? path = VideoPath(id);
 
-         string? subtitle = videoFile.GenerateEmbeddedSubtitle(index);
+         if (path == null) return NotFound();
 
-         if (string.IsNullOrEmpty(subtitle)) return NotFound();
+         var ffmpeg = _settings.CurrentValue.FFmpeg;
+         string folder = ffmpeg.Path ?? "";
 
-         return Content(subtitle, "text/vtt", Encoding.UTF8);
+         byte[]? subtitle = await VideoFile.ReadEmbeddedSubtitleAsync(
+            path, index,
+            System.IO.Path.Combine(folder, $"ffmpeg{Platform.Extension.Executable}"),
+            System.IO.Path.Combine(folder, $"ffprobe{Platform.Extension.Executable}"),
+            ffmpeg.TimeoutMilliseconds, _logger, HttpContext.RequestAborted);
+
+         if (subtitle is null || subtitle.Length == 0) return NotFound();
+
+         return File(subtitle, "text/vtt; charset=utf-8");
+      }
+
+      // GET: /api/preview/video/{id}/subtitles/embedded.json
+      /// <summary>
+      /// The subtitles in a video the player can show, as the video has them now, with the titles
+      /// that tell two of a language apart, which aren't kept of the scan.
+      /// </summary>
+      [HttpGet]
+      [Route("video/{id}/subtitles/embedded.json")]
+      [Produces("application/json")]
+      public ActionResult<List<Models.SubtitleTrack>> EmbeddedSubtitles(string id)
+      {
+         string? path = VideoPath(id);
+
+         if (path == null) return NotFound();
+
+         var ffmpeg = _settings.CurrentValue.FFmpeg;
+
+         return VideoFile.ProbeSubtitleTracks(path, System.IO.Path.Combine(ffmpeg.Path ?? "", $"ffprobe{Platform.Extension.Executable}"), ffmpeg.TimeoutMilliseconds, _logger);
       }
 
       /// <summary>

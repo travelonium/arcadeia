@@ -640,49 +640,87 @@ namespace Arcadeia
 
          string executable = System.IO.Path.Combine(Settings.CurrentValue.FFmpeg.Path ?? "", $"ffprobe{Platform.Extension.Executable}");
 
+         return [.. ProbeSubtitleTracks(FullPath, executable, Settings.CurrentValue.FFmpeg.TimeoutMilliseconds, Logger).Select(track => new EmbeddedSubtitle(track.Index, track.Language, track.Codec))];
+      }
+
+      /// <summary>
+      /// Probes a video for the subtitle streams in it the player can show, as it is now rather
+      /// than as it was when it was scanned, with the titles that tell two of a language apart.
+      /// </summary>
+      public static List<Models.SubtitleTrack> ProbeSubtitleTracks(string path, string executable, int timeout, ILogger? logger = null)
+      {
          string[] arguments =
          [
             "-v quiet",
             "-print_format json",
             "-show_streams",
             "-select_streams s",
-            $"\"{FullPath}\"",
+            $"\"{path}\"",
          ];
 
-         byte[]? output = FFmpeg(executable, arguments, Settings.CurrentValue.FFmpeg.TimeoutMilliseconds, true, Logger);
+         byte[]? output = FFmpeg(executable, arguments, timeout, true, logger);
 
          if (output is null || output.Length == 0) return [];
 
          try
          {
-            var result = JsonDocument.Parse(output).RootElement;
-            var subtitles = new List<EmbeddedSubtitle>();
-
-            if (result.TryGetProperty("streams", out var streamsElement))
-            {
-               foreach (var stream in streamsElement.EnumerateArray())
-               {
-                  int index = stream.GetProperty("index").GetInt32();
-                  string codec = stream.TryGetProperty("codec_name", out var codecElement) ? codecElement.GetString() ?? "" : "";
-
-                  if (UnsupportedSubtitleCodecs.Contains(codec)) continue;
-
-                  string? language = stream.TryGetProperty("tags", out var tagsElement) &&
-                                      tagsElement.TryGetProperty("language", out var languageElement)
-                                      ? languageElement.GetString() : null;
-
-                  subtitles.Add(new EmbeddedSubtitle(index, language, codec));
-               }
-            }
-
-            return subtitles;
+            return ParseSubtitleTracks(output);
          }
          catch (Exception e)
          {
-            Logger.LogDebug("Failed To Probe Embedded Subtitles For: {}, Because: {}", FullPath, e.Message);
+            logger?.LogDebug("Failed To Probe Embedded Subtitles For: {}, Because: {}", path, e.Message);
 
             return [];
          }
+      }
+
+      /// <summary>
+      /// The subtitle streams the player can show of what ffprobe tells of the subtitle streams
+      /// of a video, without those that are pictures rather than text.
+      /// </summary>
+      internal static List<Models.SubtitleTrack> ParseSubtitleTracks(byte[] json)
+      {
+         var subtitles = new List<Models.SubtitleTrack>();
+
+         using JsonDocument document = JsonDocument.Parse(json);
+
+         if (!document.RootElement.TryGetProperty("streams", out var streamsElement)) return subtitles;
+
+         foreach (var stream in streamsElement.EnumerateArray())
+         {
+            int index = stream.GetProperty("index").GetInt32();
+            string codec = stream.TryGetProperty("codec_name", out var codecElement) ? codecElement.GetString() ?? "" : "";
+
+            if (UnsupportedSubtitleCodecs.Contains(codec)) continue;
+
+            string? Tag(string name)
+            {
+               if (!stream.TryGetProperty("tags", out var tagsElement) || tagsElement.ValueKind != JsonValueKind.Object) return null;
+
+               foreach (var tag in tagsElement.EnumerateObject())
+               {
+                  // Matroska writes its tags in lowercase, MP4 and others as they please
+                  if (string.Equals(tag.Name, name, StringComparison.OrdinalIgnoreCase) && tag.Value.ValueKind == JsonValueKind.String) return tag.Value.GetString();
+               }
+
+               return null;
+            }
+
+            bool Flag(string name)
+            {
+               return stream.TryGetProperty("disposition", out var dispositionElement) &&
+                      dispositionElement.ValueKind == JsonValueKind.Object &&
+                      dispositionElement.TryGetProperty(name, out var flagElement) &&
+                      flagElement.ValueKind == JsonValueKind.Number &&
+                      flagElement.GetInt32() != 0;
+            }
+
+            string? title = Tag("title")?.Trim();
+
+            subtitles.Add(new Models.SubtitleTrack(index, Tag("language"), string.IsNullOrEmpty(title) ? null : title, codec, Flag("default"), Flag("forced")));
+         }
+
+         return subtitles;
       }
 
       /// <summary>
@@ -709,6 +747,309 @@ namespace Arcadeia
          byte[]? output = FFmpeg(executable, arguments, Settings.CurrentValue.FFmpeg.TimeoutMilliseconds, true, Logger);
 
          return (output is not null && output.Length > 0) ? Encoding.UTF8.GetString(output) : null;
+      }
+
+      /// <summary>
+      /// The slowest a video is taken to be read at when its subtitles are extracted, which a
+      /// disk of a network or one busy with a scan may come down to.
+      /// </summary>
+      private const long SubtitleBytesPerSecond = 20_000_000;
+
+      /// <summary>
+      /// How long extracting the subtitles of a video may take in milliseconds. All of the video
+      /// is read for them, so a large one is given longer than the configured timeout, which
+      /// applies when it's the longer of the two.
+      /// </summary>
+      /// <param name="bytes">The size of the video.</param>
+      /// <param name="configured">The configured timeout in milliseconds.</param>
+      internal static int SubtitleTimeout(long bytes, int configured)
+      {
+         long scaled = (bytes <= 0) ? 0 : (bytes / SubtitleBytesPerSecond + 1) * 1000;
+
+         return (int)Math.Min(int.MaxValue, Math.Max(configured, scaled));
+      }
+
+      /// <summary>
+      /// The subtitles extracted of the videos played lately, the least lately used of which are
+      /// dropped once they're more than the bytes it's of.
+      /// </summary>
+      internal sealed class SubtitleCache(long capacity)
+      {
+         private readonly object _lock = new();
+         private readonly Dictionary<string, LinkedListNode<(string Key, byte[] Subtitle)>> _nodes = [];
+         private readonly LinkedList<(string Key, byte[] Subtitle)> _used = new();
+
+         private long _bytes;
+
+         public long Bytes
+         {
+            get
+            {
+               lock (_lock) return _bytes;
+            }
+         }
+
+         public int Count
+         {
+            get
+            {
+               lock (_lock) return _nodes.Count;
+            }
+         }
+
+         public bool TryGet(string key, out byte[] subtitle)
+         {
+            lock (_lock)
+            {
+               if (_nodes.TryGetValue(key, out var node))
+               {
+                  _used.Remove(node);
+                  _used.AddFirst(node);
+                  subtitle = node.Value.Subtitle;
+
+                  return true;
+               }
+            }
+
+            subtitle = [];
+
+            return false;
+         }
+
+         public void Set(string key, byte[] subtitle)
+         {
+            lock (_lock)
+            {
+               if (_nodes.Remove(key, out var existing))
+               {
+                  _used.Remove(existing);
+                  _bytes -= existing.Value.Subtitle.Length;
+               }
+
+               // One that would leave room for no other isn't worth dropping all the others for
+               if (subtitle.Length > capacity) return;
+
+               _nodes[key] = _used.AddFirst((key, subtitle));
+               _bytes += subtitle.Length;
+
+               while (_bytes > capacity && _used.Last is { } last)
+               {
+                  _used.RemoveLast();
+                  _nodes.Remove(last.Value.Key);
+                  _bytes -= last.Value.Subtitle.Length;
+               }
+            }
+         }
+      }
+
+      /// <summary>
+      /// The subtitles of the videos played lately, of 64 MB at most, which is those of a dozen
+      /// films with dozens of languages each.
+      /// </summary>
+      private static readonly SubtitleCache ExtractedSubtitles = new(64 * 1024 * 1024);
+
+      /// <summary>
+      /// The videos whose subtitles are being extracted now, so that two players of a video, or
+      /// two picks in one, don't each have all of it read at once.
+      /// </summary>
+      private static readonly Dictionary<string, (SemaphoreSlim Gate, int Waiting)> SubtitleGates = [];
+
+      /// <summary>
+      /// The arguments ffmpeg extracts subtitle streams of a video to WebVTT with in one read of
+      /// it: one of them to its output, and the others each to a file of its index in a folder.
+      /// </summary>
+      /// <param name="path">The full path of the video.</param>
+      /// <param name="index">The index of the stream written to the output.</param>
+      /// <param name="others">The indexes of the streams written to files, if any.</param>
+      /// <param name="folder">The folder the files are written to.</param>
+      internal static string[] BuildSubtitleArguments(string path, int index, IEnumerable<int> others, string folder)
+      {
+         List<string> arguments = ["-y", $"-i \"{path}\""];
+
+         foreach (int other in others.Where(other => other != index).Distinct())
+         {
+            string file = System.IO.Path.Combine(folder, string.Create(CultureInfo.InvariantCulture, $"{other}.vtt"));
+
+            arguments.Add(string.Create(CultureInfo.InvariantCulture, $"-map 0:{other} -c:s webvtt -f webvtt \"{file}\""));
+         }
+
+         arguments.Add(string.Create(CultureInfo.InvariantCulture, $"-map 0:{index} -c:s webvtt -f webvtt -"));
+
+         return [.. arguments];
+      }
+
+      /// <summary>
+      /// Extracts a subtitle stream of a video to WebVTT and, in the same read of the video, the
+      /// other ones too, as picking another is the likeliest thing to follow. One of them that
+      /// can't be converted fails them all, so the one asked for is then extracted alone, unless
+      /// the time ran out, which it would again.
+      /// </summary>
+      /// <param name="path">The full path of the video.</param>
+      /// <param name="index">The index of the stream asked for.</param>
+      /// <param name="indexes">The indexes of all the subtitle streams of the video.</param>
+      /// <param name="timeout">How long a read of the video may take in milliseconds.</param>
+      /// <param name="run">Runs ffmpeg with the arguments, returning its output, or nothing if it failed.</param>
+      /// <returns>The subtitles extracted by their index, without the one asked for if it failed.</returns>
+      internal static Dictionary<int, byte[]> ExtractSubtitles(string path, int index, IReadOnlyCollection<int> indexes, int timeout, Func<string[], byte[]?> run)
+      {
+         Dictionary<int, byte[]> subtitles = [];
+         int[] others = [.. indexes.Where(other => other != index).Distinct()];
+
+         if (others.Length > 0)
+         {
+            string folder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "arcadeia-subtitles-" + Guid.NewGuid().ToString("N"));
+            Stopwatch stopwatch = Stopwatch.StartNew();
+
+            try
+            {
+               Directory.CreateDirectory(folder);
+
+               byte[]? output = run(BuildSubtitleArguments(path, index, others, folder));
+
+               // What's left of a read that failed or was stopped looks whole and isn't
+               if (output is { Length: > 0 })
+               {
+                  subtitles[index] = output;
+
+                  foreach (int other in others)
+                  {
+                     string file = System.IO.Path.Combine(folder, string.Create(CultureInfo.InvariantCulture, $"{other}.vtt"));
+
+                     if (!File.Exists(file)) continue;
+
+                     byte[] subtitle = File.ReadAllBytes(file);
+
+                     if (subtitle.Length > 0) subtitles[other] = subtitle;
+                  }
+
+                  return subtitles;
+               }
+            }
+            catch (IOException)
+            {
+               // No room or no leave to write to the temporary folder: extract the one alone
+               subtitles.Clear();
+            }
+            catch (UnauthorizedAccessException)
+            {
+               subtitles.Clear();
+            }
+            finally
+            {
+               try
+               {
+                  if (Directory.Exists(folder)) Directory.Delete(folder, true);
+               }
+               catch
+               {
+                  // Left for the system to clean up
+               }
+            }
+
+            if (stopwatch.ElapsedMilliseconds >= timeout) return subtitles;
+         }
+
+         byte[]? alone = run(BuildSubtitleArguments(path, index, [], ""));
+
+         if (alone is { Length: > 0 }) subtitles[index] = alone;
+
+         return subtitles;
+      }
+
+      /// <summary>
+      /// A subtitle stream of a video in WebVTT for the player, or nothing when it has no such
+      /// stream or it can't be extracted. The first one asked for has all of the video read, for
+      /// as long as a video of its size takes, and the others extracted along with it; they're
+      /// then kept, so that another language shows at once. The read goes on when the request is
+      /// given up, for the next request to find it done rather than start it again. A request
+      /// waiting for the read of another holds no thread meanwhile: a player that asks for all
+      /// the subtitles of a video at once would else leave none for the read itself.
+      /// </summary>
+      /// <param name="path">The full path of the video.</param>
+      /// <param name="index">The index of the stream among all the streams of the video.</param>
+      /// <param name="ffmpeg">The ffmpeg executable.</param>
+      /// <param name="ffprobe">The ffprobe executable.</param>
+      /// <param name="configured">The configured timeout in milliseconds.</param>
+      /// <param name="cancellationToken">Cancels waiting for another read of the video to end.</param>
+      public static Task<byte[]?> ReadEmbeddedSubtitleAsync(string path, int index, string ffmpeg, string ffprobe, int configured, ILogger? logger = null, CancellationToken cancellationToken = default)
+      {
+         return ReadEmbeddedSubtitleAsync(
+            path, index, configured, ExtractedSubtitles,
+            () => ProbeSubtitleTracks(path, ffprobe, configured, logger),
+            (arguments, timeout) => FFmpeg(ffmpeg, arguments, timeout, true, logger),
+            cancellationToken);
+      }
+
+      /// <summary>
+      /// As above, of the subtitles kept in the cache, with the video probed and ffmpeg run by
+      /// what's given, which is ffprobe and ffmpeg unless it's a test.
+      /// </summary>
+      /// <param name="probe">Probes the video for its subtitle streams.</param>
+      /// <param name="run">Runs ffmpeg with the arguments and the timeout in milliseconds, returning its output, or nothing if it failed.</param>
+      internal static async Task<byte[]?> ReadEmbeddedSubtitleAsync(string path, int index, int configured, SubtitleCache cache, Func<List<Models.SubtitleTrack>> probe, Func<string[], int, byte[]?> run, CancellationToken cancellationToken = default)
+      {
+         FileInfo file = new(path);
+
+         if (!file.Exists) return null;
+
+         string video = string.Create(CultureInfo.InvariantCulture, $"{path}|{file.Length}|{file.LastWriteTimeUtc.Ticks}");
+
+         string Key(int stream) => string.Create(CultureInfo.InvariantCulture, $"{video}|{stream}");
+
+         if (cache.TryGet(Key(index), out byte[] kept)) return kept;
+
+         SemaphoreSlim gate;
+
+         lock (SubtitleGates)
+         {
+            SubtitleGates.TryGetValue(video, out var entry);
+            gate = entry.Gate ?? new SemaphoreSlim(1, 1);
+            SubtitleGates[video] = (gate, entry.Waiting + 1);
+         }
+
+         bool entered = false;
+
+         try
+         {
+            await gate.WaitAsync(cancellationToken);
+            entered = true;
+
+            // Extracted by the read waited for
+            if (cache.TryGet(Key(index), out kept)) return kept;
+
+            List<Models.SubtitleTrack> tracks = probe();
+
+            // Not one of its subtitles, as far as can be told
+            if (tracks.Count > 0 && !tracks.Any(track => track.Index == index)) return null;
+
+            int timeout = SubtitleTimeout(file.Length, configured);
+
+            // Not stopped when the request is: see above
+            var subtitles = ExtractSubtitles(path, index, [.. tracks.Select(track => track.Index)], timeout, arguments => run(arguments, timeout));
+
+            foreach (var subtitle in subtitles)
+            {
+               cache.Set(Key(subtitle.Key), subtitle.Value);
+            }
+
+            return subtitles.GetValueOrDefault(index);
+         }
+         catch (OperationCanceledException)
+         {
+            return null;
+         }
+         finally
+         {
+            if (entered) gate.Release();
+
+            lock (SubtitleGates)
+            {
+               var entry = SubtitleGates[video];
+
+               if (entry.Waiting <= 1) SubtitleGates.Remove(video);
+               else SubtitleGates[video] = (entry.Gate, entry.Waiting - 1);
+            }
+         }
       }
 
       private static string PlainTextFromVtt(string vtt)

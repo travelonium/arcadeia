@@ -145,6 +145,12 @@ namespace Arcadeia.Models
       public string? File { get; set; }
    }
 
+   /// <summary>
+   /// A subtitle stream in a video the player can show, by the index ffprobe gives it among all
+   /// the streams of the video, which is the one it's extracted by.
+   /// </summary>
+   public sealed record SubtitleTrack(int Index, string? Language, string? Title, string Codec, bool Default, bool Forced);
+
    public class Chapter
    {
       public double Start { get; set; }

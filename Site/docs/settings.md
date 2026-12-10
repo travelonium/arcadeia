@@ -240,6 +240,8 @@ A missing model file is downloaded on demand from the whisper.cpp model reposito
 
 Arcadeia detects supported embedded text subtitle streams and converts them to WebVTT for the browser. Image-based DVD and Blu-ray subtitle formats are not supported by this conversion.
 
+A subtitle is loaded when it is picked, not when the video opens. The first pick reads the whole video once and converts all of its text subtitles in that read, so the first one can take a while for a large video on slow storage; the others then show at once. Converted subtitles are kept in memory, up to 64 MB, until the application restarts or the video changes. The read is allowed 1 second for each 20 MB of the video, or `FFmpeg.TimeoutMilliseconds` if that is longer, and it carries on if the browser gives up waiting, so picking the subtitle again finds it ready.
+
 `Scanner.ForceDetectMissingSubtitles` checks older indexed videos that have not been checked yet. Speech transcription can provide captions for videos without embedded subtitle streams.
 
 ## Thumbnails
@@ -287,7 +289,7 @@ At most half as many segments as the host has processor cores (at least one) are
 | FFmpeg setting | Default | Purpose |
 | --- | --- | --- |
 | `Path` | `null` | Directory containing `ffmpeg` and `ffprobe`; the process search path is used when unset. |
-| `TimeoutMilliseconds` | `30000` | Timeout for FFmpeg utility operations. Transcoding a playback segment may take longer: 4 seconds for each second of 1080p video, scaled up by the resolution above 1080p (40 seconds for a 10-second 1080p segment, 160 seconds for 4K), or this timeout if it is longer. |
+| `TimeoutMilliseconds` | `30000` | Timeout for FFmpeg utility operations. Transcoding a playback segment may take longer: 4 seconds for each second of 1080p video, scaled up by the resolution above 1080p (40 seconds for a 10-second 1080p segment, 160 seconds for 4K), or this timeout if it is longer. Converting the embedded subtitles of a video for the player may also take longer: 1 second for each 20 MB of the video (about 3 minutes for a 4 GB video), or this timeout if it is longer. |
 | `HardwareAcceleration` | `null` | Optional FFmpeg hardware acceleration method. |
 | `Encoder.Video`, `Encoder.Audio`, `Encoder.Subtitle` | `null` | Optional encoder overrides. |
 | `Decoder.Video`, `Decoder.Audio`, `Decoder.Subtitle` | `null` | Optional decoder overrides. |
