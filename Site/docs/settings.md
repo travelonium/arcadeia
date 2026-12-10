@@ -240,6 +240,8 @@ A missing model file is downloaded on demand from the whisper.cpp model reposito
 
 Arcadeia detects supported embedded text subtitle streams and converts them to WebVTT for the browser. Image-based DVD and Blu-ray subtitle formats are not supported by this conversion.
 
+The player lists each embedded subtitle by its language and, where the video gives one that says more, its title: for example **English [SDH]** or **Portuguese (Português)**. Two that would still read the same are numbered. The names are read from the video when it opens, so a video whose embedded subtitles were already detected shows them without a rescan.
+
 A subtitle is loaded when it is picked, not when the video opens. The first pick reads the whole video once and converts all of its text subtitles in that read, so the first one can take a while for a large video on slow storage; the others then show at once. Converted subtitles are kept in memory, up to 64 MB, until the application restarts or the video changes. The read is allowed 1 second for each 20 MB of the video, or `FFmpeg.TimeoutMilliseconds` if that is longer, and it carries on if the browser gives up waiting, so picking the subtitle again finds it ready.
 
 `Scanner.ForceDetectMissingSubtitles` checks older indexed videos that have not been checked yet. Speech transcription can provide captions for videos without embedded subtitle streams.

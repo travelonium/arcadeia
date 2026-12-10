@@ -231,18 +231,16 @@ export class VideoPlayer extends React.Component {
             } catch {
                 embedded = [];
             }
+            if (!Array.isArray(embedded)) embedded = [];
+            // what's asked for below is of this attaching alone: a later one drops what this
+            // one added and adds its own, so that no subtitle is ever there twice
+            const attaching = this.attaching = (this.attaching ?? 0) + 1;
+            const current = () => this.player && !this.player.isDisposed?.() && (this.attaching === attaching) && (this.props.sources[0] === source);
             if (embedded.length > 0) {
                 // the video has its own subtitle streams - use those instead of a
-                // whisper transcript, one track per embedded stream/language.
-                embedded.forEach((subtitle) => {
-                    this.player.addRemoteTextTrack({
-                        kind: "subtitles",
-                        src: window.location.origin + "/api/preview/video/" + source.id + "/subtitles/" + subtitle.Index + ".vtt",
-                        srclang: subtitle.Language || "und",
-                        label: subtitle.Language ? subtitle.Language.toUpperCase() : "Subtitles",
-                        default: false,
-                    }, false);
-                });
+                // whisper transcript, one track per embedded stream.
+                const indexed = embedded.map((subtitle) => ({ index: subtitle.Index, language: subtitle.Language }));
+                this.attachEmbedded(source, indexed, current).then(() => this.attachExternal(source, current));
             } else {
                 this.player.addRemoteTextTrack({
                     kind: "subtitles",
@@ -251,28 +249,93 @@ export class VideoPlayer extends React.Component {
                     label: "Transcript",
                     default: false,
                 }, false);
+                this.attachExternal(source, current);
             }
-            this.attachExternal(source);
         });
     }
-
     /**
-     * Add the subtitles of files of their own beside the video, which aren't known until they're
-     * asked for, after the ones in it or its transcript.
+     * The name of a language of the code a subtitle tells it by, such as eng, the code itself
+     * when it has no name, or nothing when it tells of none.
      */
-    attachExternal(source) {
-        fetch("/api/preview/video/" + source.id + "/subtitles.json")
+    static language(code) {
+        // und is what a stream of no language is given
+        if (!code || (code.toLowerCase() === 'und')) return null;
+        try {
+            const name = new Intl.DisplayNames(['en'], { type: 'language' }).of(code);
+            return (name && (name.toLowerCase() !== code.toLowerCase())) ? name : code.toUpperCase();
+        } catch {
+            return code.toUpperCase();
+        }
+    }
+    /**
+     * The names the subtitles are listed by in the menu, each of its own: the language, with the
+     * title the video gives it when that tells more, such as English [SDH] or Portuguese
+     * (Português), and a number where two would still be the same.
+     */
+    static subtitleLabels(subtitles, taken = []) {
+        const used = new Set(taken);
+        return subtitles.map((subtitle) => {
+            const language = VideoPlayer.language(subtitle.language);
+            const title = (typeof subtitle.title === 'string') ? subtitle.title.trim() : '';
+            let label = language ?? subtitle.file ?? 'Subtitles';
+            if (title) {
+                // a title that names the language already says all the language would: English
+                // [SDH] does, and Italiano, which only starts as Italian does, doesn't
+                const named = language && new RegExp(`(^|[^\\p{L}])${language.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}])`, 'iu').test(title);
+                label = (!language || named) ? title : `${language} (${title})`;
+            }
+            if (subtitle.forced && !/forced/i.test(label)) label = `${label} (Forced)`;
+            let unique = label;
+            for (let number = 2; used.has(unique); number++) unique = `${label} ${number}`;
+            used.add(unique);
+            return unique;
+        });
+    }
+    /**
+     * Adds the subtitles in the video, as the video has them now when that can be asked, for the
+     * titles that tell two of a language apart, and as it had them when it was scanned otherwise.
+     * A subtitle can't be given another name once it's added, so they're added when it's known.
+     */
+    attachEmbedded(source, indexed, current) {
+        const add = (subtitles) => {
+            if (!current()) return;
+            const labels = VideoPlayer.subtitleLabels(subtitles, this.subtitleLabels());
+            subtitles.forEach((subtitle, index) => {
+                this.player.addRemoteTextTrack({
+                    kind: "subtitles",
+                    src: window.location.origin + "/api/preview/video/" + source.id + "/subtitles/" + subtitle.index + ".vtt",
+                    srclang: subtitle.language || "und",
+                    label: labels[index],
+                    default: false,
+                }, false);
+            });
+        };
+        return fetch("/api/preview/video/" + source.id + "/subtitles/embedded.json")
+            .then((response) => response.ok ? response.json() : null)
+            .then((subtitles) => (Array.isArray(subtitles) ? subtitles.filter((subtitle) => Number.isInteger(subtitle?.index)) : []), () => [])
+            .then((subtitles) => add((subtitles.length > 0) ? subtitles : indexed));
+    }
+    /**
+     * The names of the subtitles the player has now.
+     */
+    subtitleLabels() {
+        const tracks = this.player?.remoteTextTracks?.();
+        return Array.from({ length: tracks?.length ?? 0 }, (_, index) => tracks[index]?.label).filter(Boolean);
+    }
+    attachExternal(source, current = () => this.player && !this.player.isDisposed?.() && (this.props.sources[0] === source)) {
+        return fetch("/api/preview/video/" + source.id + "/subtitles.json")
             .then((response) => response.ok ? response.json() : [])
             .then((subtitles) => {
                 // the source may have changed, or the player gone, while they were asked for
-                if (!this.player || this.player.isDisposed?.() || (this.props.sources[0] !== source)) return;
-                (Array.isArray(subtitles) ? subtitles : []).forEach((subtitle) => {
-                    const name = subtitle.title ?? (subtitle.language ? subtitle.language.toUpperCase() : subtitle.file);
+                if (!current()) return;
+                const beside = (Array.isArray(subtitles) ? subtitles : []).filter((subtitle) => subtitle?.file);
+                const labels = VideoPlayer.subtitleLabels(beside, this.subtitleLabels());
+                beside.forEach((subtitle, index) => {
                     this.player.addRemoteTextTrack({
                         kind: "subtitles",
                         src: window.location.origin + "/api/preview/video/" + source.id + "/subtitles/external/" + encodeURIComponent(subtitle.file),
                         srclang: subtitle.language || "und",
-                        label: subtitle.forced ? `${name} (Forced)` : name,
+                        label: labels[index],
                         default: false,
                     }, false);
                 });

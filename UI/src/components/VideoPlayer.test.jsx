@@ -26,9 +26,18 @@ import { VideoPlayer } from './VideoPlayer';
 // the subtitles beside each video, of none unless a test says otherwise
 let external = {};
 
+// the subtitles in each video as it has them now, which can't be asked unless a test says otherwise
+let embedded = {};
+
 beforeEach(() => {
     external = {};
+    embedded = {};
     globalThis.fetch = vi.fn((url) => {
+        const inside = url.match(/video\/([^/]+)\/subtitles\/embedded\.json$/)?.[1];
+        if (inside) {
+            if (embedded[inside] instanceof Error) return Promise.reject(embedded[inside]);
+            return Promise.resolve({ ok: inside in embedded, json: () => Promise.resolve(embedded[inside]) });
+        }
         const id = url.match(/video\/([^/]+)\/subtitles\.json$/)?.[1];
         return Promise.resolve({ ok: true, json: () => Promise.resolve(external[id] ?? []) });
     });
@@ -107,15 +116,184 @@ describe('VideoPlayer', () => {
         ]);
     });
 
-    it('moves the thumbnails and the subtitles along with the source', () => {
+    it('moves the thumbnails and the subtitles along with the source', async () => {
         const { instance, tracks, thumbnails } = makeInstance(video('a'));
         expect(tracks.map(track => track.src)).toEqual([window.location.origin + '/api/preview/video/a/subtitles.vtt']);
         switchTo(instance, video('b', { subtitles: JSON.stringify([{ Index: 2, Language: 'en' }, { Index: 3, Language: 'sv' }]) }));
         expect(thumbnails.src).toHaveBeenLastCalledWith(window.location.origin + '/api/thumbnails/b/sprite.vtt');
+        // the subtitles of the video before are gone at once, and its own come when they're known
+        expect(tracks).toEqual([]);
+        await settle();
         expect(tracks.map(track => track.src)).toEqual([
             window.location.origin + '/api/preview/video/b/subtitles/2.vtt',
             window.location.origin + '/api/preview/video/b/subtitles/3.vtt',
         ]);
+    });
+});
+
+// the subtitles of a film as ffprobe tells of them: forty of them, many of which share their
+// language with another, and two of which share their title too
+const film = [
+    [2, 'eng', 'English'],
+    [3, 'eng', 'English [SDH]'],
+    [4, 'ara', 'العربية'],
+    [5, 'por', 'Português'],
+    [6, 'por', 'Português [SDH]'],
+    [7, 'bul', 'Български'],
+    [8, 'hrv', 'Hrvatski'],
+    [9, 'ces', 'Čeština'],
+    [10, 'dan', 'Dansk'],
+    [11, 'nld', 'Nederlands'],
+    [12, 'spa', 'español de España'],
+    [13, 'fil', 'Filipino'],
+    [14, 'fin', 'Suomi'],
+    [15, 'fra', 'Français'],
+    [16, 'fra', 'Français [SDH]'],
+    [17, 'deu', 'Deutsch'],
+    [18, 'deu', 'Deutsch [SDH]'],
+    [19, 'ell', 'Ελληνικά'],
+    [20, 'heb', 'עברית'],
+    [21, 'hun', 'Magyar'],
+    [22, 'ind', 'Indonesia'],
+    [23, 'ita', 'Italiano'],
+    [24, 'ita', 'Italiano [SDH]'],
+    [25, 'jpn', '日本語'],
+    [26, 'kor', '한국어'],
+    [27, 'msa', 'Melayu'],
+    [28, 'nob', 'Norsk bokmål'],
+    [29, 'pol', 'Polski'],
+    [30, 'por', 'Português'],
+    [31, 'ron', 'Română'],
+    [32, 'rus', 'Русский'],
+    [33, 'zho', '简体中文'],
+    [34, 'spa', 'Español'],
+    [35, 'spa', 'Español [SDH]'],
+    [36, 'swe', 'Svenska'],
+    [37, 'tha', 'ไทย'],
+    [38, 'zho', '繁體中文'],
+    [39, 'tur', 'Türkçe'],
+    [40, 'ukr', 'Українська'],
+    [41, 'vie', 'Tiếng Việt'],
+].map(([index, language, title]) => ({ index, language, title, codec: 'subrip', default: index === 2, forced: false }));
+
+describe('the name of the language of a subtitle', () => {
+    it('is the name of the code it is told by', () => {
+        expect(['eng', 'en', 'por', 'nob', 'zho', 'fil'].map(VideoPlayer.language)).toEqual(['English', 'English', 'Portuguese', 'Norwegian Bokmål', 'Chinese', 'Filipino']);
+    });
+
+    it('is nothing when it tells of none', () => {
+        expect([undefined, null, '', 'und', 'UND'].map(VideoPlayer.language)).toEqual([null, null, null, null, null]);
+    });
+
+    it('is the code when that has no name', () => {
+        expect(['xx', 'not a language'].map(VideoPlayer.language)).toEqual(['XX', 'NOT A LANGUAGE']);
+    });
+});
+
+describe('the names of the subtitles in the menu', () => {
+    it('tell every one of those of a film from the others', () => {
+        const labels = VideoPlayer.subtitleLabels(film);
+        expect(new Set(labels).size).toBe(40);
+        expect(labels.slice(0, 5)).toEqual(['English', 'English [SDH]', 'Arabic (العربية)', 'Portuguese (Português)', 'Portuguese (Português [SDH])']);
+        // the same language and the same title as another
+        expect(labels[film.findIndex(track => track.index === 30)]).toBe('Portuguese (Português) 2');
+        // a title that only starts as its language does is still told the language of
+        expect(labels[film.findIndex(track => track.index === 23)]).toBe('Italian (Italiano)');
+        expect(labels[film.findIndex(track => track.index === 13)]).toBe('Filipino');
+        expect(labels[film.findIndex(track => track.index === 33)]).toBe('Chinese (简体中文)');
+        expect(labels[film.findIndex(track => track.index === 38)]).toBe('Chinese (繁體中文)');
+    });
+
+    it('are the language where there is no title, and the title where there is no language', () => {
+        expect(VideoPlayer.subtitleLabels([{ language: 'eng' }, { title: ' Commentary ' }, { language: 'und', title: 'Signs' }, { language: 'swe', title: '' }]))
+            .toEqual(['English', 'Commentary', 'Signs', 'Swedish']);
+    });
+
+    it('are numbered where two are the same', () => {
+        expect(VideoPlayer.subtitleLabels([{ language: 'eng' }, { language: 'eng' }, { language: 'eng' }, {}, {}]))
+            .toEqual(['English', 'English 2', 'English 3', 'Subtitles', 'Subtitles 2']);
+    });
+
+    it('are told from the ones there are already', () => {
+        expect(VideoPlayer.subtitleLabels([{ language: 'en', file: 'a.en.srt' }, { file: 'a.vtt' }], ['English', 'English 2', 'Transcript']))
+            .toEqual(['English 3', 'a.vtt']);
+    });
+
+    it('say which are forced, once', () => {
+        expect(VideoPlayer.subtitleLabels([{ language: 'eng', forced: true }, { language: 'eng', title: 'English (Forced)', forced: true }, { language: 'eng', title: 'Signs', forced: true }]))
+            .toEqual(['English (Forced)', 'English (Forced) 2', 'English (Signs) (Forced)']);
+    });
+
+    it('take a title with the marks of a pattern in it as it is', () => {
+        expect(VideoPlayer.subtitleLabels([{ language: 'eng', title: 'English (CC) [.*]' }, { language: 'eng', title: '(.*)' }]))
+            .toEqual(['English (CC) [.*]', 'English ((.*))']);
+    });
+});
+
+describe('the subtitles in a video', () => {
+    const scanned = JSON.stringify([{ Index: 2, Language: 'eng', Codec: 'subrip' }, { Index: 3, Language: 'eng', Codec: 'subrip' }]);
+    const src = (id, index) => window.location.origin + '/api/preview/video/' + id + '/subtitles/' + index + '.vtt';
+
+    it('are named by the titles the video has now', async () => {
+        embedded.a = film;
+        const { tracks } = makeInstance(video('a', { subtitles: scanned }));
+        await settle();
+        expect(globalThis.fetch).toHaveBeenCalledWith('/api/preview/video/a/subtitles/embedded.json');
+        expect(tracks.length).toBe(40);
+        expect(tracks.slice(0, 2).map(track => [track.src, track.srclang, track.label])).toEqual([
+            [src('a', 2), 'eng', 'English'],
+            [src('a', 3), 'eng', 'English [SDH]'],
+        ]);
+        expect(new Set(tracks.map(track => track.label)).size).toBe(40);
+        expect(tracks.every(track => track.default === false)).toBe(true);
+    });
+
+    it.each([
+        ['cannot be asked for', () => { embedded.a = new Error('offline'); }],
+        ['are not told', () => {}],
+        ['are told as none', () => { embedded.a = []; }],
+        ['are told as something else', () => { embedded.a = { error: 'no' }; }],
+    ])('are the ones it was scanned with when the ones it has now %s', async (_, arrange) => {
+        arrange();
+        const { tracks } = makeInstance(video('a', { subtitles: scanned }));
+        await settle();
+        expect(tracks.map(track => [track.src, track.srclang, track.label])).toEqual([
+            [src('a', 2), 'eng', 'English'],
+            [src('a', 3), 'eng', 'English 2'],
+        ]);
+    });
+
+    it('come before the ones beside it, which are told from them', async () => {
+        embedded.a = film.slice(0, 2);
+        external.a = [{ file: 'a.en.srt', language: 'en' }];
+        const { tracks } = makeInstance(video('a', { subtitles: scanned }));
+        await settle();
+        expect(tracks.map(track => track.label)).toEqual(['English', 'English [SDH]', 'English 2']);
+    });
+
+    it('are not added to the video switched to while they were asked for', async () => {
+        embedded.a = film;
+        const { instance, tracks } = makeInstance(video('a', { subtitles: scanned }));
+        switchTo(instance, video('b'));
+        await settle();
+        expect(tracks.map(track => track.src)).toEqual([window.location.origin + '/api/preview/video/b/subtitles.vtt']);
+    });
+
+    it('are added once when the video is attached again while they were asked for', async () => {
+        embedded.a = film.slice(0, 2);
+        external.a = [{ file: 'a.en.srt', language: 'en' }];
+        const { instance, tracks } = makeInstance(video('a', { subtitles: scanned }));
+        instance.attach();
+        await settle();
+        expect(tracks.map(track => track.label)).toEqual(['English', 'English [SDH]', 'English 2']);
+    });
+
+    it('are not added once the player is gone', async () => {
+        embedded.a = film;
+        const { instance, tracks } = makeInstance(video('a', { subtitles: scanned }));
+        instance.player = null;
+        await settle();
+        expect(tracks).toEqual([]);
     });
 });
 
@@ -132,8 +310,8 @@ describe('the subtitles beside a video', () => {
         expect(globalThis.fetch).toHaveBeenCalledWith('/api/preview/video/a/subtitles.json');
         expect(tracks.map(track => [track.src, track.srclang, track.label])).toEqual([
             [window.location.origin + '/api/preview/video/a/subtitles.vtt', 'en', 'Transcript'],
-            [window.location.origin + '/api/preview/video/a/subtitles/external/a.en.srt', 'en', 'EN'],
-            [window.location.origin + '/api/preview/video/a/subtitles/external/a%20sv%20forced.srt', 'sv', 'SV (Forced)'],
+            [window.location.origin + '/api/preview/video/a/subtitles/external/a.en.srt', 'en', 'English'],
+            [window.location.origin + '/api/preview/video/a/subtitles/external/a%20sv%20forced.srt', 'sv', 'Swedish (Forced)'],
             [window.location.origin + '/api/preview/video/a/subtitles/external/a.commentary.ass', 'und', 'commentary'],
             [window.location.origin + '/api/preview/video/a/subtitles/external/a.vtt', 'und', 'a.vtt'],
         ]);
