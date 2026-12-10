@@ -1901,6 +1901,12 @@ h1, h2, h3, h4, h5, h6 {
             border: 2px solid;
         }
 
+        // the names in the menus with a capital to each word, rather than all in lowercase as
+        // video.js has them: English [SDH] rather than english [sdh]
+        .vjs-menu li.vjs-menu-item {
+            text-transform: capitalize;
+        }
+
         // the cog of the qualities, with the quality playing beside it
         .vjs-quality-selector {
             width: auto;
