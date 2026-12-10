@@ -282,7 +282,7 @@ FFmpeg and FFprobe extract media properties, generate thumbnails and transcode v
 
 A video that browsers already decode is copied rather than transcoded in its original quality, which takes a fraction of a second for each segment. That holds for 8-bit 4:2:0 H.264 in an MKV or MP4 container, at up to 20 Mbit/s; AAC-LC audio is copied with it, and other audio is transcoded to AAC. Its segments start at its keyframes, the ones at or before each step of the segment duration, so they may be longer than the configured duration, and its lower qualities are cut at the same keyframes. The master playlist lists the copy in place of the quality of its size, without the qualities of a higher bitrate than it. A video that isn't copied, or whose keyframes can't be read from its index, is transcoded as before.
 
-At most half as many segments as the host has processor cores (at least one) are transcoded at once; further requests wait for a free slot. Copied segments don't wait for one. A segment that can't be generated is answered with an HTTP 500 error, and the reason is logged.
+At most half as many segments as the host has processor cores (at least one) are transcoded at once; further requests wait for a free slot. Copied segments don't wait for one. A segment the player no longer waits for, as after it seeks or its quality is changed, is no longer transcoded: FFmpeg is stopped at once, leaving the processor to the segment asked for next. A segment that can't be generated is answered with an HTTP 500 error, and the reason is logged.
 
 | FFmpeg setting | Default | Purpose |
 | --- | --- | --- |

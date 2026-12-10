@@ -247,8 +247,20 @@ namespace Arcadeia
          }
       }
 
-      public static byte[]? FFmpeg(string executable, string[] arguments, int timeout, bool output = false, ILogger? logger = null)
+      /// <summary>
+      /// Runs FFmpeg, or FFprobe, until it's done, its timeout is over or it's cancelled.
+      /// </summary>
+      /// <param name="executable">The executable to run.</param>
+      /// <param name="arguments">Its arguments, the empty ones of which are left out.</param>
+      /// <param name="timeout">The milliseconds it's given before it's stopped.</param>
+      /// <param name="output">Whether what it writes to its standard output is returned.</param>
+      /// <param name="logger">The logger, if any.</param>
+      /// <param name="cancellationToken">Stops it once cancelled, e.g. when the one who asked for its output went away.</param>
+      /// <returns>Its output if asked for, or null if not, or if it failed, timed out or was cancelled.</returns>
+      public static byte[]? FFmpeg(string executable, string[] arguments, int timeout, bool output = false, ILogger? logger = null, CancellationToken cancellationToken = default)
       {
+         if (cancellationToken.IsCancellationRequested) return null;
+
          using Process process = new()
          {
             StartInfo = new ProcessStartInfo
@@ -265,6 +277,20 @@ namespace Arcadeia
          logger?.LogTrace("{FileName} {Arguments}", process.StartInfo.FileName, process.StartInfo.Arguments);
 
          process.Start();
+
+         // Stopped at once when cancelled, rather than left running for nobody until it's done
+         using CancellationTokenRegistration cancellation = cancellationToken.Register(() =>
+         {
+            try
+            {
+               process.Kill(true);
+            }
+            catch
+            {
+               // It has exited already
+            }
+         });
+
          Task<string> errorTask = process.StandardError.ReadToEndAsync();
 
          // Standard output must be drained concurrently, not after WaitForExit(): once the child's
@@ -292,6 +318,12 @@ namespace Arcadeia
          {
             logger?.LogWarning("FFmpeg Execution Timeout: {FileName} {Arguments}", process.StartInfo.FileName, process.StartInfo.Arguments);
             process.Kill(true);
+            return null;
+         }
+
+         if (cancellationToken.IsCancellationRequested)
+         {
+            logger?.LogDebug("FFmpeg Execution Cancelled: {FileName} {Arguments}", process.StartInfo.FileName, process.StartInfo.Arguments);
             return null;
          }
 
@@ -1730,7 +1762,7 @@ namespace Arcadeia
       /// <param name="sequence">The sequence number to start from.</param>
       /// <param name="duration">The duration of each segment in seconds.</param>
       /// <param name="count">The number of segments to generate. If left 0, the rest of the video is generated as one.</param>
-      /// <param name="cancellationToken">Cancels waiting for a free transcoding slot, e.g. when the player went away.</param>
+      /// <param name="cancellationToken">Cancels waiting for a free transcoding slot and stops FFmpeg, e.g. when the player went away.</param>
       /// <returns>The generated segments in mpegts format, or null if they couldn't be generated.</returns>
       public byte[]? GenerateSegments(string quality, int sequence, int duration, int count = 0, CancellationToken cancellationToken = default)
       {
@@ -1758,7 +1790,7 @@ namespace Arcadeia
 
             try
             {
-               copy = FFmpeg(Executable, BuildSegmentArguments(path, quality, start, time, ffmpeg, Resolution, true, plan.CopyAudio, plan.Info?.AudioChannels), timeout, true, Logger);
+               copy = FFmpeg(Executable, BuildSegmentArguments(path, quality, start, time, ffmpeg, Resolution, true, plan.CopyAudio, plan.Info?.AudioChannels), timeout, true, Logger, cancellationToken);
             }
             catch (Exception e)
             {
@@ -1766,6 +1798,12 @@ namespace Arcadeia
             }
 
             if (copy is { Length: > 0 }) return copy;
+
+            if (cancellationToken.IsCancellationRequested)
+            {
+               Logger.LogDebug("Segment {} Of {} Not Generated, Because: The Request Was Cancelled", sequence, FullPath);
+               return null;
+            }
 
             Logger.LogWarning("Segment {} Of {} Could Not Be Copied, So It's Transcoded", sequence, FullPath);
          }
@@ -1826,7 +1864,7 @@ namespace Arcadeia
       /// <param name="arguments">The arguments of FFmpeg that transcode the segments.</param>
       /// <param name="sequence">The sequence number of the first segment, for the log.</param>
       /// <param name="seconds">The seconds of video to transcode, for the timeout.</param>
-      /// <param name="cancellationToken">Cancels waiting for a free transcoding slot, e.g. when the player went away.</param>
+      /// <param name="cancellationToken">Cancels waiting for a free transcoding slot and stops the transcode, e.g. when the player went away.</param>
       private byte[]? TranscodeSegments(string[] arguments, int sequence, double seconds, CancellationToken cancellationToken)
       {
          int timeout = SegmentTimeout(Settings.CurrentValue.FFmpeg.TimeoutMilliseconds, seconds, Resolution);
@@ -1843,7 +1881,13 @@ namespace Arcadeia
 
          try
          {
-            byte[]? output = FFmpeg(Executable, arguments, timeout, true, Logger);
+            byte[]? output = FFmpeg(Executable, arguments, timeout, true, Logger, cancellationToken);
+
+            if (cancellationToken.IsCancellationRequested)
+            {
+               Logger.LogDebug("Segment {} Of {} Not Generated, Because: The Request Was Cancelled", sequence, FullPath);
+               return null;
+            }
 
             if (output is null || output.Length == 0)
             {

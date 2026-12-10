@@ -18,6 +18,7 @@
  *
  */
 
+using System.Diagnostics;
 using System.Globalization;
 using Xunit;
 using Arcadeia.Configuration;
@@ -928,6 +929,47 @@ namespace Arcadeia.Tests
         public void Arguments_OfEvenSteps_OfAVideoOfAnUnknownDuration_AreThere()
         {
             Assert.NotNull(VideoFile.TranscodeArguments("/clip.mkv", VideoFile.SegmentPlan.None, null, new ResolutionType(), Settings(), "", 6, 10, 1));
+        }
+
+        // ── Cancelling ────────────────────────────────────────────────────────────
+
+        [Fact]
+        public void FFmpeg_CancelledBeforeItStarts_IsntRun()
+        {
+            using CancellationTokenSource cancellation = new();
+            cancellation.Cancel();
+
+            // An executable that isn't there throws when it's started
+            Assert.Null(VideoFile.FFmpeg("/no/such/executable", ["-version"], 1000, true, null, cancellation.Token));
+        }
+
+        [Fact]
+        public void FFmpeg_CancelledWhileItRuns_IsStoppedAtOnce()
+        {
+            // Any executable that runs long enough stands in for FFmpeg, which the CI hasn't
+            if (OperatingSystem.IsWindows()) return;
+
+            using CancellationTokenSource cancellation = new();
+            Stopwatch watch = Stopwatch.StartNew();
+            Task<byte[]?> run = Task.Run(() => VideoFile.FFmpeg("sleep", ["30"], 60000, true, null, cancellation.Token));
+
+            Assert.False(run.Wait(300));
+            cancellation.Cancel();
+
+            Assert.True(run.Wait(10000), "It ran on after it was cancelled");
+            Assert.Null(run.Result);
+            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10));
+        }
+
+        [Fact]
+        public void FFmpeg_NotCancelled_ReturnsItsOutput()
+        {
+            if (OperatingSystem.IsWindows()) return;
+
+            using CancellationTokenSource cancellation = new();
+            byte[]? output = VideoFile.FFmpeg("echo", ["segment"], 10000, true, null, cancellation.Token);
+
+            Assert.Equal("segment\n", System.Text.Encoding.UTF8.GetString(output!));
         }
     }
 }
