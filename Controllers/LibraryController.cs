@@ -616,6 +616,32 @@ namespace Arcadeia.Controllers
          }
       }
 
+      /// <summary>
+      /// Find a file of the library that was downloaded from a URL about to be downloaded, if there's
+      /// any, which spares downloading it only to find its content in the library already.
+      /// </summary>
+      /// <param name="url">The URL about to be downloaded.</param>
+      private Models.MediaContainer? FindExistingUrl(string url)
+      {
+         try
+         {
+            using IServiceScope scope = _services.CreateScope();
+            ISolrIndexService<Models.MediaContainer> solrIndexService = scope.ServiceProvider.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();
+
+            // The index may be behind the disk, so only a file that's still there stands in for the URL.
+            var candidates = solrIndexService.Get("url", url).Where(candidate => (candidate.FullPath != null) && System.IO.File.Exists(candidate.FullPath));
+
+            return FindExisting(candidates, string.Empty);
+         }
+         catch (Exception ex)
+         {
+            _logger.LogWarning("Failed To Look Up The URL: {}, Because: {}", url, ex.Message);
+            _logger.LogDebug("{}", ex.ToString());
+
+            return null;
+         }
+      }
+
       // GET: /api/library/upload
       /// <summary>
       /// Download a media file from a URL into the library.
@@ -624,7 +650,7 @@ namespace Arcadeia.Controllers
       /// <param name="path">The directory where the file shall be downloaded to.</param>
       /// <param name="overwrite">If true, the file shall be overwritten.</param>
       /// <param name="duplicate">If true, the file will be created with an index if one exists with the same name.</param>
-      /// <param name="skipExisting">If true, the file is removed again when its content turns out to be in the library already.</param>
+      /// <param name="skipExisting">If true, the URL isn't downloaded when a file of the library was downloaded from it already, and the file is removed again when its content turns out to be in the library already.</param>
       [HttpGet]
       [Route("upload")]
       public async Task Upload([FromQuery] String url, [FromQuery] string path, [FromQuery] bool overwrite = false, [FromQuery] bool duplicate = false, [FromQuery] bool skipExisting = false)
@@ -663,7 +689,40 @@ namespace Arcadeia.Controllers
 
          try
          {
-            string? fileName = await mediaFileDownloadService.GetMediaFileNameAsync(url);
+            // A URL a file of the library was downloaded from isn't downloaded again only to be found so.
+            Models.MediaContainer? downloaded = skipExisting ? FindExistingUrl(url) : null;
+
+            if (downloaded != null)
+            {
+               _logger.LogInformation("URL Skipped: {}, Already Downloaded As: {}", url, downloaded.FullPath);
+
+               string downloadedJson = JsonSerializer.Serialize(new { name = downloaded.Name, path = downloaded.Path, fullPath = downloaded.FullPath });
+               await WriteAsync(Response, $"Skipped: {downloadedJson}\n");
+
+               return;
+            }
+
+            DownloadService.MediaInfo? info = await mediaFileDownloadService.GetMediaInfoAsync(url);
+            string? fileName = info?.FileName;
+
+            // The same page under another address, such as a short link or one with a start time added,
+            // is only told apart by the address of the page the site gives it.
+            string? webpageUrl = info?.WebpageUrl;
+
+            if (skipExisting && !string.IsNullOrEmpty(webpageUrl) && (webpageUrl != url))
+            {
+               downloaded = FindExistingUrl(webpageUrl);
+
+               if (downloaded != null)
+               {
+                  _logger.LogInformation("URL Skipped: {}, Already Downloaded From: {}, As: {}", url, webpageUrl, downloaded.FullPath);
+
+                  string downloadedJson = JsonSerializer.Serialize(new { name = downloaded.Name, path = downloaded.Path, fullPath = downloaded.FullPath });
+                  await WriteAsync(Response, $"Skipped: {downloadedJson}\n");
+
+                  return;
+               }
+            }
 
             if (fileName != null)
             {
@@ -706,8 +765,9 @@ namespace Arcadeia.Controllers
                using MediaFile? mediaFile = _mediaLibrary.InsertMediaFile(file, processingProgress);
                if (mediaFile != null)
                {
-                  // Indexed along with the file when it's disposed of, as it's only known here.
-                  mediaFile.Url = url;
+                  // Indexed along with the file when it's disposed of, as it's only known here. The address of
+                  // the page is kept rather than the one given, for any other address of it to be found by.
+                  mediaFile.Url = string.IsNullOrEmpty(webpageUrl) ? url : webpageUrl;
                   string mediaFileJson = JsonSerializer.Serialize(mediaFile.Model);
                   await WriteAsync(Response, $"Result: {mediaFileJson}\n");
                }

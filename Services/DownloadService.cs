@@ -66,7 +66,29 @@ namespace Arcadeia.Services
          return _downloading.ContainsKey(path + url);
       }
 
-      public async Task<string?> GetMediaFileNameAsync(string url, string template = "%(title)s.%(ext)s")
+      /// <summary>
+      /// What's known of a URL before it's downloaded: the address of its page as the site has it,
+      /// which is the same for a short link or one with a start time or a tracking parameter added
+      /// as for the page itself, and the name of the file it's downloaded to.
+      /// </summary>
+      public record MediaInfo(string? WebpageUrl, string? FileName);
+
+      /// <summary>
+      /// Read what yt-dlp prints of a URL, the address of its page and the name of its file on a line
+      /// each. A URL of several, such as a playlist, has neither, as it isn't one file to name or to
+      /// find in the library.
+      /// </summary>
+      /// <param name="output">What yt-dlp has printed.</param>
+      public static MediaInfo ParseMediaInfo(string output)
+      {
+         string[] lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+         if (lines.Length != 2) return new MediaInfo(null, null);
+
+         return new MediaInfo(lines[0], lines[1]);
+      }
+
+      public async Task<MediaInfo?> GetMediaInfoAsync(string url, string template = "%(title)s.%(ext)s")
       {
          if (string.IsNullOrWhiteSpace(url)) throw new ArgumentException("URL cannot be null or empty.", nameof(url));
 
@@ -77,7 +99,7 @@ namespace Arcadeia.Services
          ProcessStartInfo processStartInfo = new()
          {
             FileName = executable,
-            Arguments = string.Join(" ", new[] { "--get-filename", $"-o \"{template}\"", options, $"\"{url}\"" }.Where(x => !string.IsNullOrEmpty(x))),
+            Arguments = string.Join(" ", new[] { "--print webpage_url", "--print filename", $"-o \"{template}\"", options, $"\"{url}\"" }.Where(x => !string.IsNullOrEmpty(x))),
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
@@ -96,14 +118,14 @@ namespace Arcadeia.Services
 
          if (process.ExitCode != 0)
          {
-            _logger.LogError("Failed To Determine File Name For: {}, Exit Code: {}", url, process.ExitCode);
+            _logger.LogError("Failed To Look Up: {}, Exit Code: {}", url, process.ExitCode);
 
             if (!string.IsNullOrEmpty(error)) _logger.LogDebug("{}", error);
 
             return null;
          }
 
-         return output.Trim();
+         return ParseMediaInfo(output);
       }
 
       public async Task<string?> DownloadMediaFileAsync(string url, string path, IProgress<string>? progress = null, string template = "%(title)s.%(ext)s", bool overwrite = false)

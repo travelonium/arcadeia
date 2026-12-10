@@ -24,6 +24,6 @@ namespace Arcadeia.Services
    {
       bool Downloading(string url, string path);
       Task<string?> DownloadMediaFileAsync(string url, string path, IProgress<string>? progress = null, string template = "%(title)s.%(ext)s", bool overwrite = false);
-      Task<string?> GetMediaFileNameAsync(string url, string template = "%(title)s.%(ext)s");
+      Task<DownloadService.MediaInfo?> GetMediaInfoAsync(string url, string template = "%(title)s.%(ext)s");
    }
 }

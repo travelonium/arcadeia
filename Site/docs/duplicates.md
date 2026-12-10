@@ -105,6 +105,8 @@ When you upload a file, Arcadeia checks whether a file with the same content is 
 - **Upload Anyway** uploads a skipped file regardless. It is available until you reload the page.
 - The **Skip what's already in the library** switch in the Uploads dialog turns the check off. It is on by default.
 
-The same applies to URLs you drop into the library. The content of a URL is only known once it has been downloaded, so the download still takes its time. The downloaded file is then removed again if the library already has it, and the URL is listed as skipped.
+The same applies to URLs you drop into the library. A URL of a page that a file in the library was downloaded from already is skipped without downloading it again. Other addresses of the same page count too, such as a short link or one with a start time or a tracking parameter added: Arcadeia asks the site for the page's own address first, which takes a few seconds but not the download.
+
+The content of any other URL is only known once it has been downloaded, so the download still takes its time. The downloaded file is then removed again if the library already has it, and the URL is listed as skipped.
 
 Only exact copies are skipped. A file that merely looks like one in the library, such as the same video in another quality, is still uploaded and shows up in the **Similar** view afterwards.
