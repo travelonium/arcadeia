@@ -70,11 +70,9 @@ export class VideoPlayer extends React.Component {
     }
 
     /**
-     * Have a quality picked by hand played at once. The selector only enables the quality picked and
-     * disables the others, which leaves the player playing what it has buffered of the one before,
-     * as long as half a minute, when the quality picked was enabled already, as it is in the
-     * automatic choice. The player's fast quality change drops what's buffered and loads the
-     * quality picked from where it's playing, as it does for a quality enabled anew.
+     * Have a quality picked in the cog played at once, whether one by hand or the player's own pick
+     * of them all. The selector only enables the quality picked and disables the others, which
+     * leaves the player playing what it has buffered of the one before, as long as half a minute.
      */
     switchQualityAtOnce() {
         const selector = this.player?.hlsQualitySelector;
@@ -82,10 +80,39 @@ export class VideoPlayer extends React.Component {
         const setQuality = selector.setQuality.bind(selector);
         selector.setQuality = (quality) => {
             setQuality(quality);
-            const vhs = this.player?.tech?.({ IWillNotUseThisInPlugins: true })?.vhs;
-            vhs?.playlistController_?.fastQualityChange_?.();
+            this.playQualityAtOnce();
         };
         selector.switchesAtOnce = true;
+    }
+
+    /**
+     * Drop what's buffered and load the quality the player picks now, of those enabled, from where
+     * it's playing. Its own fast quality change does so only for a quality whose playlist it has
+     * yet to load: of one it has already, it switches to it after what's buffered, and leaves the
+     * next change of quality, even one of the automatic choice, to drop what's buffered then.
+     */
+    playQualityAtOnce() {
+        const player = this.player;
+        const controller = player?.tech?.({ IWillNotUseThisInPlugins: true })?.vhs?.playlistController_;
+        const loader = controller?.mainPlaylistLoader_;
+        if ((typeof controller?.selectPlaylist !== 'function') || (typeof loader?.media !== 'function')) return;
+        // the player's own change comes a tenth of a second after the selector enabled a quality,
+        // to the last one it enabled. Asked for again, it's to the one the player picks, which is
+        // the one it's playing by then, so it does nothing
+        controller.fastQualityChange_?.();
+        if ((typeof controller.switchMedia_ !== 'function') || (typeof controller.runFastQualitySwitch_ !== 'function')) return;
+        const media = controller.selectPlaylist();
+        if (!media) return;
+        if (media === loader.media()) {
+            // it's loading that quality already, so nothing is dropped unless another is on screen yet
+            const size = media.attributes?.RESOLUTION;
+            if (!size || ((size.width === player.videoWidth?.()) && (size.height === player.videoHeight?.()))) return;
+        } else {
+            controller.switchMedia_(media, 'fast-quality');
+        }
+        // a playlist it has is switched to by now, and one it hasn't once it's loaded
+        if (loader.media() === media) controller.runFastQualitySwitch_();
+        else controller.waitingForFastQualityPlaylistReceived_ = true;
     }
 
     /**

@@ -303,43 +303,112 @@ describe('the sound', () => {
     });
 });
 
-describe('picking a quality by hand', () => {
-    function makeSelector() {
-        const fastQualityChange_ = vi.fn();
+describe('picking a quality in the cog', () => {
+    const playlist = (width, height) => ({ attributes: { RESOLUTION: { width, height } } });
+
+    // the HLS engine of the player: the playlist it's loading, the one it picks, and whether it
+    // has the one it's switched to already or has yet to load it
+    function makeSelector({ loading, picked, loaded = true, shown = [0, 0] } = {}) {
+        const loader = { current: loading, media: vi.fn(() => loader.current) };
+        const controller = {
+            mainPlaylistLoader_: loader,
+            selectPlaylist: vi.fn(() => picked),
+            fastQualityChange_: vi.fn(),
+            switchMedia_: vi.fn((media) => { if (loaded) loader.current = media; }),
+            runFastQualitySwitch_: vi.fn(),
+            waitingForFastQualityPlaylistReceived_: false,
+        };
         const selector = { setQuality: vi.fn() };
         const instance = new VideoPlayer({ sources: [video('a')], options: {} });
         instance.player = {
             hlsQualitySelector: selector,
-            tech: vi.fn(() => ({ vhs: { playlistController_: { fastQualityChange_ } } })),
+            tech: vi.fn(() => ({ vhs: { playlistController_: controller } })),
+            videoWidth: () => shown[0],
+            videoHeight: () => shown[1],
         };
-        return { instance, selector, fastQualityChange_ };
+        return { instance, selector, controller };
     }
 
-    it('plays the quality picked at once, after the selector has enabled it', () => {
-        const { instance, selector, fastQualityChange_ } = makeSelector();
+    it('plays a quality the player has the playlist of at once, after the selector has enabled it', () => {
+        const [low, high] = [playlist(1280, 720), playlist(1920, 1080)];
+        const { instance, selector, controller } = makeSelector({ loading: high, picked: low });
         const setQuality = selector.setQuality;
         instance.switchQualityAtOnce();
         selector.setQuality(720);
         expect(setQuality).toHaveBeenCalledWith(720);
-        expect(fastQualityChange_).toHaveBeenCalledTimes(1);
-        expect(setQuality.mock.invocationCallOrder[0]).toBeLessThan(fastQualityChange_.mock.invocationCallOrder[0]);
+        expect(controller.switchMedia_).toHaveBeenCalledWith(low, 'fast-quality');
+        expect(controller.runFastQualitySwitch_).toHaveBeenCalledTimes(1);
+        expect(controller.waitingForFastQualityPlaylistReceived_).toBe(false);
+        expect(setQuality.mock.invocationCallOrder[0]).toBeLessThan(controller.switchMedia_.mock.invocationCallOrder[0]);
+        expect(controller.switchMedia_.mock.invocationCallOrder[0]).toBeLessThan(controller.runFastQualitySwitch_.mock.invocationCallOrder[0]);
+    });
+
+    it('plays a quality the player has yet to load the playlist of once it has loaded it', () => {
+        const [low, high] = [playlist(1280, 720), playlist(3840, 2160)];
+        const { instance, selector, controller } = makeSelector({ loading: low, picked: high, loaded: false });
+        instance.switchQualityAtOnce();
+        selector.setQuality(2160);
+        expect(controller.switchMedia_).toHaveBeenCalledWith(high, 'fast-quality');
+        expect(controller.runFastQualitySwitch_).not.toHaveBeenCalled();
+        expect(controller.waitingForFastQualityPlaylistReceived_).toBe(true);
+    });
+
+    it('drops what is buffered of another quality when the one picked is being loaded already', () => {
+        const high = playlist(1920, 1080);
+        const { instance, selector, controller } = makeSelector({ loading: high, picked: high, shown: [1280, 720] });
+        instance.switchQualityAtOnce();
+        selector.setQuality(1080);
+        expect(controller.switchMedia_).not.toHaveBeenCalled();
+        expect(controller.runFastQualitySwitch_).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves the quality picked alone when it is the one on screen', () => {
+        const high = playlist(1920, 1080);
+        const { instance, selector, controller } = makeSelector({ loading: high, picked: high, shown: [1920, 1080] });
+        instance.switchQualityAtOnce();
+        selector.setQuality(1080);
+        selector.setQuality('auto');
+        expect(controller.switchMedia_).not.toHaveBeenCalled();
+        expect(controller.runFastQualitySwitch_).not.toHaveBeenCalled();
+        expect(controller.waitingForFastQualityPlaylistReceived_).toBe(false);
+    });
+
+    it("has the player's own late change be to the quality it picks, not the last one enabled", () => {
+        const [low, high] = [playlist(1280, 720), playlist(1920, 1080)];
+        const { instance, selector, controller } = makeSelector({ loading: low, picked: high });
+        instance.switchQualityAtOnce();
+        selector.setQuality('auto');
+        expect(controller.fastQualityChange_).toHaveBeenCalledWith();
+        expect(controller.runFastQualitySwitch_).toHaveBeenCalledTimes(1);
     });
 
     it('wraps the selector only once', () => {
-        const { instance, selector, fastQualityChange_ } = makeSelector();
+        const [low, high] = [playlist(1280, 720), playlist(1920, 1080)];
+        const { instance, selector, controller } = makeSelector({ loading: high, picked: low });
         instance.switchQualityAtOnce();
         instance.switchQualityAtOnce();
-        selector.setQuality('auto');
-        expect(fastQualityChange_).toHaveBeenCalledTimes(1);
+        selector.setQuality(720);
+        expect(controller.runFastQualitySwitch_).toHaveBeenCalledTimes(1);
     });
 
     it('leaves a player without the selector or the HLS engine alone', () => {
         const instance = new VideoPlayer({ sources: [video('a')], options: {} });
         instance.player = {};
         expect(() => instance.switchQualityAtOnce()).not.toThrow();
+        expect(() => instance.playQualityAtOnce()).not.toThrow();
         const { instance: other, selector } = makeSelector();
         other.player.tech = vi.fn(() => ({}));
         other.switchQualityAtOnce();
         expect(() => selector.setQuality(480)).not.toThrow();
+    });
+
+    it('leaves it to the player when its HLS engine is another than the one known', () => {
+        const [low, high] = [playlist(1280, 720), playlist(1920, 1080)];
+        const { instance, selector, controller } = makeSelector({ loading: high, picked: low });
+        delete controller.runFastQualitySwitch_;
+        instance.switchQualityAtOnce();
+        expect(() => selector.setQuality(720)).not.toThrow();
+        expect(controller.fastQualityChange_).toHaveBeenCalledTimes(1);
+        expect(controller.switchMedia_).not.toHaveBeenCalled();
     });
 });
