@@ -56,6 +56,10 @@ export class MediaViewer extends Component {
                     }
                 },
                 html5: {
+                    // load a subtitle once it's picked rather than every one of them when the video
+                    // opens: a video may have dozens, each of which the server reads the whole
+                    // video for and the browser stops to take in
+                    preloadTextTracks: false,
                     vhs: {
                         // pick the quality the server keeps up with, which is the copy of a video when
                         // it can be copied, rather than one no larger than the player
