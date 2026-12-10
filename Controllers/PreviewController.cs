@@ -124,10 +124,15 @@ namespace Arcadeia.Controllers
          return File(fileContents, contentType);
       }
 
-      // GET: /api/preview/video/{id}/{quality}.m3u8
+      // GET: /api/preview/video/{id}/{quality}.m3u8?start={seconds}
+      /// <summary>
+      /// A playlist of a video: the master one or that of a quality. The time the player starts at,
+      /// if given, is passed on from the master playlist to those of the qualities, which tell the
+      /// player to load the segments from it rather than from the first one.
+      /// </summary>
       [HttpGet]
       [Route("video/{id}/{quality}.m3u8")]
-      public IActionResult Stream(string id, string quality)
+      public IActionResult Stream(string id, string quality, [FromQuery] double? start = null)
       {
          using VideoFile videoFile = new(_logger, _services, _settings, _thumbnailsDatabase, _mediaLibrary, id: id);
 
@@ -143,9 +148,9 @@ namespace Arcadeia.Controllers
 
          return quality.ToLower() switch
          {
-            "master" => Content(videoFile.GeneratePlaylist(), "application/x-mpegURL", Encoding.UTF8),
-            "240p" or "240" or "360p" or "360" or "480p" or "480" or "720p" or "720" or "1080p" or "1080" or "4k" or "2160" or "2160p" => Content(videoFile.GeneratePlaylist(_settings.CurrentValue.Streaming.Segments.Duration, quality), "application/x-mpegURL", Encoding.UTF8),
-            _ => Content(videoFile.GeneratePlaylist(_settings.CurrentValue.Streaming.Segments.Duration), "application/x-mpegURL", Encoding.UTF8),
+            "master" => Content(videoFile.GeneratePlaylist(start), "application/x-mpegURL", Encoding.UTF8),
+            "240p" or "240" or "360p" or "360" or "480p" or "480" or "720p" or "720" or "1080p" or "1080" or "4k" or "2160" or "2160p" => Content(videoFile.GeneratePlaylist(_settings.CurrentValue.Streaming.Segments.Duration, quality, start), "application/x-mpegURL", Encoding.UTF8),
+            _ => Content(videoFile.GeneratePlaylist(_settings.CurrentValue.Streaming.Segments.Duration, "", start), "application/x-mpegURL", Encoding.UTF8),
          };
       }
 

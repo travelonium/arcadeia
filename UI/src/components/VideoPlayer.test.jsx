@@ -232,13 +232,59 @@ describe('the sound', () => {
             expect(instance.player.currentTime).toHaveBeenCalledWith(45);
         });
 
-        it('keeps the time through a reload of the video converted', () => {
+        it('keeps the time through a reload of the video converted, in its playlist rather than by seeking', () => {
             const { instance } = makeInstance(video('a'));
+            instance.player.tech = vi.fn(() => ({ vhs: {} }));
             start(instance, { id: 'a', time: 90 });
             instance.reload(true);
+            expect(instance.player.src.mock.calls[0][0]).toEqual(['/api/preview/video/a/master.m3u8?start=90']);
             instance.player.readyState.mockReturnValue(1);
             instance.onPlayerLoadedMetadata();
-            expect(instance.player.currentTime).toHaveBeenCalledWith(90);
+            expect(instance.player.currentTime).not.toHaveBeenCalled();
+        });
+
+        it('starts a video converted at the time in its playlist, rounded to the millisecond', () => {
+            const { instance } = makeInstance(video('a'));
+            const prevProps = instance.props;
+            instance.player.tech = vi.fn(() => ({ vhs: {} }));
+            instance.props = { ...prevProps, sources: [video('b', { name: 'b.mkv', extension: 'mkv' })], start: { id: 'b', time: 312.12345 } };
+            instance.componentDidUpdate(prevProps);
+            expect(instance.player.src.mock.calls[0][0]).toEqual(['/api/preview/video/b/master.m3u8?start=312.123']);
+            instance.player.readyState.mockReturnValue(1);
+            instance.onPlayerLoadedMetadata();
+            expect(instance.player.currentTime).not.toHaveBeenCalled();
+        });
+
+        it('still seeks a video converted that the browser plays HLS of on its own, as Safari does', () => {
+            const { instance } = makeInstance(video('a'));
+            const prevProps = instance.props;
+            instance.player.tech = vi.fn(() => ({}));
+            instance.props = { ...prevProps, sources: [video('b', { name: 'b.mkv', extension: 'mkv' })], start: { id: 'b', time: 312 } };
+            instance.componentDidUpdate(prevProps);
+            expect(instance.player.src.mock.calls[0][0]).toEqual(['/api/preview/video/b/master.m3u8?start=312']);
+            instance.player.readyState.mockReturnValue(1);
+            instance.onPlayerLoadedMetadata();
+            expect(instance.player.currentTime).toHaveBeenCalledWith(312);
+        });
+
+        it('starts a video converted at its start without a time, or with another video\'s', () => {
+            const { instance } = makeInstance(video('a'));
+            const prevProps = instance.props;
+            instance.props = { ...prevProps, sources: [video('b', { name: 'b.mkv', extension: 'mkv' })], start: { id: 'c', time: 30 } };
+            instance.componentDidUpdate(prevProps);
+            switchTo(instance, video('d', { name: 'd.mkv', extension: 'mkv' }));
+            expect(instance.player.src.mock.calls.map(([sources]) => sources[0])).toEqual([
+                '/api/preview/video/b/master.m3u8',
+                '/api/preview/video/d/master.m3u8',
+            ]);
+        });
+
+        it('still seeks a video converted that is playing already to a time it is given', () => {
+            const { instance } = makeInstance(video('a', { name: 'a.mkv', extension: 'mkv' }));
+            instance.player.readyState.mockReturnValue(4);
+            start(instance, { id: 'a', time: 75 });
+            expect(instance.player.currentTime).toHaveBeenCalledWith(75);
+            expect(instance.player.src).not.toHaveBeenCalled();
         });
 
         it('starts no other video at the time', () => {
@@ -254,5 +300,46 @@ describe('the sound', () => {
             expect(instance.player.currentTime).not.toHaveBeenCalled();
             expect(pending.player.currentTime).not.toHaveBeenCalled();
         });
+    });
+});
+
+describe('picking a quality by hand', () => {
+    function makeSelector() {
+        const fastQualityChange_ = vi.fn();
+        const selector = { setQuality: vi.fn() };
+        const instance = new VideoPlayer({ sources: [video('a')], options: {} });
+        instance.player = {
+            hlsQualitySelector: selector,
+            tech: vi.fn(() => ({ vhs: { playlistController_: { fastQualityChange_ } } })),
+        };
+        return { instance, selector, fastQualityChange_ };
+    }
+
+    it('plays the quality picked at once, after the selector has enabled it', () => {
+        const { instance, selector, fastQualityChange_ } = makeSelector();
+        const setQuality = selector.setQuality;
+        instance.switchQualityAtOnce();
+        selector.setQuality(720);
+        expect(setQuality).toHaveBeenCalledWith(720);
+        expect(fastQualityChange_).toHaveBeenCalledTimes(1);
+        expect(setQuality.mock.invocationCallOrder[0]).toBeLessThan(fastQualityChange_.mock.invocationCallOrder[0]);
+    });
+
+    it('wraps the selector only once', () => {
+        const { instance, selector, fastQualityChange_ } = makeSelector();
+        instance.switchQualityAtOnce();
+        instance.switchQualityAtOnce();
+        selector.setQuality('auto');
+        expect(fastQualityChange_).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves a player without the selector or the HLS engine alone', () => {
+        const instance = new VideoPlayer({ sources: [video('a')], options: {} });
+        instance.player = {};
+        expect(() => instance.switchQualityAtOnce()).not.toThrow();
+        const { instance: other, selector } = makeSelector();
+        other.player.tech = vi.fn(() => ({}));
+        other.switchQualityAtOnce();
+        expect(() => selector.setQuality(480)).not.toThrow();
     });
 });

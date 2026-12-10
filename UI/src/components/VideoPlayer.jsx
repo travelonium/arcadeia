@@ -60,11 +60,32 @@ export class VideoPlayer extends React.Component {
                         vjsIconClass: "vjs-icon-cog",
                         displayCurrentQuality: false,
                     });
+                    // the plugin is in place once the player is ready, as it puts it then
+                    this.player.ready(() => this.switchQualityAtOnce());
                 }
                 this.attach();
                 this.start(this.props.start);
             }
         }
+    }
+
+    /**
+     * Have a quality picked by hand played at once. The selector only enables the quality picked and
+     * disables the others, which leaves the player playing what it has buffered of the one before,
+     * as long as half a minute, when the quality picked was enabled already, as it is in the
+     * automatic choice. The player's fast quality change drops what's buffered and loads the
+     * quality picked from where it's playing, as it does for a quality enabled anew.
+     */
+    switchQualityAtOnce() {
+        const selector = this.player?.hlsQualitySelector;
+        if (typeof selector?.setQuality !== 'function' || selector.switchesAtOnce) return;
+        const setQuality = selector.setQuality.bind(selector);
+        selector.setQuality = (quality) => {
+            setQuality(quality);
+            const vhs = this.player?.tech?.({ IWillNotUseThisInPlugins: true })?.vhs;
+            vhs?.playlistController_?.fastQualityChange_?.();
+        };
+        selector.switchesAtOnce = true;
     }
 
     /**
@@ -88,6 +109,10 @@ export class VideoPlayer extends React.Component {
         // nothing can be sought before the metadata of the video is loaded
         if (this.player.readyState() < 1) return;
         this.pending = null;
+        // the playlist of a video converted starts the player's own HLS engine there itself, and
+        // seeking too would have the segment it starts at converted twice, but a browser playing
+        // HLS of its own, as Safari does, is sought as any other
+        if ((pending === this.started) && this.player.tech?.({ IWillNotUseThisInPlugins: true })?.vhs) return;
         this.player.currentTime(pending.time);
     }
 
@@ -245,7 +270,7 @@ export class VideoPlayer extends React.Component {
         // a maximum of two attempts are enough to give up
         if (this.attempt > 2) return null;
         return items.map((item) => {
-            if (force) return "/api/preview/video/" + item.id + "/master.m3u8";
+            if (force) return this.playlist(item);
             switch (item.extension) {
                 case "wmv":
                 case "flv":
@@ -254,11 +279,24 @@ export class VideoPlayer extends React.Component {
                 case "asf":
                 case "vob":
                 case "mkv":
-                    return "/api/preview/video/" + item.id + "/master.m3u8";
+                    return this.playlist(item);
                 default:
                     return "/api/preview/video/" + item.id + "/" + item.name;
             }
         });
+    }
+
+    /**
+     * The master playlist of a video converted, telling where it's to start at if not at its start,
+     * so the player loads the segments from there rather than the first one only to seek away from
+     * it, which would be converted for nothing.
+     */
+    playlist(item) {
+        const start = this.props.start;
+        const time = (start?.id === item.id) ? Number(start.time) : 0;
+        const query = (Number.isFinite(time) && (time > 0)) ? "?start=" + Math.round(time * 1000) / 1000 : "";
+        if (query) this.started = start;
+        return "/api/preview/video/" + item.id + "/master.m3u8" + query;
     }
 
     reload(force = false) {

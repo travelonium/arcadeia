@@ -211,9 +211,9 @@ namespace Arcadeia.Tests
         }
 
         [Theory]
-        [InlineData("240p", "-vf scale=-2:240 -b:v 700k -maxrate 700k -bufsize 1400k -b:a 128k")]
-        [InlineData("720", "-vf scale=-2:720 -b:v 4000k -maxrate 4000k -bufsize 8000k -b:a 128k")]
-        [InlineData("4K", "-vf scale=-2:2160 -b:v 18000k -maxrate 18000k -bufsize 36000k -b:a 128k")]
+        [InlineData("240p", "-vf scale=-2:240 -b:v 700k -maxrate 700k -bufsize 1400k")]
+        [InlineData("720", "-vf scale=-2:720 -b:v 4000k -maxrate 4000k -bufsize 8000k")]
+        [InlineData("4K", "-vf scale=-2:2160 -b:v 18000k -maxrate 18000k -bufsize 36000k")]
         public void Quality_ScalesBeforeTheOutput(string quality, string expected)
         {
             string[] arguments = Build(quality: quality);
@@ -466,7 +466,7 @@ namespace Arcadeia.Tests
               "streams": [
                 { "codec_type": "video", "codec_name": "mjpeg", "pix_fmt": "yuvj420p", "disposition": { "attached_pic": 1 } },
                 { "codec_type": "video", "codec_name": "h264", "profile": "High", "level": 41, "pix_fmt": "yuv420p", "disposition": { "attached_pic": 0 } },
-                { "codec_type": "audio", "codec_name": "aac", "profile": "LC", "channel_layout": "5.1", "disposition": { "attached_pic": 0 } },
+                { "codec_type": "audio", "codec_name": "aac", "profile": "LC", "channel_layout": "5.1", "channels": 6, "disposition": { "attached_pic": 0 } },
                 { "codec_type": "audio", "codec_name": "ac3", "disposition": { "attached_pic": 0 } }
               ],
               "format": { "format_name": "matroska,webm", "bit_rate": "2606999" }
@@ -481,7 +481,7 @@ namespace Arcadeia.Tests
         {
             VideoFile.StreamInfo? info = VideoFile.ParseStreamInfo(Probe, 600.0, 195584565);
 
-            Assert.Equal(new VideoFile.StreamInfo("matroska,webm", "h264", "yuv420p", "High", 41, "aac", "LC", 2606999, "5.1"), info);
+            Assert.Equal(new VideoFile.StreamInfo("matroska,webm", "h264", "yuv420p", "High", 41, "aac", "LC", 2606999, "5.1", 0, 6), info);
         }
 
         [Fact]
@@ -666,8 +666,8 @@ namespace Arcadeia.Tests
 
         // ── Copy ──────────────────────────────────────────────────────────────────
 
-        private static string[] Copy(double start = 9.599, double? time = 9.6, bool copyAudio = true, string quality = "", FFmpegSettings? settings = null) =>
-            VideoFile.BuildSegmentArguments(Path, quality, start, time, settings ?? Settings(), null, true, copyAudio);
+        private static string[] Copy(double start = 9.599, double? time = 9.6, bool copyAudio = true, string quality = "", FFmpegSettings? settings = null, int? channels = null) =>
+            VideoFile.BuildSegmentArguments(Path, quality, start, time, settings ?? Settings(), null, true, copyAudio, channels);
 
         [Fact]
         public void Copy_CopiesTheVideoAndAudioOfTheSegmentAlone()
@@ -771,6 +771,163 @@ namespace Arcadeia.Tests
             {
                 CultureInfo.CurrentCulture = culture;
             }
+        }
+
+        // ── Audio bitrate ─────────────────────────────────────────────────────────
+
+        [Theory]
+        [InlineData(6, null, 384)]
+        [InlineData(8, null, 384)]
+        [InlineData(2, null, 192)]
+        [InlineData(1, null, 96)]
+        [InlineData(null, null, 192)]
+        [InlineData(6, 1080, 384)]
+        [InlineData(6, 720, 384)]
+        [InlineData(6, 480, 128)]
+        [InlineData(1, 240, 96)]
+        public void AudioBitRate_IsOfTheChannels(int? channels, int? height, int expected)
+        {
+            Assert.Equal(expected, VideoFile.AudioBitRate(channels, height));
+        }
+
+        [Theory]
+        [InlineData("", 6, "-b:a 384k")]
+        [InlineData("1080", 6, "-b:a 384k")]
+        [InlineData("480", 6, "-b:a 128k")]
+        [InlineData("", 2, "-b:a 192k")]
+        [InlineData("", null, "-b:a 192k")]
+        public void TranscodedAudio_HasTheBitrateOfItsChannels(string quality, int? channels, string expected)
+        {
+            string[] arguments = VideoFile.BuildSegmentArguments(Path, quality, 3, 10, 1, 60.0, Settings(), null, channels);
+
+            Assert.Single(arguments, argument => argument.StartsWith("-b:a"));
+            Assert.Contains(expected, arguments);
+            Assert.True(Input(arguments) < IndexOf(arguments, expected));
+        }
+
+        [Fact]
+        public void Copy_TranscodesAudioAtTheBitrateOfItsChannels_AndCopiesItAsItIs()
+        {
+            Assert.Contains("-b:a 384k", Copy(copyAudio: false, channels: 6));
+            Assert.DoesNotContain(Copy(copyAudio: true, channels: 6), argument => argument.StartsWith("-b:a"));
+        }
+
+        // ── Start ─────────────────────────────────────────────────────────────────
+
+        [Theory]
+        [InlineData(123.4567, 600.0, 123.457)]
+        [InlineData(5.0, null, 5.0)]
+        [InlineData(0.0, 600.0, null)]
+        [InlineData(-3.0, 600.0, null)]
+        [InlineData(600.0, 600.0, null)]
+        [InlineData(double.NaN, 600.0, null)]
+        [InlineData(double.PositiveInfinity, null, null)]
+        [InlineData(null, 600.0, null)]
+        public void StartOffset_IsWithinTheVideo(double? start, double? length, double? expected)
+        {
+            Assert.Equal(expected, VideoFile.StartOffset(start, length));
+        }
+
+        [Fact]
+        public void MasterPlaylist_PassesTheStartOnToEachQuality()
+        {
+            string playlist = VideoFile.BuildMasterPlaylist(new ResolutionType(1920, 800), (6146574, "avc1.640028,mp4a.40.2"), 123.5).Replace("\r", "");
+
+            Assert.Contains("\noriginal.m3u8?start=123.5\n", playlist);
+            Assert.Contains("\n720.m3u8?start=123.5\n", playlist);
+            Assert.DoesNotContain(playlist.Split('\n'), line => line.EndsWith(".m3u8"));
+        }
+
+        [Fact]
+        public void MasterPlaylist_OfAnUnknownSize_PassesTheStartOnToo()
+        {
+            Assert.Contains("original.m3u8?start=42\n", VideoFile.BuildMasterPlaylist(new ResolutionType(), null, 42).Replace("\r", ""));
+        }
+
+        [Fact]
+        public void MediaPlaylist_TellsThePlayerWhereToStart()
+        {
+            string playlist = VideoFile.BuildMediaPlaylist([10, 10], 10, "", 123.5).Replace("\r", "");
+
+            Assert.Contains("#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-START:TIME-OFFSET=123.5,PRECISE=YES\n", playlist);
+            Assert.DoesNotContain("EXT-X-START", VideoFile.BuildMediaPlaylist([10, 10], 10));
+        }
+
+        [Fact]
+        public void Start_IgnoresTheCurrentCulture()
+        {
+            CultureInfo culture = CultureInfo.CurrentCulture;
+
+            try
+            {
+                CultureInfo comma = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+                comma.NumberFormat.NumberDecimalSeparator = ",";
+                CultureInfo.CurrentCulture = comma;
+
+                Assert.Contains("TIME-OFFSET=123.5,", VideoFile.BuildMediaPlaylist([10], 10, "", 123.5));
+                Assert.Contains("?start=123.5", VideoFile.BuildMasterPlaylist(new ResolutionType(1920, 1080), null, 123.5));
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = culture;
+            }
+        }
+
+        // ── Arguments of a segment ────────────────────────────────────────────────
+
+        private static VideoFile.SegmentPlan Keyframes => new(new VideoFile.StreamInfo("matroska,webm", "h264", "yuv420p", "High", 40, "ac3", null, 5000000, "5.1(side)", 0, 6), [0, 9.599, 19.199]);
+
+        [Fact]
+        public void Arguments_OfAPlanOfKeyframes_AreOfTheSegmentBetweenThem()
+        {
+            var (arguments, seconds) = VideoFile.TranscodeArguments("/clip.mkv", Keyframes, 25.0, new ResolutionType(1920, 1080), Settings(), "720", 1, 10, 1)!.Value;
+
+            Assert.Contains("-ss 9.599", arguments);
+            Assert.Contains("-t 9.6", arguments);
+            Assert.Contains("-b:a 384k", arguments);
+            Assert.Equal(9.6, seconds, 6);
+        }
+
+        [Fact]
+        public void Arguments_OfTheLastSegmentOfAPlanOfKeyframes_RunToTheEnd()
+        {
+            var (arguments, seconds) = VideoFile.TranscodeArguments("/clip.mkv", Keyframes, 25.0, new ResolutionType(1920, 1080), Settings(), "720", 2, 10, 1)!.Value;
+
+            Assert.Contains("-ss 19.199", arguments);
+            Assert.DoesNotContain(arguments, argument => argument.StartsWith("-t "));
+            Assert.Equal(5.801, seconds, 6);
+        }
+
+        [Theory]
+        [InlineData(-1)]
+        [InlineData(3)]
+        public void Arguments_OfASegmentAPlanOfKeyframesHasnt_AreNone(int sequence)
+        {
+            Assert.Null(VideoFile.TranscodeArguments("/clip.mkv", Keyframes, 25.0, new ResolutionType(1920, 1080), Settings(), "720", sequence, 10, 1));
+        }
+
+        [Fact]
+        public void Arguments_OfEvenSteps_AreOfTheStepOfTheSegment()
+        {
+            var (arguments, seconds) = VideoFile.TranscodeArguments("/clip.mkv", VideoFile.SegmentPlan.None, 60.006, new ResolutionType(1920, 1080), Settings(), "", 5, 10, 1)!.Value;
+
+            Assert.Contains("-ss 50", arguments);
+            Assert.Contains("-t 10.006", arguments);
+            Assert.Equal(10, seconds);
+        }
+
+        [Theory]
+        [InlineData(6)]
+        [InlineData(-1)]
+        public void Arguments_OfEvenStepsPastTheEnd_AreNone(int sequence)
+        {
+            Assert.Null(VideoFile.TranscodeArguments("/clip.mkv", VideoFile.SegmentPlan.None, 60.006, new ResolutionType(1920, 1080), Settings(), "", sequence, 10, 1));
+        }
+
+        [Fact]
+        public void Arguments_OfEvenSteps_OfAVideoOfAnUnknownDuration_AreThere()
+        {
+            Assert.NotNull(VideoFile.TranscodeArguments("/clip.mkv", VideoFile.SegmentPlan.None, null, new ResolutionType(), Settings(), "", 6, 10, 1));
         }
     }
 }
