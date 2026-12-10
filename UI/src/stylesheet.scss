@@ -1900,6 +1900,42 @@ h1, h2, h3, h4, h5, h6 {
             margin-bottom: 30px;
             border: 2px solid;
         }
+
+        // the cog of the qualities, with the quality playing beside it
+        .vjs-quality-selector {
+            width: auto;
+            min-width: 4em;
+
+            > button {
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                width: 100%;
+                padding: 0 0.6em;
+
+                .vjs-icon-placeholder {
+                    flex: none;
+                    position: relative;
+                    width: 2.8em;
+                    height: 100%;
+                }
+            }
+
+            // its menu, of 10em, in the middle of the cog however wide the quality makes it
+            .vjs-menu {
+                left: 50%;
+                margin-left: -5em;
+            }
+
+            .vjs-quality-playing {
+                font-size: 1.1em;
+                white-space: nowrap;
+
+                &:empty {
+                    display: none;
+                }
+            }
+        }
     }
 }
 

@@ -20,7 +20,7 @@
  *
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { VideoPlayer } from './VideoPlayer';
 
 // the subtitles beside each video, of none unless a test says otherwise
@@ -410,5 +410,108 @@ describe('picking a quality in the cog', () => {
         expect(() => selector.setQuality(720)).not.toThrow();
         expect(controller.fastQualityChange_).toHaveBeenCalledTimes(1);
         expect(controller.switchMedia_).not.toHaveBeenCalled();
+    });
+});
+
+describe('the quality playing', () => {
+    const level = (width, height, enabled = true) => ({ width, height, enabled });
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    function makePlayer(levels, size = [0, 0]) {
+        const labels = [];
+        const button = {
+            querySelector: vi.fn(() => labels[0] ?? null),
+            appendChild: vi.fn((label) => labels.push(label)),
+        };
+        const instance = new VideoPlayer({ sources: [video('a', { name: 'a.mkv', extension: 'mkv' })], options: {} });
+        instance.player = {
+            el: () => ({ querySelector: (selector) => (selector === '.vjs-quality-selector > button') ? button : null }),
+            qualityLevels: () => Object.assign([...levels], { on: vi.fn() }),
+            videoWidth: () => size[0],
+            videoHeight: () => size[1],
+            localize: (text) => text,
+        };
+        vi.stubGlobal('document', { createElement: () => ({ className: '', textContent: '' }) });
+        return { instance, button, labels, levels, size };
+    }
+
+    it('is called by the short side of the picture, as the qualities of the menu are', () => {
+        expect(VideoPlayer.quality(false, 1920, 1080)).toBe('1080p');
+        expect(VideoPlayer.quality(false, 1920, 800)).toBe('800p');
+        expect(VideoPlayer.quality(false, 1080, 1920)).toBe('1080p');
+        expect(VideoPlayer.quality(true, 854, 480)).toBe('Auto (480p)');
+        expect(VideoPlayer.quality(true, 3840, 2160, 'Automatisk')).toBe('Automatisk (2160p)');
+    });
+
+    it('is called nothing while there is no picture', () => {
+        expect(VideoPlayer.quality(true, 0, 0)).toBe('');
+        expect(VideoPlayer.quality(false, undefined, undefined)).toBe('');
+    });
+
+    it('is shown beside the cog as the one picked by the player', () => {
+        const { instance, button, labels } = makePlayer([level(1280, 720), level(1920, 1080)], [1920, 1080]);
+        instance.showQuality();
+        expect(button.appendChild).toHaveBeenCalledTimes(1);
+        expect(labels[0].className).toBe('vjs-quality-playing');
+        expect(labels[0].textContent).toBe('Auto (1080p)');
+    });
+
+    it('is shown without "Auto" once it is picked by hand, which leaves it the only one enabled', () => {
+        const { instance, labels } = makePlayer([level(1280, 720), level(1920, 1080, false)], [1280, 720]);
+        instance.showQuality();
+        expect(labels[0].textContent).toBe('720p');
+    });
+
+    it('is that of the picture on screen, not the one picked while the one before still plays', () => {
+        const { instance, labels } = makePlayer([level(1280, 720, false), level(1920, 1080)], [1280, 720]);
+        instance.showQuality();
+        expect(labels[0].textContent).toBe('720p');
+    });
+
+    it('follows the picture as it changes, in the same label', () => {
+        const { instance, button, labels, size } = makePlayer([level(854, 480), level(1280, 720)], [854, 480]);
+        instance.showQuality();
+        expect(labels[0].textContent).toBe('Auto (480p)');
+        size[0] = 1280;
+        size[1] = 720;
+        instance.showQuality();
+        expect(labels[0].textContent).toBe('Auto (720p)');
+        expect(button.appendChild).toHaveBeenCalledTimes(1);
+    });
+
+    it('is the automatic one of a video of a single quality', () => {
+        const { instance, labels } = makePlayer([level(1920, 1080)], [1920, 1080]);
+        instance.showQuality();
+        expect(labels[0].textContent).toBe('Auto (1080p)');
+    });
+
+    it('is not shown of a video that has no qualities to pick from, or none loaded yet', () => {
+        const { instance, labels } = makePlayer([], [1920, 1080]);
+        instance.showQuality();
+        expect(labels[0].textContent).toBe('');
+        const { instance: loading, labels: none } = makePlayer([level(1280, 720), level(1920, 1080)]);
+        loading.showQuality();
+        expect(none[0].textContent).toBe('');
+    });
+
+    it('is shown again once a quality is picked in the menu', () => {
+        const { instance, labels, levels } = makePlayer([level(1280, 720), level(1920, 1080)], [1920, 1080]);
+        const selector = { setQuality: vi.fn(() => { levels[0].enabled = false; }) };
+        instance.player.hlsQualitySelector = selector;
+        instance.player.tech = vi.fn(() => ({}));
+        instance.switchQualityAtOnce();
+        instance.showQuality();
+        expect(labels[0].textContent).toBe('Auto (1080p)');
+        selector.setQuality(1080);
+        expect(labels[0].textContent).toBe('1080p');
+    });
+
+    it('leaves a player without the cog alone', () => {
+        const instance = new VideoPlayer({ sources: [video('a')], options: {} });
+        instance.player = { el: () => ({ querySelector: () => null }) };
+        expect(() => instance.showQuality()).not.toThrow();
+        instance.player = null;
+        expect(() => instance.showQuality()).not.toThrow();
     });
 });

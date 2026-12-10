@@ -62,6 +62,8 @@ export class VideoPlayer extends React.Component {
                     });
                     // the plugin is in place once the player is ready, as it puts it then
                     this.player.ready(() => this.switchQualityAtOnce());
+                    // the picture changes size as the quality playing does, and has none while loading
+                    this.player.on(['resize', 'loadstart', 'loadedmetadata'], () => this.showQuality());
                 }
                 this.attach();
                 this.start(this.props.start);
@@ -81,6 +83,7 @@ export class VideoPlayer extends React.Component {
         selector.setQuality = (quality) => {
             setQuality(quality);
             this.playQualityAtOnce();
+            this.showQuality();
         };
         selector.switchesAtOnce = true;
     }
@@ -113,6 +116,39 @@ export class VideoPlayer extends React.Component {
         // a playlist it has is switched to by now, and one it hasn't once it's loaded
         if (loader.media() === media) controller.runFastQualitySwitch_();
         else controller.waitingForFastQualityPlaylistReceived_ = true;
+    }
+
+    /**
+     * What the quality playing is called beside the cog: the short side of the picture, as the
+     * qualities are called in its menu, in parentheses after "Auto" when the player picked it on
+     * its own, as in "Auto (1080p)".
+     */
+    static quality(automatic, width, height, auto = 'Auto') {
+        const pixels = Math.min(width, height);
+        if (!(pixels > 0)) return '';
+        return automatic ? `${auto} (${pixels}p)` : `${pixels}p`;
+    }
+
+    /**
+     * Show the quality playing beside the cog, which its menu doesn't tell of the automatic choice.
+     * It's that of the picture on screen rather than the one the player is loading, which is up to
+     * half a minute ahead of it, and nothing of a video that has no qualities to pick from.
+     */
+    showQuality() {
+        const player = this.player;
+        const button = player?.el?.()?.querySelector?.('.vjs-quality-selector > button');
+        if (!button) return;
+        let label = button.querySelector('.vjs-quality-playing');
+        if (!label) {
+            label = document.createElement('span');
+            label.className = 'vjs-quality-playing';
+            button.appendChild(label);
+        }
+        const levels = Array.from(player.qualityLevels?.() ?? []);
+        // a quality picked by hand is the only one left enabled
+        const automatic = (levels.length < 2) || (levels.filter(level => level.enabled).length !== 1);
+        const text = levels.length ? VideoPlayer.quality(automatic, player.videoWidth(), player.videoHeight(), player.localize('Auto')) : '';
+        if (label.textContent !== text) label.textContent = text;
     }
 
     /**
