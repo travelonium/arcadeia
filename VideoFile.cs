@@ -20,6 +20,7 @@
 
 using System.Text;
 using System.Text.Json;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Globalization;
@@ -955,7 +956,339 @@ namespace Arcadeia
          return TimeSpan.FromMilliseconds(milliseconds).ToString(@"hh\:mm\:ss\.fff");
       }
 
-      public string GeneratePlaylist() => BuildMasterPlaylist(Resolution);
+      /// <summary>
+      /// Builds the master playlist of the video: its copy, if its streams can be copied, and the
+      /// qualities it's transcoded to below it.
+      /// </summary>
+      public string GeneratePlaylist()
+      {
+         SegmentPlan plan = GetSegmentPlan(Settings.CurrentValue.Streaming.Segments.Duration);
+
+         return BuildMasterPlaylist(Resolution, plan.Copy ? (plan.Info!.BitRate!.Value, OriginalCodecs(plan.Info)) : null);
+      }
+
+      /// <summary>
+      /// What a probe of a video tells of its streams: whether they can be copied as they are into
+      /// the segments, which the player plays, instead of being transcoded.
+      /// </summary>
+      internal sealed record StreamInfo(string? Format, string? VideoCodec, string? PixelFormat, string? Profile, int? Level, string? AudioCodec, string? AudioProfile, double? BitRate, string? AudioLayout = null, int Rotation = 0);
+
+      /// <summary>
+      /// How the segments of a video are made: of its streams copied between its keyframes, the
+      /// starts of which are listed, or transcoded at even steps when they're not.
+      /// </summary>
+      internal sealed record SegmentPlan(StreamInfo? Info, List<double>? Starts)
+      {
+         public static readonly SegmentPlan None = new(null, null);
+
+         /// <summary>Whether the video is copied into the segments of its original quality.</summary>
+         public bool Copy => Starts is not null && Info is not null;
+
+         /// <summary>Whether the audio is copied too, along with the video.</summary>
+         public bool CopyAudio => Copy && CanCopyAudio(Info!);
+      }
+
+      /// <summary>
+      /// The audio filter that keeps transcoded audio in a channel layout AAC has a configuration
+      /// of: the 5.1 of a source of 5.1 with side channels, as of AC-3 or DTS, which would be
+      /// AAC of a program config element otherwise that browsers fail to decode.
+      /// </summary>
+      internal const string AudioLayout = "aformat=channel_layouts=5.1|stereo|mono";
+
+      /// <summary>
+      /// The highest bitrate in bit/s of a video copied as it is. Beyond it a copy would fill the
+      /// buffer of the player in fewer seconds than it keeps, so Chrome drops video ahead of where
+      /// it's playing and it stalls, and it's transcoded to a quality of a bitrate of its own.
+      /// </summary>
+      internal const double MaximumCopyBitRate = 20000000;
+
+      /// <summary>
+      /// The seconds a segment starts before its keyframe, so the keyframe is never left out of it
+      /// for its time being rounded in the probe, while no frame before it is let in.
+      /// </summary>
+      internal const double KeyframeMargin = 0.001;
+
+      /// <summary>
+      /// The most segment durations a copied segment may last, as of keyframes far apart. A video
+      /// of keyframes further apart, or of an index that has too few of them, is transcoded at even
+      /// steps rather than in segments that long, each of which is held in memory whole.
+      /// </summary>
+      internal const int MaximumCopySegments = 3;
+
+      /// <summary>
+      /// Reads the format and the first video and audio streams of an ffprobe probe in JSON.
+      /// </summary>
+      /// <param name="json">The output of ffprobe.</param>
+      /// <param name="length">The duration of the video in seconds, for its bitrate if not given.</param>
+      /// <param name="size">The size of the video in bytes, for its bitrate if not given.</param>
+      /// <returns>The streams of the video, or null if the probe can't be read.</returns>
+      internal static StreamInfo? ParseStreamInfo(string json, double? length, long? size)
+      {
+         try
+         {
+            using JsonDocument document = JsonDocument.Parse(json);
+            JsonElement root = document.RootElement;
+
+            static string? Text(JsonElement element, string name) => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+            static int? Number(JsonElement element, string name) => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out int number) ? number : null;
+            static bool Picture(JsonElement stream) => stream.TryGetProperty("disposition", out var disposition) && Number(disposition, "attached_pic") == 1;
+            static int Rotation(JsonElement stream) => stream.TryGetProperty("side_data_list", out var list) && list.ValueKind == JsonValueKind.Array ? list.EnumerateArray().Select(data => data.TryGetProperty("rotation", out var rotation) && rotation.ValueKind == JsonValueKind.Number ? (int)rotation.GetDouble() : 0).FirstOrDefault(rotation => rotation != 0) : 0;
+
+            JsonElement? video = null, audio = null;
+
+            if (root.TryGetProperty("streams", out var streams) && streams.ValueKind == JsonValueKind.Array)
+            {
+               foreach (JsonElement stream in streams.EnumerateArray())
+               {
+                  string? type = Text(stream, "codec_type");
+
+                  if (video is null && type == "video" && !Picture(stream)) video = stream;
+                  else if (audio is null && type == "audio") audio = stream;
+               }
+            }
+
+            string? format = null;
+            double? bitRate = null;
+
+            if (root.TryGetProperty("format", out var container))
+            {
+               format = Text(container, "format_name");
+
+               if (double.TryParse(Text(container, "bit_rate"), NumberStyles.Float, CultureInfo.InvariantCulture, out double rate) && rate > 0) bitRate = rate;
+            }
+
+            if (bitRate is null && length > 0 && size > 0) bitRate = size.Value * 8.0 / length.Value;
+
+            return new StreamInfo(format,
+                                  video is { } v ? Text(v, "codec_name") : null,
+                                  video is { } p ? Text(p, "pix_fmt") : null,
+                                  video is { } f ? Text(f, "profile") : null,
+                                  video is { } l ? Number(l, "level") : null,
+                                  audio is { } a ? Text(a, "codec_name") : null,
+                                  audio is { } r ? Text(r, "profile") : null,
+                                  bitRate,
+                                  audio is { } c ? Text(c, "channel_layout") : null,
+                                  video is { } o ? Rotation(o) : 0);
+         }
+         catch (JsonException)
+         {
+            return null;
+         }
+      }
+
+      /// <summary>
+      /// Whether the video of a file can be copied into the segments: 8-bit 4:2:0 H.264, which
+      /// every browser plays, of a bitrate the player buffers, in Matroska or MP4, whose index
+      /// FFmpeg seeks to a keyframe with exactly, and not rotated, as of a phone, which MPEG-TS
+      /// can't tell of while transcoding turns the picture upright.
+      /// </summary>
+      internal static bool CanCopyVideo(StreamInfo info)
+      {
+         string format = info.Format ?? "";
+         bool indexed = format.Contains("matroska") || format.Split(',').Contains("mp4");
+
+         return indexed && info.VideoCodec == "h264" && info.PixelFormat is "yuv420p" or "yuvj420p" && info.BitRate is > 0 and <= MaximumCopyBitRate && info.Rotation % 360 == 0;
+      }
+
+      /// <summary>
+      /// Whether the audio of a file can be copied along with its video: AAC-LC in mono, stereo
+      /// or 5.1, which the player plays in every browser, unlike AAC of another layout, which has
+      /// no channel configuration of its own. Any other audio is transcoded to AAC.
+      /// </summary>
+      internal static bool CanCopyAudio(StreamInfo info) => info.AudioCodec == "aac" && info.AudioProfile == "LC" && info.AudioLayout is "mono" or "stereo" or "5.1";
+
+      /// <summary>
+      /// The codecs of a video copied as it is, as the master playlist lists them: avc1 of the
+      /// profile and level of its H.264 and the AAC-LC it's copied or transcoded to.
+      /// </summary>
+      internal static string OriginalCodecs(StreamInfo info)
+      {
+         (int profile, int constraints) = info.Profile switch
+         {
+            "Constrained Baseline" => (0x42, 0xE0),
+            "Baseline" => (0x42, 0x00),
+            "Main" => (0x4D, 0x40),
+            "Extended" => (0x58, 0x00),
+            _ => (0x64, 0x00),
+         };
+
+         int level = info.Level is > 0 and < 256 ? info.Level.Value : 0x28;
+
+         return string.Format(CultureInfo.InvariantCulture, "avc1.{0:x2}{1:x2}{2:x2},mp4a.40.2", profile, constraints, level);
+      }
+
+      /// <summary>
+      /// Builds the ffprobe arguments that find the keyframe each segment would start at: the one
+      /// at or before every step of the segment duration, read from the index of the video, the
+      /// same as FFmpeg seeks to.
+      /// </summary>
+      internal static string[] BuildKeyframeArguments(string path, double length, int duration)
+      {
+         List<string> steps = [];
+
+         for (int index = 1; (double)index * duration < length; index++)
+         {
+            steps.Add(string.Create(CultureInfo.InvariantCulture, $"{index * duration}%+#1"));
+         }
+
+         return
+         [
+            "-v error",
+            // The first video stream that isn't a cover picture, the one copied
+            "-select_streams V:0",
+            "-show_entries packet=pts_time,flags",
+            steps.Count > 0 ? $"-read_intervals {string.Join(",", steps)}" : "-read_intervals %+#1",
+            "-of csv=p=0",
+            $"\"{path}\""
+         ];
+      }
+
+      /// <summary>
+      /// Reads the times of the keyframes of the probe of <see cref="BuildKeyframeArguments"/>,
+      /// one a line, or null if any packet it found isn't a keyframe or has no time, as in a file
+      /// without an index, which FFmpeg can't seek to a keyframe of exactly.
+      /// </summary>
+      internal static List<double>? ParseKeyframes(string csv)
+      {
+         List<double> keyframes = [];
+
+         foreach (string line in csv.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+         {
+            string[] fields = line.Split(',');
+
+            if (fields.Length < 2 || !fields[1].StartsWith('K') || !double.TryParse(fields[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double time)) return null;
+
+            keyframes.Add(time);
+         }
+
+         return keyframes;
+      }
+
+      /// <summary>
+      /// The starts of the segments of a video copied between its keyframes: the start of the
+      /// video, then each keyframe, a little before it, that's later than the one before it and
+      /// leaves at least <see cref="MinimumSegmentSeconds"/> before and after it.
+      /// </summary>
+      /// <param name="keyframes">The keyframes the steps of the segment duration were found at.</param>
+      /// <param name="length">The duration of the video in seconds.</param>
+      internal static List<double> KeyframeStarts(IEnumerable<double> keyframes, double length)
+      {
+         List<double> starts = [0];
+
+         foreach (double keyframe in keyframes)
+         {
+            double start = Math.Round(keyframe - KeyframeMargin, 6);
+
+            if (start < starts[^1] + MinimumSegmentSeconds || start > length - MinimumSegmentSeconds) continue;
+
+            starts.Add(start);
+         }
+
+         return starts;
+      }
+
+      /// <summary>
+      /// The durations of the segments of the starts of <see cref="KeyframeStarts"/>.
+      /// </summary>
+      internal static List<double> StartDurations(List<double> starts, double length)
+      {
+         List<double> durations = [];
+
+         for (int index = 0; index < starts.Count; index++)
+         {
+            durations.Add(((index + 1 < starts.Count) ? starts[index + 1] : length) - starts[index]);
+         }
+
+         return durations;
+      }
+
+      /// <summary>
+      /// The plans of the segments of the videos played lately, as the playlist and each segment
+      /// of a video are requested of a video of their own. A video is probed again once it's
+      /// changed, and the plans are all forgotten once there are too many.
+      /// </summary>
+      private static readonly ConcurrentDictionary<string, SegmentPlan> SegmentPlans = new();
+
+      /// <summary>
+      /// The most plans of segments kept at once.
+      /// </summary>
+      private const int MaximumSegmentPlans = 256;
+
+      /// <summary>
+      /// How the segments of the video are made: copied between its keyframes, if its streams can
+      /// be and they're found, or transcoded at even steps.
+      /// </summary>
+      /// <param name="duration">The duration of each segment in seconds.</param>
+      private SegmentPlan GetSegmentPlan(int duration)
+      {
+         if (string.IsNullOrEmpty(FullPath) || Duration is not double length || length <= 0 || duration <= 0) return SegmentPlan.None;
+
+         FileInfo file = new(FullPath);
+
+         if (!file.Exists) return SegmentPlan.None;
+
+         string key = string.Create(CultureInfo.InvariantCulture, $"{FullPath}|{file.Length}|{file.LastWriteTimeUtc.Ticks}|{duration}");
+
+         if (SegmentPlans.TryGetValue(key, out SegmentPlan? plan)) return plan;
+
+         plan = ProbeSegmentPlan(FullPath, length, file.Length, duration);
+
+         if (SegmentPlans.Count >= MaximumSegmentPlans) SegmentPlans.Clear();
+
+         SegmentPlans[key] = plan;
+
+         return plan;
+      }
+
+      /// <summary>
+      /// Probes a video for whether its streams can be copied and, if so, for the keyframes its
+      /// segments start at.
+      /// </summary>
+      private SegmentPlan ProbeSegmentPlan(string path, double length, long size, int duration)
+      {
+         string executable = System.IO.Path.Combine(Settings.CurrentValue.FFmpeg.Path ?? "", $"ffprobe{Platform.Extension.Executable}");
+         int timeout = Settings.CurrentValue.FFmpeg.TimeoutMilliseconds;
+
+         try
+         {
+            string[] arguments =
+            [
+               "-v error",
+               "-show_entries stream=codec_type,codec_name,profile,level,pix_fmt,channel_layout:stream_side_data=rotation:stream_disposition=attached_pic:format=format_name,bit_rate",
+               "-of json",
+               $"\"{path}\""
+            ];
+
+            byte[]? output = FFmpeg(executable, arguments, timeout, true, Logger);
+            StreamInfo? info = (output is null) ? null : ParseStreamInfo(Encoding.UTF8.GetString(output), length, size);
+
+            if (info is null || !CanCopyVideo(info)) return new SegmentPlan(info, null);
+
+            output = FFmpeg(executable, BuildKeyframeArguments(path, length, duration), timeout, true, Logger);
+            List<double>? keyframes = (output is null) ? null : ParseKeyframes(Encoding.UTF8.GetString(output));
+
+            if (keyframes is null)
+            {
+               Logger.LogDebug("Keyframes Of {} Not Found, So It's Transcoded", path);
+               return new SegmentPlan(info, null);
+            }
+
+            List<double> starts = KeyframeStarts(keyframes, length);
+
+            if (StartDurations(starts, length).Max() > MaximumCopySegments * duration)
+            {
+               Logger.LogDebug("Keyframes Of {} Too Far Apart, So It's Transcoded", path);
+               return new SegmentPlan(info, null);
+            }
+
+            return new SegmentPlan(info, starts);
+         }
+         catch (Exception e)
+         {
+            Logger.LogDebug("Streams Of {} Not Probed, Because: {}", path, e.Message);
+            return SegmentPlan.None;
+         }
+      }
 
       /// <summary>
       /// The qualities of the master playlist from the highest down: the name of the playlist of
@@ -1010,7 +1343,8 @@ namespace Arcadeia
       /// A video of an unknown size only gets the playlist of its original quality.
       /// </summary>
       /// <param name="source">The resolution of the video.</param>
-      internal static string BuildMasterPlaylist(ResolutionType source)
+      /// <param name="original">The bitrate in bit/s and the codecs of the video copied as it is, if it can be, which takes the place of the qualities of its size or bitrate and above.</param>
+      internal static string BuildMasterPlaylist(ResolutionType source, (double bitRate, string codecs)? original = null)
       {
          var content = new StringBuilder();
 
@@ -1023,10 +1357,26 @@ namespace Arcadeia
          {
             if (QualitySize(source, quality.height) is not var (width, height) || QualityFrame(source, quality.height) is not var (frameWidth, frameHeight)) break;
 
+            bool whole = source.Width <= frameWidth && source.Height <= frameHeight;
+
+            // The copy of the video takes the place of the quality of its own size
+            if (whole && original is not null) break;
+
+            // Nor is a quality of a higher bitrate than the copy listed, which the player would
+            // take for a better one than the copy and transcode for nothing
+            if (original is var (copyRate, _) && quality.bandwidth >= copyRate) continue;
+
             variants.Insert(0, string.Format(CultureInfo.InvariantCulture, "#EXT-X-STREAM-INF:BANDWIDTH={0},RESOLUTION={1}x{2},CODECS=\"{3}\"\n{4}.m3u8\n", quality.bandwidth, width, height, quality.codecs, quality.name));
 
             // The video fits in the frame of this quality whole, so the ones above would be the same
-            if (source.Width <= frameWidth && source.Height <= frameHeight) break;
+            if (whole) break;
+         }
+
+         if (original is var (bitRate, codecs))
+         {
+            string resolution = (source.Width > 0 && source.Height > 0) ? string.Create(CultureInfo.InvariantCulture, $",RESOLUTION={source.Width}x{source.Height}") : "";
+
+            variants.Insert(0, string.Format(CultureInfo.InvariantCulture, "#EXT-X-STREAM-INF:BANDWIDTH={0}{1},CODECS=\"{2}\"\noriginal.m3u8\n", (long)Math.Ceiling(bitRate), resolution, codecs));
          }
 
          if (variants.Count == 0)
@@ -1041,16 +1391,30 @@ namespace Arcadeia
 
       public string GeneratePlaylist(int segment, string quality = "")
       {
+         SegmentPlan plan = GetSegmentPlan(segment);
+         List<double> durations = (plan.Starts is not null && Duration is double length) ? StartDurations(plan.Starts, length) : SegmentDurations(Duration, segment);
+
+         return BuildMediaPlaylist(durations, segment, quality);
+      }
+
+      /// <summary>
+      /// Builds the playlist of the segments of a quality of a video, of their durations, with a
+      /// target duration that each of them, rounded, is within, as HLS requires.
+      /// </summary>
+      /// <param name="durations">The durations of the segments in seconds.</param>
+      /// <param name="segment">The duration of each segment in seconds, the least target duration.</param>
+      /// <param name="quality">The quality of the segments, or empty for the original one.</param>
+      internal static string BuildMediaPlaylist(List<double> durations, int segment, string quality = "")
+      {
          var content = new StringBuilder();
+         int target = durations.Select(duration => (int)Math.Round(duration, MidpointRounding.AwayFromZero)).Append(segment).Max();
 
          content.AppendLine("#EXTM3U");
          content.AppendLine("#EXT-X-VERSION:6");
-         content.AppendLine(string.Format("#EXT-X-TARGETDURATION:{0}", segment));
+         content.AppendLine(string.Format(CultureInfo.InvariantCulture, "#EXT-X-TARGETDURATION:{0}", target));
          content.AppendLine("#EXT-X-MEDIA-SEQUENCE:0");
          content.AppendLine("#EXT-X-PLAYLIST-TYPE:VOD");
          content.AppendLine("#EXT-X-INDEPENDENT-SEGMENTS");
-
-         List<double> durations = SegmentDurations(Duration, segment);
 
          for (int index = 0; index < durations.Count; index++)
          {
@@ -1145,17 +1509,38 @@ namespace Arcadeia
       /// <param name="source">The resolution of the video, which a quality is fitted to if known.</param>
       internal static string[] BuildSegmentArguments(string path, string quality, int sequence, int duration, int count, double? length, FFmpegSettings ffmpeg, ResolutionType? source = null)
       {
-         string? ecv = ffmpeg.Encoder?.Video;
-         string? eca = ffmpeg.Encoder?.Audio;
-         string? dcv = ffmpeg.Decoder?.Video;
-         string? dca = ffmpeg.Decoder?.Audio;
-         string? hwaccel = ffmpeg.HardwareAcceleration;
          double start = (double)sequence * duration;
          double? time = (count > 0) ? (double)count * duration : length - start;
 
          // The last segment also holds a rest too short to be a segment of its own, as listed
          double? rest = length - (start + time);
          if (count > 0 && rest > 0 && rest < MinimumSegmentSeconds) time = length - start;
+
+         return BuildSegmentArguments(path, quality, start, time, ffmpeg, source);
+      }
+
+      /// <summary>
+      /// Builds the FFmpeg arguments that make the segments of a video between two times on the
+      /// standard output in MPEG-TS: of its video copied as it is, if asked and the quality is the
+      /// original one, or transcoded.
+      /// </summary>
+      /// <param name="path">The full path of the video.</param>
+      /// <param name="quality">The expected quality e.g. 240p, 360p, ..., 2160p or anything else to disable scaling.</param>
+      /// <param name="start">The time the segments start at in seconds.</param>
+      /// <param name="time">The duration of the segments in seconds, or null for the rest of the video.</param>
+      /// <param name="ffmpeg">The FFmpeg settings: hardware acceleration, encoders and decoders.</param>
+      /// <param name="source">The resolution of the video, which a quality is fitted to if known.</param>
+      /// <param name="copyVideo">Whether to copy the video, which must start at a keyframe at the start.</param>
+      /// <param name="copyAudio">Whether to copy the audio along with the video too.</param>
+      internal static string[] BuildSegmentArguments(string path, string quality, double start, double? time, FFmpegSettings ffmpeg, ResolutionType? source = null, bool copyVideo = false, bool copyAudio = false)
+      {
+         if (copyVideo && !SegmentQualities.ContainsKey(quality ?? "")) return BuildCopyArguments(path, start, time, ffmpeg, copyAudio);
+
+         string? ecv = ffmpeg.Encoder?.Video;
+         string? eca = ffmpeg.Encoder?.Audio;
+         string? dcv = ffmpeg.Decoder?.Video;
+         string? dca = ffmpeg.Decoder?.Audio;
+         string? hwaccel = ffmpeg.HardwareAcceleration;
          bool x264 = string.IsNullOrEmpty(ecv) || ecv.Equals("libx264", StringComparison.OrdinalIgnoreCase);
 
          List<string> arguments =
@@ -1188,6 +1573,8 @@ namespace Arcadeia
             x264 ? "-pix_fmt yuv420p" : "",
             // Audio encoder, or AAC by default
             !string.IsNullOrEmpty(eca) ? $"-c:a {eca}" : "-c:a aac",
+            // In a channel layout every browser decodes
+            $"-af {AudioLayout}",
          ];
 
          if (SegmentQualities.TryGetValue(quality ?? "", out var settings))
@@ -1202,6 +1589,70 @@ namespace Arcadeia
          // MPEG-TS on the standard output
          arguments.Add("-f mpegts");
          arguments.Add("pipe:1");
+
+         return [.. arguments.Where(x => !string.IsNullOrEmpty(x))];
+      }
+
+      /// <summary>
+      /// Builds the FFmpeg arguments that copy the video of the segments between two times as it
+      /// is, with its audio copied too or transcoded to AAC. The start must be a little before a
+      /// keyframe and the end a little before the next one, as <see cref="KeyframeStarts"/> are.
+      /// FFmpeg may seek to a keyframe before the start, as it does in Matroska, so the packets
+      /// before the start are dropped, and those of the next segment, from the end on, too, so
+      /// the segments follow each other exactly, none of them twice.
+      /// </summary>
+      internal static string[] BuildCopyArguments(string path, double start, double? time, FFmpegSettings ffmpeg, bool copyAudio)
+      {
+         string? eca = ffmpeg.Encoder?.Audio;
+         string? dca = ffmpeg.Decoder?.Audio;
+         // Rounded as the starts are, rather than a little off of their sum
+         double? end = (time is not null) ? Math.Round(start + time.Value, 6) : null;
+
+         // The packets of a stream outside of the segments, of the expression of the noise filter
+         List<string> outside = [];
+         if (start > 0) outside.Add(string.Create(CultureInfo.InvariantCulture, $"lt(pts*tb\\,{start})"));
+         if (end is not null) outside.Add(string.Create(CultureInfo.InvariantCulture, $"gte(pts*tb\\,{end})"));
+         string drop = string.Join("+", outside);
+
+         // The decoded audio between the start and the end, of its own timestamps
+         List<string> trim = [];
+         if (start > 0) trim.Add(string.Create(CultureInfo.InvariantCulture, $"start={start}"));
+         if (end is not null) trim.Add(string.Create(CultureInfo.InvariantCulture, $"end={end}"));
+
+         List<string> arguments =
+         [
+            // Audio decoder, if configured and the audio is transcoded
+            !copyAudio && !string.IsNullOrEmpty(dca) ? $"-c:a {dca}" : "",
+            // Read the packets from the keyframe FFmpeg seeks to, rather than decode and drop the
+            // frames before the start, which a copy can't, while the audio is read the same
+            start > 0 ? "-noaccurate_seek" : "",
+            start > 0 ? string.Create(CultureInfo.InvariantCulture, $"-ss {start}") : "",
+            // Keep the timestamps of the source, which the playlist and the player rely on
+            "-copyts",
+            // Input file
+            $"-i \"{path}\"",
+            // The same streams as transcoded
+            "-map 0:V:0",
+            "-map 0:a:0?",
+            // The video as it is, of the segments alone, with the start codes MPEG-TS needs, which
+            // FFmpeg doesn't always add of itself, as when the first packet holds no picture, and
+            // the parameter sets on every keyframe, not only on IDR frames, so a segment that
+            // starts on another keyframe, as of an open GOP, is played on its own after a seek
+            "-c:v copy",
+            drop.Length > 0 ? $"-bsf:v h264_mp4toannexb,dump_extra=freq=keyframe,noise=drop={drop}" : "-bsf:v h264_mp4toannexb,dump_extra=freq=keyframe",
+            // The audio as it is too, of the segments alone, or transcoded to AAC of them alone
+            copyAudio ? "-c:a copy" : (!string.IsNullOrEmpty(eca) ? $"-c:a {eca}" : "-c:a aac"),
+            copyAudio && drop.Length > 0 ? $"-bsf:a noise=drop={drop}" : "",
+            !copyAudio ? (trim.Count > 0 ? $"-af atrim={string.Join(":", trim)},{AudioLayout}" : $"-af {AudioLayout}") : "",
+            // Stop reading a second after the end, past the frames decoded before its keyframe
+            end is not null ? string.Create(CultureInfo.InvariantCulture, $"-to {Math.Round(end.Value + 1, 6)}") : "",
+            // Keep the first segment at the start of the video too, rather than shift it later for
+            // the frames decoded before the first one is shown
+            "-avoid_negative_ts disabled",
+            // MPEG-TS on the standard output
+            "-f mpegts",
+            "pipe:1",
+         ];
 
          return [.. arguments.Where(x => !string.IsNullOrEmpty(x))];
       }
@@ -1222,7 +1673,9 @@ namespace Arcadeia
       }
 
       /// <summary>
-      /// Generates one or more segments of the video starting from the sequence number.
+      /// Generates one or more segments of the video starting from the sequence number: of its
+      /// video copied as it is between its keyframes in its original quality if it can be, which
+      /// takes no transcoding slot, or else transcoded.
       /// </summary>
       /// <param name="quality">The expected quality e.g. 240p, 360p, ..., 2160p or anything else to disable scaling.</param>
       /// <param name="sequence">The sequence number to start from.</param>
@@ -1232,9 +1685,64 @@ namespace Arcadeia
       /// <returns>The generated segments in mpegts format, or null if they couldn't be generated.</returns>
       public byte[]? GenerateSegments(string quality, int sequence, int duration, int count = 0, CancellationToken cancellationToken = default)
       {
-         string executable = System.IO.Path.Combine(Settings.CurrentValue.FFmpeg.Path ?? "", $"ffmpeg{Platform.Extension.Executable}");
-         string[] arguments = BuildSegmentArguments(FullPath ?? "", quality, sequence, duration, count, Duration, Settings.CurrentValue.FFmpeg, Resolution);
-         double seconds = (count > 0) ? (double)count * duration : (Duration ?? 0) - (double)sequence * duration;
+         string path = FullPath ?? "";
+         FFmpegSettings ffmpeg = Settings.CurrentValue.FFmpeg;
+         SegmentPlan plan = GetSegmentPlan(duration);
+
+         if (plan.Starts is not { } starts)
+         {
+            double seconds = (count > 0) ? (double)count * duration : (Duration ?? 0) - (double)sequence * duration;
+
+            return TranscodeSegments(BuildSegmentArguments(path, quality, sequence, duration, count, Duration, ffmpeg, Resolution), sequence, seconds, cancellationToken);
+         }
+
+         // The segments of a video copied between its keyframes, which all of its qualities share
+         if (sequence < 0 || sequence >= starts.Count)
+         {
+            Logger.LogWarning("Segment {} Of {} Not Generated, Because: It Has {} Segments", sequence, FullPath, starts.Count);
+            return null;
+         }
+
+         double start = starts[sequence];
+         int next = (count > 0) ? sequence + count : starts.Count;
+         double? time = (next < starts.Count) ? starts[next] - start : null;
+
+         if (!SegmentQualities.ContainsKey(quality ?? ""))
+         {
+            int timeout = SegmentTimeout(ffmpeg.TimeoutMilliseconds, time ?? (Duration ?? 0) - start, new ResolutionType());
+            byte[]? copy = null;
+
+            try
+            {
+               copy = FFmpeg(Executable, BuildSegmentArguments(path, quality ?? "", start, time, ffmpeg, Resolution, true, plan.CopyAudio), timeout, true, Logger);
+            }
+            catch (Exception e)
+            {
+               Logger.LogWarning("Segment {} Of {} Could Not Be Copied, Because: {}", sequence, FullPath, e.Message);
+            }
+
+            if (copy is { Length: > 0 }) return copy;
+
+            Logger.LogWarning("Segment {} Of {} Could Not Be Copied, So It's Transcoded", sequence, FullPath);
+         }
+
+         return TranscodeSegments(BuildSegmentArguments(path, quality ?? "", start, time, ffmpeg, Resolution), sequence, time ?? (Duration ?? 0) - start, cancellationToken);
+      }
+
+      /// <summary>
+      /// The FFmpeg executable of the settings.
+      /// </summary>
+      private string Executable => System.IO.Path.Combine(Settings.CurrentValue.FFmpeg.Path ?? "", $"ffmpeg{Platform.Extension.Executable}");
+
+      /// <summary>
+      /// Transcodes segments of the video once there's a transcoding slot free.
+      /// </summary>
+      /// <param name="arguments">The arguments of FFmpeg that transcode the segments.</param>
+      /// <param name="sequence">The sequence number of the first segment, for the log.</param>
+      /// <param name="seconds">The seconds of video to transcode, for the timeout.</param>
+      /// <param name="cancellationToken">Cancels waiting for a free transcoding slot, e.g. when the player went away.</param>
+      private byte[]? TranscodeSegments(string[] arguments, int sequence, double seconds, CancellationToken cancellationToken)
+      {
          int timeout = SegmentTimeout(Settings.CurrentValue.FFmpeg.TimeoutMilliseconds, seconds, Resolution);
 
          try
@@ -1249,7 +1757,7 @@ namespace Arcadeia
 
          try
          {
-            byte[]? output = FFmpeg(executable, arguments, timeout, true, Logger);
+            byte[]? output = FFmpeg(Executable, arguments, timeout, true, Logger);
 
             if (output is null || output.Length == 0)
             {

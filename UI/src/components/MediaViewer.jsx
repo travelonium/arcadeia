@@ -55,6 +55,13 @@ export class MediaViewer extends Component {
                         forward: 30
                     }
                 },
+                html5: {
+                    vhs: {
+                        // pick the quality the server keeps up with, which is the copy of a video when
+                        // it can be copied, rather than one no larger than the player
+                        limitRenditionByPlayerDimensions: false,
+                    },
+                },
             },
             viewerJsOptions: {
                 inline: true,

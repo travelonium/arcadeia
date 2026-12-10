@@ -446,5 +446,331 @@ namespace Arcadeia.Tests
         {
             Assert.Equal(int.MaxValue, VideoFile.SegmentTimeout(30000, 1e9, new ResolutionType(7680, 4320)));
         }
+
+        // ── Audio layout ──────────────────────────────────────────────────────────
+
+        [Fact]
+        public void TranscodedAudio_IsInALayoutBrowsersDecode()
+        {
+            string[] arguments = Build();
+
+            Assert.Contains($"-af {VideoFile.AudioLayout}", arguments);
+            Assert.True(Input(arguments) < IndexOf(arguments, $"-af {VideoFile.AudioLayout}"));
+            Assert.Equal("aformat=channel_layouts=5.1|stereo|mono", VideoFile.AudioLayout);
+        }
+
+        // ── Streams ───────────────────────────────────────────────────────────────
+
+        private const string Probe = """
+            {
+              "streams": [
+                { "codec_type": "video", "codec_name": "mjpeg", "pix_fmt": "yuvj420p", "disposition": { "attached_pic": 1 } },
+                { "codec_type": "video", "codec_name": "h264", "profile": "High", "level": 41, "pix_fmt": "yuv420p", "disposition": { "attached_pic": 0 } },
+                { "codec_type": "audio", "codec_name": "aac", "profile": "LC", "channel_layout": "5.1", "disposition": { "attached_pic": 0 } },
+                { "codec_type": "audio", "codec_name": "ac3", "disposition": { "attached_pic": 0 } }
+              ],
+              "format": { "format_name": "matroska,webm", "bit_rate": "2606999" }
+            }
+            """;
+
+        private static VideoFile.StreamInfo Stream(string? format = "matroska,webm", string? video = "h264", string? pixels = "yuv420p", string? audio = "aac", string? audioProfile = "LC", double? bitRate = 5000000, string? layout = "stereo") =>
+            new(format, video, pixels, "High", 40, audio, audioProfile, bitRate, layout);
+
+        [Fact]
+        public void StreamInfo_IsOfTheFirstVideoThatIsntAPictureAndTheFirstAudio()
+        {
+            VideoFile.StreamInfo? info = VideoFile.ParseStreamInfo(Probe, 600.0, 195584565);
+
+            Assert.Equal(new VideoFile.StreamInfo("matroska,webm", "h264", "yuv420p", "High", 41, "aac", "LC", 2606999, "5.1"), info);
+        }
+
+        [Fact]
+        public void StreamInfo_WithoutABitrate_TakesItOfTheSizeAndDuration()
+        {
+            VideoFile.StreamInfo? info = VideoFile.ParseStreamInfo("""{ "streams": [], "format": { "format_name": "mov,mp4,m4a,3gp,3g2,mj2" } }""", 100.0, 50000000);
+
+            Assert.Equal(4000000, info?.BitRate);
+            Assert.Null(info?.VideoCodec);
+        }
+
+        [Fact]
+        public void StreamInfo_TellsOfTheRotationOfTheVideo()
+        {
+            const string probe = """{ "streams": [ { "codec_type": "video", "codec_name": "h264", "side_data_list": [ { "rotation": -90 } ] } ], "format": { "format_name": "mov,mp4,m4a,3gp,3g2,mj2", "bit_rate": "6000000" } }""";
+
+            VideoFile.StreamInfo? info = VideoFile.ParseStreamInfo(probe, 60.0, 1000);
+
+            Assert.Equal(-90, info?.Rotation);
+            Assert.False(VideoFile.CanCopyVideo(info! with { PixelFormat = "yuv420p" }));
+            Assert.True(VideoFile.CanCopyVideo(info! with { PixelFormat = "yuv420p", Rotation = 0 }));
+        }
+
+        [Fact]
+        public void StreamInfo_OfAnUnreadableProbe_IsNull()
+        {
+            Assert.Null(VideoFile.ParseStreamInfo("not json", 60.0, 1000));
+        }
+
+        [Theory]
+        [InlineData("matroska,webm")]
+        [InlineData("mov,mp4,m4a,3gp,3g2,mj2")]
+        public void Video_OfH264_InMatroskaOrMP4_IsCopied(string format)
+        {
+            Assert.True(VideoFile.CanCopyVideo(Stream(format: format)));
+        }
+
+        [Theory]
+        [InlineData("avi", "h264", "yuv420p", 5000000.0)]
+        [InlineData("mpegts", "h264", "yuv420p", 5000000.0)]
+        [InlineData("matroska,webm", "hevc", "yuv420p", 5000000.0)]
+        [InlineData("matroska,webm", "h264", "yuv420p10le", 5000000.0)]
+        [InlineData("matroska,webm", "h264", "yuv422p", 5000000.0)]
+        [InlineData("matroska,webm", "h264", "yuv420p", 25000000.0)]
+        [InlineData("matroska,webm", "h264", "yuv420p", null)]
+        public void Video_ThatBrowsersOrThePlayerCantTake_IsTranscoded(string format, string codec, string pixels, double? bitRate)
+        {
+            Assert.False(VideoFile.CanCopyVideo(Stream(format: format, video: codec, pixels: pixels, bitRate: bitRate)));
+        }
+
+        [Theory]
+        [InlineData("aac", "LC", "stereo", true)]
+        [InlineData("aac", "LC", "mono", true)]
+        [InlineData("aac", "LC", "5.1", true)]
+        [InlineData("aac", "LC", "5.1(side)", false)]
+        [InlineData("aac", "LC", null, false)]
+        [InlineData("aac", "HE-AAC", "stereo", false)]
+        [InlineData("ac3", null, "5.1(side)", false)]
+        [InlineData(null, null, null, false)]
+        public void Audio_IsCopiedWhenItsAACLCOfAStandardLayout(string? codec, string? profile, string? layout, bool copied)
+        {
+            Assert.Equal(copied, VideoFile.CanCopyAudio(Stream(audio: codec, audioProfile: profile, layout: layout)));
+        }
+
+        [Theory]
+        [InlineData("High", 41, "avc1.640029,mp4a.40.2")]
+        [InlineData("Main", 30, "avc1.4d401e,mp4a.40.2")]
+        [InlineData("Constrained Baseline", 30, "avc1.42e01e,mp4a.40.2")]
+        [InlineData("High", null, "avc1.640028,mp4a.40.2")]
+        public void OriginalCodecs_AreOfTheProfileAndLevel(string profile, int? level, string expected)
+        {
+            Assert.Equal(expected, VideoFile.OriginalCodecs(new VideoFile.StreamInfo("matroska,webm", "h264", "yuv420p", profile, level, "aac", "LC", 1)));
+        }
+
+        // ── Keyframes ─────────────────────────────────────────────────────────────
+
+        [Fact]
+        public void KeyframeProbe_SeeksToEveryStepOfTheSegmentDuration()
+        {
+            string[] arguments = VideoFile.BuildKeyframeArguments(Path, 60.5, 10);
+
+            Assert.Contains("-read_intervals 10%+#1,20%+#1,30%+#1,40%+#1,50%+#1,60%+#1", arguments);
+            Assert.Contains("-select_streams V:0", arguments);
+            Assert.Equal($"\"{Path}\"", arguments[^1]);
+        }
+
+        [Fact]
+        public void KeyframeProbe_OfAVideoShorterThanASegment_ReadsTheFirstPacket()
+        {
+            Assert.Contains("-read_intervals %+#1", VideoFile.BuildKeyframeArguments(Path, 5.0, 10));
+        }
+
+        [Fact]
+        public void Keyframes_AreReadOfTheProbe()
+        {
+            Assert.Equal([9.6, 19.353], VideoFile.ParseKeyframes("9.600000,K__\n19.353000,K__\n"));
+            Assert.Equal([], VideoFile.ParseKeyframes(""));
+        }
+
+        [Theory]
+        [InlineData("9.600000,K__\n12.000000,___\n")]
+        [InlineData("9.600000,K__\nN/A,K__\n")]
+        [InlineData("9.600000\n")]
+        public void Keyframes_OfAPacketThatIsntOne_AreNone(string csv)
+        {
+            Assert.Null(VideoFile.ParseKeyframes(csv));
+        }
+
+        [Fact]
+        public void KeyframeStarts_AreALittleBeforeEachKeyframe()
+        {
+            Assert.Equal([0, 9.599, 19.199, 28.799], VideoFile.KeyframeStarts([9.6, 19.2, 28.8], 35.0));
+        }
+
+        [Fact]
+        public void KeyframeStarts_SkipAKeyframeFoundTwiceOrTooCloseToTheOneBeforeOrTheEnd()
+        {
+            // A keyframe at the start for the first step, the same for two steps, one too close
+            // to the one before it and one too close to the end
+            Assert.Equal([0, 19.352, 29.779], VideoFile.KeyframeStarts([0, 19.353, 19.353, 19.7, 29.78, 59.8], 60.0));
+        }
+
+        [Fact]
+        public void StartDurations_RunToTheNextStartAndTheEnd()
+        {
+            List<double> durations = VideoFile.StartDurations([0, 9.599, 19.199], 25.0);
+
+            Assert.Equal(3, durations.Count);
+            Assert.Equal(9.599, durations[0], 6);
+            Assert.Equal(9.6, durations[1], 6);
+            Assert.Equal(5.801, durations[2], 6);
+        }
+
+        [Fact]
+        public void MediaPlaylist_TargetsTheLongestSegmentRounded()
+        {
+            Assert.Contains("#EXT-X-TARGETDURATION:19\n", VideoFile.BuildMediaPlaylist([19.352, 10.427], 10).Replace("\r", ""));
+            Assert.Contains("#EXT-X-TARGETDURATION:11\n", VideoFile.BuildMediaPlaylist([10.5, 9.0], 10).Replace("\r", ""));
+            Assert.Contains("#EXT-X-TARGETDURATION:10\n", VideoFile.BuildMediaPlaylist([9.599, 10.4], 10).Replace("\r", ""));
+        }
+
+        [Fact]
+        public void MediaPlaylist_ListsTheSegmentsOfTheQuality()
+        {
+            string playlist = VideoFile.BuildMediaPlaylist([9.599, 0.501], 10, "480").Replace("\r", "");
+
+            Assert.Contains("#EXTINF:9.599000,\n480/00000.ts\n#EXTINF:.501000,\n480/00001.ts\n#EXT-X-ENDLIST", playlist);
+        }
+
+        // ── Master playlist of a copy ─────────────────────────────────────────────
+
+        [Fact]
+        public void MasterPlaylist_OfACopy_HasItInPlaceOfTheQualityOfItsSize()
+        {
+            string playlist = VideoFile.BuildMasterPlaylist(new ResolutionType(1920, 800), (6146574, "avc1.640028,mp4a.40.2")).Replace("\r", "");
+
+            Assert.StartsWith("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-STREAM-INF:BANDWIDTH=6146574,RESOLUTION=1920x800,CODECS=\"avc1.640028,mp4a.40.2\"\noriginal.m3u8\n", playlist);
+            Assert.DoesNotContain("1080.m3u8", playlist);
+            Assert.Contains("720.m3u8", playlist);
+            Assert.Contains("240.m3u8", playlist);
+        }
+
+        [Fact]
+        public void MasterPlaylist_OfACopy_LeavesOutTheQualitiesOfAHigherBitrate()
+        {
+            string playlist = VideoFile.BuildMasterPlaylist(new ResolutionType(1920, 800), (2606999, "avc1.640029,mp4a.40.2"));
+
+            Assert.Contains("original.m3u8", playlist);
+            Assert.DoesNotContain("1080.m3u8", playlist);
+            Assert.DoesNotContain("720.m3u8", playlist);
+            Assert.Contains("480.m3u8", playlist);
+        }
+
+        [Fact]
+        public void MasterPlaylist_OfACopyOfAnUnknownSize_HasTheCopyAlone()
+        {
+            string playlist = VideoFile.BuildMasterPlaylist(new ResolutionType(), (3000000, "avc1.640028,mp4a.40.2")).Replace("\r", "");
+
+            Assert.Contains("#EXT-X-STREAM-INF:BANDWIDTH=3000000,CODECS=\"avc1.640028,mp4a.40.2\"\noriginal.m3u8\n", playlist);
+            Assert.Single(playlist.Split('\n'), line => line.EndsWith(".m3u8"));
+        }
+
+        // ── Copy ──────────────────────────────────────────────────────────────────
+
+        private static string[] Copy(double start = 9.599, double? time = 9.6, bool copyAudio = true, string quality = "", FFmpegSettings? settings = null) =>
+            VideoFile.BuildSegmentArguments(Path, quality, start, time, settings ?? Settings(), null, true, copyAudio);
+
+        [Fact]
+        public void Copy_CopiesTheVideoAndAudioOfTheSegmentAlone()
+        {
+            string[] arguments = Copy();
+
+            Assert.Equal(
+            [
+                "-noaccurate_seek",
+                "-ss 9.599",
+                "-copyts",
+                $"-i \"{Path}\"",
+                "-map 0:V:0",
+                "-map 0:a:0?",
+                "-c:v copy",
+                "-bsf:v h264_mp4toannexb,dump_extra=freq=keyframe,noise=drop=lt(pts*tb\\,9.599)+gte(pts*tb\\,19.199)",
+                "-c:a copy",
+                "-bsf:a noise=drop=lt(pts*tb\\,9.599)+gte(pts*tb\\,19.199)",
+                "-to 20.199",
+                "-avoid_negative_ts disabled",
+                "-f mpegts",
+                "pipe:1",
+            ], arguments);
+        }
+
+        [Fact]
+        public void Copy_OfTheFirstSegment_NeitherSeeksNorDropsBeforeIt()
+        {
+            string[] arguments = Copy(start: 0, time: 9.599);
+
+            Assert.DoesNotContain(arguments, argument => argument.StartsWith("-ss") || argument == "-noaccurate_seek" || argument.Contains("lt(pts"));
+            Assert.Contains("-bsf:v h264_mp4toannexb,dump_extra=freq=keyframe,noise=drop=gte(pts*tb\\,9.599)", arguments);
+        }
+
+        [Fact]
+        public void Copy_OfTheLastSegment_ReadsToTheEnd()
+        {
+            string[] arguments = Copy(start: 57.599, time: null);
+
+            Assert.DoesNotContain(arguments, argument => argument.StartsWith("-to") || argument.Contains("gte(pts"));
+            Assert.Contains("-bsf:v h264_mp4toannexb,dump_extra=freq=keyframe,noise=drop=lt(pts*tb\\,57.599)", arguments);
+        }
+
+        [Fact]
+        public void Copy_TranscodesAudioItCantCopy_OfTheSegmentAlone()
+        {
+            string[] arguments = Copy(copyAudio: false, settings: Settings(dca: "ac3"));
+
+            Assert.Contains("-c:a aac", arguments);
+            Assert.Contains($"-af atrim=start=9.599:end=19.199,{VideoFile.AudioLayout}", arguments);
+            Assert.DoesNotContain(arguments, argument => argument.StartsWith("-bsf:a"));
+            Assert.True(IndexOf(arguments, "-c:a ac3") < Input(arguments));
+        }
+
+        [Fact]
+        public void Copy_OfTheWholeVideo_KeepsTheAudioLayoutAlone()
+        {
+            Assert.Contains($"-af {VideoFile.AudioLayout}", Copy(start: 0, time: null, copyAudio: false));
+        }
+
+        [Fact]
+        public void Copy_UsesNeitherHardwareNorAVideoEncoder()
+        {
+            string[] arguments = Copy(settings: Settings(hwaccel: "videotoolbox", ecv: "h264_videotoolbox", dcv: "h264"));
+
+            Assert.DoesNotContain(arguments, argument => argument.StartsWith("-hwaccel") || argument.Contains("videotoolbox") || argument == "-c:v h264");
+        }
+
+        [Theory]
+        [InlineData("720")]
+        [InlineData("1080p")]
+        [InlineData("4k")]
+        public void Copy_OfAQuality_IsTranscodedOfTheSameSegment(string quality)
+        {
+            string[] arguments = Copy(quality: quality);
+
+            Assert.Contains("-c:v libx264", arguments);
+            Assert.Contains("-ss 9.599", arguments);
+            Assert.Contains("-t 9.6", arguments);
+            Assert.DoesNotContain("-noaccurate_seek", arguments);
+        }
+
+        [Fact]
+        public void Copy_IgnoresTheCurrentCulture()
+        {
+            CultureInfo culture = CultureInfo.CurrentCulture;
+
+            try
+            {
+                CultureInfo comma = (CultureInfo)CultureInfo.InvariantCulture.Clone();
+                comma.NumberFormat.NumberDecimalSeparator = ",";
+                CultureInfo.CurrentCulture = comma;
+
+                string[] arguments = Copy();
+
+                Assert.Contains("-ss 9.599", arguments);
+                Assert.Contains("-to 20.199", arguments);
+                Assert.Contains(arguments, argument => argument.Contains("gte(pts*tb\\,19.199)"));
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = culture;
+            }
+        }
     }
 }
