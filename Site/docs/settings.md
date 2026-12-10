@@ -65,7 +65,7 @@ The status dot is green when available, red when an error exists, and dim otherw
 | UI control | How to use it | Configuration |
 | --- | --- | --- |
 | **Hardware Acceleration** | Select a discovered method, or **Disabled** (default). A compatible GPU, driver and container device access may still be needed. | `FFmpeg.HardwareAcceleration` |
-| **Video Encoder** | Select an available encoder, or **Default** for the application's automatic choice. Hardware encoders have additional device requirements. | `FFmpeg.Encoder.Video` |
+| **Video Encoder** | Select an available encoder, or **Default** for the application's automatic choice: libx264 at the `veryfast` preset. Hardware encoders have additional device requirements and are used with their own defaults. | `FFmpeg.Encoder.Video` |
 | **Audio Encoder** | Select an available audio encoder, or **Default** for automatic selection. Choose a codec compatible with browser playback. | `FFmpeg.Encoder.Audio` |
 
 Dropdowns reflect the installed FFmpeg build. Choices save immediately and apply to subsequent processing; start new playback to try them. If playback fails after a change, restore **Disabled** and **Default** and inspect the logs. Executable directories, utility timeout, decoders and subtitle encoders are configured outside these dedicated UI controls.
@@ -278,12 +278,12 @@ If you change the database directory, update the Docker volume configuration to 
 
 FFmpeg and FFprobe extract media properties, generate thumbnails and transcode videos for browser playback. They are bundled in the Docker image.
 
-`Streaming.Segments.Duration` defaults to `10` seconds. Transcoded playback uses an HLS playlist whose segments are generated as the browser requests them.
+`Streaming.Segments.Duration` defaults to `10` seconds. Transcoded playback uses an HLS playlist whose segments are generated as the browser requests them. Each segment holds the first video and the first audio stream of the file; other audio tracks, subtitles, data streams and attachments are left out. At most half as many segments as the host has processor cores (at least one) are transcoded at once; further requests wait for a free slot. A segment that can't be generated is answered with an HTTP 500 error, and the reason is logged.
 
 | FFmpeg setting | Default | Purpose |
 | --- | --- | --- |
 | `Path` | `null` | Directory containing `ffmpeg` and `ffprobe`; the process search path is used when unset. |
-| `TimeoutMilliseconds` | `30000` | Timeout for FFmpeg utility operations. |
+| `TimeoutMilliseconds` | `30000` | Timeout for FFmpeg utility operations. Transcoding a playback segment may take longer: 4 seconds for each second of 1080p video, scaled up by the resolution above 1080p (40 seconds for a 10-second 1080p segment, 160 seconds for 4K), or this timeout if it is longer. |
 | `HardwareAcceleration` | `null` | Optional FFmpeg hardware acceleration method. |
 | `Encoder.Video`, `Encoder.Audio`, `Encoder.Subtitle` | `null` | Optional encoder overrides. |
 | `Decoder.Video`, `Decoder.Audio`, `Decoder.Subtitle` | `null` | Optional decoder overrides. |

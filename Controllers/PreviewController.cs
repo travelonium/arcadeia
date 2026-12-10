@@ -242,7 +242,11 @@ namespace Arcadeia.Controllers
             return NotFound();
          }
 
-         return File(videoFile.GenerateSegments("", sequence, _settings.CurrentValue.Streaming.Segments.Duration, 1), "application/x-mpegURL", true);
+         byte[]? segment = videoFile.GenerateSegments("", sequence, _settings.CurrentValue.Streaming.Segments.Duration, 1, HttpContext.RequestAborted);
+
+         if (segment is null) return Problem(detail: $"Segment {sequence} of the video could not be generated.", statusCode: StatusCodes.Status500InternalServerError);
+
+         return File(segment, "video/mp2t", true);
       }
 
       // GET: /api/preview/video/{id}/{quality}/{sequence}.ts
@@ -259,7 +263,11 @@ namespace Arcadeia.Controllers
             return NotFound();
          }
 
-         return File(videoFile.GenerateSegments(quality, sequence, _settings.CurrentValue.Streaming.Segments.Duration, 1), "application/x-mpegURL", true);
+         byte[]? segment = videoFile.GenerateSegments(quality, sequence, _settings.CurrentValue.Streaming.Segments.Duration, 1, HttpContext.RequestAborted);
+
+         if (segment is null) return Problem(detail: $"Segment {sequence} of the video could not be generated.", statusCode: StatusCodes.Status500InternalServerError);
+
+         return File(segment, "video/mp2t", true);
       }
    }
 }

@@ -1026,106 +1026,164 @@ namespace Arcadeia
       }
 
       /// <summary>
+      /// The most segments transcoded at once, so a few players seeking around a library can't
+      /// start more software encodes than the processor can run in real time.
+      /// </summary>
+      private static readonly SemaphoreSlim SegmentSlots = new(Math.Max(1, Environment.ProcessorCount / 2));
+
+      /// <summary>
+      /// The height and the video and buffer bitrates (in kbit/s) of the transcoding qualities.
+      /// </summary>
+      private static readonly Dictionary<string, (int height, int bitrate, int maxrate, int bufsize)> SegmentQualities = new(StringComparer.OrdinalIgnoreCase)
+      {
+         { "240p",   (240, 700, 700, 1400) },
+         { "240",    (240, 700, 700, 1400) },
+         { "360p",   (360, 1000, 1000, 2000) },
+         { "360",    (360, 1000, 1000, 2000) },
+         { "480p",   (480, 2000, 2000, 4000) },
+         { "480",    (480, 2000, 2000, 4000) },
+         { "720p",   (720, 4000, 4000, 8000) },
+         { "720",    (720, 4000, 4000, 8000) },
+         { "1080p",  (1080, 6000, 6000, 12000) },
+         { "1080",   (1080, 6000, 6000, 12000) },
+         { "4k",     (2160, 45000, 45000, 90000) },
+         { "2160p",  (2160, 45000, 45000, 90000) },
+         { "2160",   (2160, 45000, 45000, 90000) }
+      };
+
+      /// <summary>
+      /// The milliseconds a software encode is allowed for each second of a 1080p segment: a
+      /// quarter of real time, which a slow processor still keeps up with at the veryfast preset.
+      /// </summary>
+      internal const int SegmentMillisecondsPerSecond = 4000;
+
+      /// <summary>
+      /// Builds the FFmpeg arguments that transcode one or more segments of a video to MPEG-TS on
+      /// the standard output. The timestamps of the source are kept (-ss before -i with -copyts) so
+      /// every segment lines up with the playlist and the segments before and after it.
+      /// </summary>
+      /// <param name="path">The full path of the video.</param>
+      /// <param name="quality">The expected quality e.g. 240p, 360p, ..., 2160p or anything else to disable scaling.</param>
+      /// <param name="sequence">The sequence number to start from.</param>
+      /// <param name="duration">The duration of each segment in seconds.</param>
+      /// <param name="count">The number of segments to transcode, or 0 for the rest of the video.</param>
+      /// <param name="length">The duration of the video in seconds, needed when count is 0.</param>
+      /// <param name="ffmpeg">The FFmpeg settings: hardware acceleration, encoders and decoders.</param>
+      internal static string[] BuildSegmentArguments(string path, string quality, int sequence, int duration, int count, double? length, FFmpegSettings ffmpeg)
+      {
+         string? ecv = ffmpeg.Encoder?.Video;
+         string? eca = ffmpeg.Encoder?.Audio;
+         string? dcv = ffmpeg.Decoder?.Video;
+         string? dca = ffmpeg.Decoder?.Audio;
+         string? hwaccel = ffmpeg.HardwareAcceleration;
+         double start = (double)sequence * duration;
+         double? time = (count > 0) ? (double)count * duration : length - start;
+         bool x264 = string.IsNullOrEmpty(ecv) || ecv.Equals("libx264", StringComparison.OrdinalIgnoreCase);
+
+         List<string> arguments =
+         [
+            // Hardware acceleration method, if enabled
+            !string.IsNullOrEmpty(hwaccel) ? $"-hwaccel {hwaccel}" : "",
+            // Video decoder, if configured
+            !string.IsNullOrEmpty(dcv) ? $"-c:v {dcv}" : "",
+            // Audio decoder, if configured
+            !string.IsNullOrEmpty(dca) ? $"-c:a {dca}" : "",
+            // Start time, seeking the input to the closest keyframe before it
+            string.Create(CultureInfo.InvariantCulture, $"-ss {start}"),
+            // Duration of the segments, read from the input
+            time is not null ? string.Create(CultureInfo.InvariantCulture, $"-t {time}") : "",
+            // Keep the timestamps of the source, which the playlist and the player rely on
+            "-copyts",
+            // Input file
+            $"-i \"{path}\"",
+            // Only the first video stream that isn't a cover picture and the first audio stream, if
+            // there is one: other audio tracks, data (e.g. timecode) and attachments (e.g. MKV fonts)
+            // would only be transcoded for nothing or make the mpegts muxer fail.
+            "-map 0:V:0",
+            "-map 0:a:0?",
+            // Video encoder, or libx264 by default
+            !string.IsNullOrEmpty(ecv) ? $"-c:v {ecv}" : "-c:v libx264",
+            // The default medium preset of libx264 encodes 1080p slower than real time
+            x264 ? "-preset veryfast" : "",
+            // Audio encoder, or AAC by default
+            !string.IsNullOrEmpty(eca) ? $"-c:a {eca}" : "-c:a aac",
+         ];
+
+         if (SegmentQualities.TryGetValue(quality ?? "", out var settings))
+         {
+            // The width is rounded to an even number, which libx264 requires
+            arguments.Add($"-vf scale=-2:{settings.height} -b:v {settings.bitrate}k -maxrate {settings.maxrate}k -bufsize {settings.bufsize}k -b:a 128k");
+         }
+
+         // MPEG-TS on the standard output
+         arguments.Add("-f mpegts");
+         arguments.Add("pipe:1");
+
+         return [.. arguments.Where(x => !string.IsNullOrEmpty(x))];
+      }
+
+      /// <summary>
+      /// The milliseconds allowed to transcode the segments: the FFmpeg timeout, or more for long
+      /// segments and videos larger than 1080p, so a slow software encode isn't killed halfway.
+      /// </summary>
+      /// <param name="timeout">The configured FFmpeg timeout in milliseconds.</param>
+      /// <param name="seconds">The seconds of video to transcode.</param>
+      /// <param name="resolution">The resolution of the video, if known.</param>
+      internal static int SegmentTimeout(int timeout, double seconds, ResolutionType resolution)
+      {
+         double scale = Math.Max(1.0, ((double)(resolution.Width ?? 0) * (resolution.Height ?? 0)) / (1920.0 * 1080.0));
+         double scaled = Math.Max(0.0, seconds) * SegmentMillisecondsPerSecond * scale;
+
+         return (int)Math.Min(int.MaxValue, Math.Max(timeout, scaled));
+      }
+
+      /// <summary>
       /// Generates one or more segments of the video starting from the sequence number.
       /// </summary>
       /// <param name="quality">The expected quality e.g. 240p, 360p, ..., 2160p or anything else to disable scaling.</param>
       /// <param name="sequence">The sequence number to start from.</param>
       /// <param name="duration">The duration of each segment in seconds.</param>
-      /// <param name="count">The number of segments to generate. If left 0, the segmentation will continue for the rest of the duration.</param>
-      /// <returns>The generated segment in mpegts format and byte[] array.</returns>
-      /// <exception cref="DirectoryNotFoundException"></exception>
-      /// <exception cref="Exception"></exception>
-      /// <exception cref="FileNotFoundException"></exception>
-      public byte[] GenerateSegments(string quality, int sequence, int duration, int count = 0)
+      /// <param name="count">The number of segments to generate. If left 0, the rest of the video is generated as one.</param>
+      /// <param name="cancellationToken">Cancels waiting for a free transcoding slot, e.g. when the player went away.</param>
+      /// <returns>The generated segments in mpegts format, or null if they couldn't be generated.</returns>
+      public byte[]? GenerateSegments(string quality, int sequence, int duration, int count = 0, CancellationToken cancellationToken = default)
       {
-         byte[] output = [];
-         string? ecv = Settings.CurrentValue.FFmpeg.Encoder?.Video;
-         string? eca = Settings.CurrentValue.FFmpeg.Encoder?.Audio;
-         string? dcv = Settings.CurrentValue.FFmpeg.Decoder?.Video;
-         string? dca = Settings.CurrentValue.FFmpeg.Decoder?.Audio;
-         string? hwaccel = Settings.CurrentValue.FFmpeg.HardwareAcceleration;
          string executable = System.IO.Path.Combine(Settings.CurrentValue.FFmpeg.Path ?? "", $"ffmpeg{Platform.Extension.Executable}");
-         DirectoryInfo temp = Directory.CreateDirectory(System.IO.Path.Combine(System.IO.Path.GetTempPath(), System.IO.Path.GetRandomFileName()));
-         string format = System.IO.Path.Combine(temp.FullName, "output-%05d.ts");
+         string[] arguments = BuildSegmentArguments(FullPath ?? "", quality, sequence, duration, count, Duration, Settings.CurrentValue.FFmpeg);
+         double seconds = (count > 0) ? (double)count * duration : (Duration ?? 0) - (double)sequence * duration;
+         int timeout = SegmentTimeout(Settings.CurrentValue.FFmpeg.TimeoutMilliseconds, seconds, Resolution);
 
-         string[] arguments =
-         [
-            // Add hardware acceleration method if enabled
-            !string.IsNullOrEmpty(hwaccel) ? $"-hwaccel {hwaccel}" : "",
-            // Set video decoder or fallback to libx264
-            !string.IsNullOrEmpty(dcv) ? $"-c:v {dcv}" : "",
-            // Set audio decoder or fallback to AAC
-            !string.IsNullOrEmpty(dca) ? $"-c:a {dca}" : "",
-            // Start time
-            $"-ss {sequence * duration}",
-            // Duration of 10 seconds
-            (count == 0) ? $"-t {Duration - sequence * duration}" : $"-t {count * duration}",
-            // Copy timestamps
-            $"-copyts",
-            // Input file
-            $"-i \"{FullPath}\"",
-            // Map all streams from the input
-            $"-map 0",
-            // Exclude all subtitle streams
-            $"-map -0:s",
-            // Set video encoder or fallback to libx264
-            !string.IsNullOrEmpty(ecv) ? $"-c:v {ecv}" : $"-c:v libx264",
-            // Set audio encoder or fallback to AAC
-            !string.IsNullOrEmpty(eca) ? $"-c:a {eca}" : $"-c:a aac",
-            // Segment duration in seconds
-            $"-segment_time {duration}",
-            // Reset timestamps
-            $"-reset_timestamps 0",
-            // Break segments at non-keyframes
-            $"-break_non_keyframes 1",
-            // $"-initial_offset {sequence * duration}",
-            // Output format: segment
-            $"-f segment",
-            // Segment format: MPEG-TS
-            $"-segment_format mpegts",
-            // Output file pattern
-            $"{format}",
-            // Overwrite output files without asking
-            "-y",
-         ];
-
-         string template = "-vf scale=-1:{0} -b:v {1}k -maxrate {2}k -bufsize {3}k -b:a 128k";
-
-         var qualitySettings = new Dictionary<string, (int height, int bitrate, int maxrate, int bufsize)>
+         try
          {
-            { "240p",   (240, 700, 700, 1400) },
-            { "240",    (240, 700, 700, 1400) },
-            { "360p",   (360, 1000, 1000, 2000) },
-            { "360",    (360, 1000, 1000, 2000) },
-            { "480p",   (480, 2000, 2000, 4000) },
-            { "480",    (480, 2000, 2000, 4000) },
-            { "720p",   (720, 4000, 4000, 8000) },
-            { "720",    (720, 4000, 4000, 8000) },
-            { "1080p",  (1080, 6000, 6000, 12000) },
-            { "1080",   (1080, 6000, 6000, 12000) },
-            { "4k",     (2160, 45000, 45000, 90000) },
-            { "2160p",  (2160, 45000, 45000, 90000) },
-            { "2160",   (2160, 45000, 45000, 90000) }
-         };
-
-         if (qualitySettings.TryGetValue(quality, out var settings))
+            SegmentSlots.Wait(cancellationToken);
+         }
+         catch (OperationCanceledException)
          {
-            arguments = [.. arguments, string.Format(template, settings.height, settings.bitrate, settings.maxrate, settings.bufsize)];
+            Logger.LogDebug("Segment {} Of {} Not Generated, Because: The Request Was Cancelled", sequence, FullPath);
+            return null;
          }
 
-         FFmpeg(executable, arguments, Settings.CurrentValue.FFmpeg.TimeoutMilliseconds, false, Logger);
-
-         string filename = System.IO.Path.Combine(temp.FullName, "output-00000.ts");
-
-         if (!File.Exists(filename))
+         try
          {
-            throw new FileNotFoundException("Unable to find the generated segment: " + filename);
+            byte[]? output = FFmpeg(executable, arguments, timeout, true, Logger);
+
+            if (output is null || output.Length == 0)
+            {
+               Logger.LogWarning("Segment {} Of {} Could Not Be Generated", sequence, FullPath);
+               return null;
+            }
+
+            return output;
          }
-
-         output = File.ReadAllBytes(filename);
-         temp.Delete(true);
-
-         return output;
+         catch (Exception e)
+         {
+            Logger.LogWarning("Segment {} Of {} Could Not Be Generated, Because: {}", sequence, FullPath, e.Message);
+            return null;
+         }
+         finally
+         {
+            SegmentSlots.Release();
+         }
       }
 
       #endregion // Video File Operations
