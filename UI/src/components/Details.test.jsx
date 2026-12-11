@@ -736,6 +736,23 @@ describe('Details of a video', () => {
         expect(find(element, byClass('details-location'))).toHaveLength(1);
         expect(find(element, byClass('details-chapters'))).toHaveLength(1);
     });
+
+    it('shows when a video was recorded by the clock of a camera that says nothing of its time zone', () => {
+        const details = new Details({ source: video({ id: 'v' }) });
+        // as a DV camcorder: the time is told as it is, of whatever zone it's read in
+        details.state = { metadataId: 'v', metadata: { video: { timecode: '00:09:04:23', recordedLocal: '2003-05-20T11:08:01', video: [{ codec: 'dvvideo' }] } } };
+        const element = details.render();
+        const rows = find(element, (e) => e.type === 'div' && find(e.props.children, (c) => c.type === 'dt').length === 1);
+        const value = (label) => find(rows.find((row) => find(row, (e) => e.type === 'dt')[0].props.children === label), (e) => e.type === 'dd')[0].props.children;
+        expect(value('Recorded')).toBe(date('2003-05-20T11:08:01'));
+        expect(value('Recorded')).toBe(new Date(2003, 4, 20, 11, 8, 1).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }));
+        expect(value('Timecode')).toBe('00:09:04:23');
+        // and of a camera that does say, it's that which is shown
+        details.state.metadata.video.recorded = '2026-06-01T14:30:00+10:00';
+        const again = details.render();
+        const shown = find(find(again, (e) => e.type === 'div' && find(e.props.children, (c) => c.type === 'dt')[0]?.props.children === 'Recorded')[0], (e) => e.type === 'dd')[0].props.children;
+        expect(shown).toBe(date('2026-06-01T14:30:00+10:00'));
+    });
 });
 
 describe('MediaContainer details button', () => {

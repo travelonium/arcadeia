@@ -298,5 +298,119 @@ namespace Arcadeia.Tests
         {
             Assert.Equal(title, MediaMetadata.Handler(name));
         }
+        // ── What a DV video says in its frames ───────────────────────────────────
+
+        // A DV frame of the blocks given, each of 80 bytes and of a kind told by its first byte:
+        // the header says whether it's of 50 fields a second, as PAL is
+        private static byte[] DvFrame(bool fifty, byte[]? subcode = null, byte[]? auxiliary = null, int blocks = 150 * 12)
+        {
+            byte[] frame = new byte[blocks * 80];
+            Array.Fill(frame, (byte)0xFF);
+
+            // the kinds of the blocks of a sequence: a header, two of subcode, three of auxiliary, and video
+            for (int block = 0; block < blocks; block++)
+            {
+                int kind = (block % 150) switch { 0 => 0, 1 or 2 => 1, 3 or 4 or 5 => 2, _ => 4 };
+                frame[block * 80] = (byte)((kind << 5) | 0x1F);
+            }
+
+            frame[3] = (byte)(fifty ? 0xBF : 0x3F);
+
+            // the first pack of the first subcode block, after the 3 bytes of the block and the 3 of the pack
+            subcode?.CopyTo(frame, 80 + 6);
+            // the third pack of the third auxiliary block
+            auxiliary?.CopyTo(frame, (5 * 80) + 3 + (2 * 5));
+
+            return frame;
+        }
+
+        [Fact]
+        public void ParseDv_ReadsTheTimecodeAndWhenItWasRecorded_OfAFrameOfACamcorder()
+        {
+            // the packs of the first frame of a tape of 2003, as they are in it
+            byte[] frame = DvFrame(fifty: true, subcode: [0x13, 0xE3, 0x84, 0x89, 0xC0], auxiliary: [0x62, 0xFF, 0xE0, 0xE5, 0x03, 0x63, 0xFF, 0x81, 0x88, 0xD1]);
+
+            var (timecode, recorded) = MediaMetadata.ParseDv(frame);
+
+            Assert.Equal("00:09:04:23", timecode);
+            Assert.Equal(new DateTime(2003, 5, 20, 11, 8, 1), recorded);
+            Assert.Equal(DateTimeKind.Unspecified, recorded!.Value.Kind);
+        }
+
+        [Theory]
+        // 60 fields a second, as NTSC, of which a timecode says whether it drops frames
+        [InlineData(false, 0x65, "01:02:03;25")]
+        [InlineData(false, 0x25, "01:02:03:25")]
+        // of 50 fields a second that bit is of something else
+        [InlineData(true, 0x64, "01:02:03:24")]
+        public void ParseDv_TellsADropFrameTimecode_OfSixtyFieldsASecondAlone(bool fifty, byte frames, string expected)
+        {
+            byte[] frame = DvFrame(fifty, subcode: [0x13, frames, 0x03, 0x02, 0x01], blocks: fifty ? 150 * 12 : 150 * 10);
+
+            Assert.Equal(expected, MediaMetadata.ParseDv(frame).Timecode);
+        }
+
+        [Theory]
+        [InlineData(0x99, 1999)]
+        [InlineData(0x75, 1975)]
+        [InlineData(0x74, 2074)]
+        [InlineData(0x00, 2000)]
+        [InlineData(0x26, 2026)]
+        public void ParseDv_TakesTheYearOfTwoDigits_ForTheCenturyDVIsOf(byte year, int expected)
+        {
+            byte[] frame = DvFrame(fifty: true, auxiliary: [0x62, 0xFF, 0x01, 0x01, year]);
+
+            Assert.Equal(new DateTime(expected, 1, 1), MediaMetadata.ParseDv(frame).Recorded);
+        }
+
+        [Fact]
+        public void ParseDv_OfADateWithoutATime_IsOfMidnight()
+        {
+            byte[] frame = DvFrame(fifty: true, auxiliary: [0x62, 0xFF, 0x20, 0x05, 0x03]);
+
+            Assert.Equal(new DateTime(2003, 5, 20), MediaMetadata.ParseDv(frame).Recorded);
+        }
+
+        [Theory]
+        // packs that say nothing, as of a tape recorded without the clock set
+        [InlineData(new byte[] { 0x13, 0xFF, 0xFF, 0xFF, 0xFF }, new byte[] { 0x62, 0xFF, 0xFF, 0xFF, 0xFF, 0x63, 0xFF, 0xFF, 0xFF, 0xFF })]
+        // digits that aren't, and a time and a date there aren't
+        [InlineData(new byte[] { 0x13, 0x0A, 0x03, 0x02, 0x01 }, new byte[] { 0x62, 0xFF, 0x32, 0x05, 0x03, 0x63, 0xFF, 0x01, 0x08, 0x24 })]
+        [InlineData(new byte[] { 0x13, 0x01, 0x60, 0x02, 0x01 }, new byte[] { 0x62, 0xFF, 0x20, 0x13, 0x03, 0x63, 0xFF, 0x01, 0x60, 0x11 })]
+        // the 31st of a month of 30 days
+        [InlineData(new byte[] { 0x13, 0x01, 0x03, 0x02, 0x24 }, new byte[] { 0x62, 0xFF, 0x31, 0x04, 0x03, 0x63, 0xFF, 0x01, 0x08, 0x11 })]
+        public void ParseDv_OfPacksThatSayNothingOrNothingRight_TellsNothing(byte[] subcode, byte[] auxiliary)
+        {
+            var (timecode, recorded) = MediaMetadata.ParseDv(DvFrame(fifty: true, subcode: subcode, auxiliary: auxiliary));
+
+            Assert.Null(timecode);
+            Assert.Null(recorded);
+        }
+
+        [Fact]
+        public void ParseDv_OfWhatIsNotAFrame_TellsNothing()
+        {
+            Assert.Equal((null, null), MediaMetadata.ParseDv([]));
+            Assert.Equal((null, null), MediaMetadata.ParseDv(new byte[79]));
+            Assert.Equal((null, null), MediaMetadata.ParseDv(new byte[144000]));
+            Assert.Equal((null, null), MediaMetadata.ParseDv(DvFrame(fifty: true)));
+            // one cut short in the pack that tells
+            Assert.Equal((null, null), MediaMetadata.ParseDv(DvFrame(fifty: true, subcode: [0x13, 0xE3, 0x84, 0x89, 0xC0])[..88]));
+        }
+
+        [Fact]
+        public void ParseDv_ReadsThePacksWhereverTheyAreInTheirBlocks()
+        {
+            byte[] frame = DvFrame(fifty: true);
+
+            // the last of the 6 packs of the second subcode block, and the last of the 15 of an auxiliary one
+            new byte[] { 0x13, 0x10, 0x20, 0x30, 0x12 }.CopyTo(frame, (2 * 80) + 6 + (5 * 8));
+            new byte[] { 0x62, 0xFF, 0x09, 0x12, 0x98 }.CopyTo(frame, (4 * 80) + 3 + (14 * 5));
+
+            var (timecode, recorded) = MediaMetadata.ParseDv(frame);
+
+            Assert.Equal("12:30:20:10", timecode);
+            Assert.Equal(new DateTime(1998, 12, 9), recorded);
+        }
     }
 }

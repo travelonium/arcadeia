@@ -90,6 +90,10 @@ namespace Arcadeia.Models
       // When it was recorded, of the local time of the camera with its offset when it's known
       public DateTimeOffset? Recorded { get; set; }
 
+      // When it was recorded by the clock of the camera, where the camera says nothing of its
+      // time zone, as a DV camcorder: it's told as it is, of whatever zone it's read in
+      public DateTime? RecordedLocal { get; set; }
+
       // The camera, of the tags a phone writes
       public string? Make { get; set; }
       public string? Model { get; set; }

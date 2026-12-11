@@ -207,7 +207,170 @@ namespace Arcadeia
             return null;
          }
 
-         return ((output == null) || (output.Length == 0)) ? null : ParseVideo(output);
+         var metadata = ((output == null) || (output.Length == 0)) ? null : ParseVideo(output);
+
+         if (metadata != null) ReadDv(metadata, path, executable, timeout, logger);
+
+         return metadata;
+      }
+
+      /// <summary>
+      /// Adds what a DV video says in its frames and ffprobe doesn't tell: its timecode, and when
+      /// it was recorded by the clock of the camcorder. Its first frame is copied out of it by
+      /// FFmpeg, as it is, and read.
+      /// </summary>
+      /// <param name="metadata">What ffprobe has told of the video, to add to.</param>
+      /// <param name="path">The full path of the video file.</param>
+      /// <param name="ffprobe">The ffprobe executable, beside which FFmpeg is.</param>
+      private static void ReadDv(Models.VideoMetadata metadata, string path, string ffprobe, int timeout, ILogger? logger)
+      {
+         if (!string.Equals(metadata.Video.FirstOrDefault()?.Codec, "dvvideo", StringComparison.OrdinalIgnoreCase)) return;
+         if ((metadata.Timecode != null) && ((metadata.Recorded ?? metadata.RecordedLocal) != null)) return;
+
+         string executable = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(ffprobe) ?? "", "ffmpeg" + Platform.Extension.Executable);
+
+         string[] arguments =
+         [
+            "-v error",
+            $"-i \"{path}\"",
+            // The first frame of the video, as it is
+            "-map 0:v:0",
+            "-c copy",
+            "-frames:v 1",
+            "-f rawvideo",
+            "-",
+         ];
+
+         byte[]? frame;
+
+         try
+         {
+            frame = VideoFile.FFmpeg(executable, arguments, timeout, true, logger);
+         }
+         catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException)
+         {
+            logger?.LogDebug("Failed To Read The First Frame Of: {}, Because: {}", path, e.Message);
+            return;
+         }
+
+         if (frame == null) return;
+
+         var (timecode, recorded) = ParseDv(frame);
+
+         metadata.Timecode ??= timecode;
+
+         if (metadata.Recorded == null) metadata.RecordedLocal ??= recorded;
+      }
+
+      // A DV frame is of blocks of 80 bytes, each of a kind told by the top three bits of its first:
+      // the header, the subcode, which has the timecode, the auxiliary of the video, which has when
+      // it was recorded, and the audio and the video themselves.
+      private const int DvBlockLength = 80;
+      private const int DvHeader = 0, DvSubcode = 1, DvVideoAuxiliary = 2;
+
+      // What's said in the subcode and the auxiliary is in packs of 5 bytes, told by their first.
+      private const byte DvTimecodePack = 0x13, DvRecordingDatePack = 0x62, DvRecordingTimePack = 0x63;
+
+      /// <summary>
+      /// The two digits of a byte of a pack of DV, of which the bits that aren't of them are
+      /// masked off, or null when they aren't digits, as of a pack that says nothing (0xFF).
+      /// </summary>
+      private static int? DvDigits(byte value, byte mask)
+      {
+         int tens = (value & mask) >> 4, units = value & 0x0F;
+
+         return ((tens > 9) || (units > 9)) ? null : (tens * 10) + units;
+      }
+
+      /// <summary>
+      /// The timecode of a DV frame, as 00:09:04:23, or 00:09:04;23 of a drop-frame one, and when
+      /// it was recorded by the clock of the camcorder, either of which is null when the frame
+      /// doesn't say or isn't one.
+      /// </summary>
+      /// <param name="frame">A DV frame, or the start of one, as it's stored.</param>
+      internal static (string? Timecode, DateTime? Recorded) ParseDv(byte[] frame)
+      {
+         string? timecode = null;
+         (int Year, int Month, int Day)? date = null;
+         (int Hour, int Minute, int Second)? time = null;
+
+         // 625 lines at 50 fields a second, as PAL, of which a timecode never drops frames
+         bool fifty = false;
+
+         for (int offset = 0; offset + DvBlockLength <= frame.Length; offset += DvBlockLength)
+         {
+            int kind = frame[offset] >> 5;
+
+            if (kind == DvHeader)
+            {
+               fifty = (frame[offset + 3] & 0x80) != 0;
+               continue;
+            }
+
+            // The subcode has 6 packs each after 3 bytes of its own, and the auxiliary 15 in a row
+            (int count, int first, int step) = kind switch
+            {
+               DvSubcode => (6, 6, 8),
+               DvVideoAuxiliary => (15, 3, 5),
+               _ => (0, 0, 0),
+            };
+
+            for (int index = 0; index < count; index++)
+            {
+               var pack = frame.AsSpan(offset + first + (index * step), 5);
+
+               switch (pack[0])
+               {
+                  case DvTimecodePack when timecode == null:
+                  {
+                     int? frames = DvDigits(pack[1], 0x3F), seconds = DvDigits(pack[2], 0x7F), minutes = DvDigits(pack[3], 0x7F), hours = DvDigits(pack[4], 0x3F);
+
+                     if ((frames is null) || (seconds is null or > 59) || (minutes is null or > 59) || (hours is null or > 23)) break;
+
+                     bool drop = !fifty && ((pack[1] & 0x40) != 0);
+
+                     timecode = string.Format(CultureInfo.InvariantCulture, "{0:00}:{1:00}:{2:00}{3}{4:00}", hours, minutes, seconds, drop ? ";" : ":", frames);
+
+                     break;
+                  }
+
+                  case DvRecordingDatePack when date == null:
+                  {
+                     int? day = DvDigits(pack[2], 0x3F), month = DvDigits(pack[3], 0x1F), year = DvDigits(pack[4], 0xFF);
+
+                     if ((day is null or < 1 or > 31) || (month is null or < 1 or > 12) || (year is null)) break;
+
+                     // Of two digits: DV is of 1995, so 75 to 99 are of the century before
+                     date = (((year >= 75) ? 1900 : 2000) + year.Value, month.Value, day.Value);
+
+                     break;
+                  }
+
+                  case DvRecordingTimePack when time == null:
+                  {
+                     int? seconds = DvDigits(pack[2], 0x7F), minutes = DvDigits(pack[3], 0x7F), hours = DvDigits(pack[4], 0x3F);
+
+                     if ((seconds is null or > 59) || (minutes is null or > 59) || (hours is null or > 23)) break;
+
+                     time = (hours.Value, minutes.Value, seconds.Value);
+
+                     break;
+                  }
+               }
+            }
+
+            if ((timecode != null) && (date != null) && (time != null)) break;
+         }
+
+         DateTime? recorded = null;
+
+         if ((date != null) && (date.Value.Day <= DateTime.DaysInMonth(date.Value.Year, date.Value.Month)))
+         {
+            // By the clock of the camcorder, which says nothing of its time zone
+            recorded = new DateTime(date.Value.Year, date.Value.Month, date.Value.Day, time?.Hour ?? 0, time?.Minute ?? 0, time?.Second ?? 0, DateTimeKind.Unspecified);
+         }
+
+         return (timecode, recorded);
       }
 
       // The subtitles of a file of their own, of the extension of each, and of the codec ffprobe

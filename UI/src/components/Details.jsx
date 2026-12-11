@@ -498,8 +498,9 @@ export class Details extends Component {
     dates(source, metadata) {
         return [
             ["Taken", date(source.dateTaken)],
-            // when a video was recorded, which only the video itself says
-            ["Recorded", date(metadata?.video?.recorded)],
+            // when a video was recorded, which only the video itself says: by the clock of the
+            // camera, as it is, of one that says nothing of its time zone
+            ["Recorded", date(metadata?.video?.recorded ?? metadata?.video?.recordedLocal)],
             ["Added", date(source.dateAdded)],
             ["Created", date(source.dateCreated)],
             ["Modified", date(source.dateModified)],
