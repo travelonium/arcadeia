@@ -1,0 +1,29 @@
+/* What the controls have beyond those of the skin, in its layer for the two to be told apart by their selectors alone. */
+@layer components {
+  /* The buttons in the middle of a player that's touched skip as far, so those of the bar would be there twice. */
+  @media (pointer: coarse) {
+    .media-skin .video-controls-seek-button {
+      display: none;
+    }
+  }
+
+  /* A player that isn't wide leaves the room to its progress bar: first the quality beside the cog, which its menu tells too. */
+  @container media-root (width < 42rem) {
+    .media-skin .media-quality-playing {
+      display: none;
+    }
+
+    .media-skin .media-settings-menu-trigger:has(.media-quality-playing) {
+      width: var(--media-control-size);
+      padding-inline: 0;
+    }
+  }
+
+  /* Then the skipping, which the arrow keys do too, and the repeating of the whole video, which is in the menu of the player. */
+  @container media-root (width < 32rem) {
+    .media-skin .video-controls-seek-button,
+    .media-skin .video-controls-loop-button {
+      display: none;
+    }
+  }
+}

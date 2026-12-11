@@ -1,0 +1,17 @@
+@layer components {
+    /* the cog is as wide as it and the quality playing beside it take */
+    .media-skin .media-settings-menu-trigger:has(.media-quality-playing) {
+        width: auto;
+        grid-auto-flow: column;
+        column-gap: calc(var(--media-spacing, 4px) * 1.5);
+        padding-inline: calc(var(--media-spacing, 4px) * 2);
+    }
+
+    .media-skin .media-quality-playing {
+        font-size: 0.75rem;
+        font-weight: 500;
+        line-height: 1;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+    }
+}

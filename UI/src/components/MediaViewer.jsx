@@ -43,30 +43,6 @@ export class MediaViewer extends Component {
             start: null,    // where the video is to start at, of a chapter its details were opened at
             show: false,
             expanded: false,
-            videoJsOptions: {
-                inactivityTimeout: 5000,
-                aspectRatio: "16:9",
-                responsive: true,
-                autoplay: true,
-                controls: true,
-                controlBar: {
-                    skipButtons: {
-                        backward:30,
-                        forward: 30
-                    }
-                },
-                html5: {
-                    // load a subtitle once it's picked rather than every one of them when the video
-                    // opens: a video may have dozens, each of which the server reads the whole
-                    // video for and the browser stops to take in
-                    preloadTextTracks: false,
-                    vhs: {
-                        // pick the quality the server keeps up with, which is the copy of a video when
-                        // it can be copied, rather than one no larger than the player
-                        limitRenditionByPlayerDimensions: false,
-                    },
-                },
-            },
             viewerJsOptions: {
                 inline: true,
                 title: false,
@@ -83,9 +59,6 @@ export class MediaViewer extends Component {
         if (source.type === "Photo") {
             if (expanded) this.photoViewer.current.viewer.full();
             else this.photoViewer.current.viewer.exit();
-        } else {
-            if (expanded) this.videoPlayer.current.player.fill(true);
-            else this.videoPlayer.current.player.aspectRatio(this.state.videoJsOptions.aspectRatio);
         }
     }
 
@@ -109,11 +82,9 @@ export class MediaViewer extends Component {
             if (value) this.photoViewer.current.viewer.full();
             else this.photoViewer.current.viewer.exit();
         } else {
+            // the player fills the viewer while it's expanded, and is as wide as a film otherwise
             this.setState({
                 expanded: value
-            }, () => {
-                if (value) this.videoPlayer.current.player.fill(true);
-                else this.videoPlayer.current.player.aspectRatio(this.state.videoJsOptions.aspectRatio);
             });
         }
     }
@@ -153,7 +124,7 @@ export class MediaViewer extends Component {
             case "Photo":
                 return <PhotoViewer ref={this.photoViewer} options={this.state.viewerJsOptions} sources={this.state.sources} />
             case "Video":
-                return <VideoPlayer ref={this.videoPlayer} options={this.state.videoJsOptions} sources={this.state.sources} start={this.state.start} sound={this.props.sound} onSoundChange={this.props.setPlayerSound} />
+                return <VideoPlayer ref={this.videoPlayer} expanded={this.state.expanded} sources={this.state.sources} start={this.state.start} sound={this.props.sound} onSoundChange={this.props.setPlayerSound} />
             default:
                 return <></>;
         }

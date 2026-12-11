@@ -20,116 +20,82 @@
 
 import React from 'react';
 import cx from 'classnames';
-import videojs from 'video.js';
 import { isEqual } from 'lodash';
+import { VideoPlayer as Player, Video, usePlayer } from '@videojs/react/video';
+import { HlsJsVideo } from '@videojs/react/media/hlsjs-video';
+import { VideoSkin } from './videojs/video/skin';
+import { quality } from './videojs/quality/quality';
 import { extract } from '../utils';
-import "jb-videojs-hls-quality-selector";
-import '../plugins/video.js/videojs-vtt-thumbnails';
-import '../plugins/video.js/videojs-ab-loop';
+
+// what the video is of once it failed to load, as MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED
+const MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
+
+// what a playlist is told to the player as, for it not to go by the name of its file
+const PLAYLIST = 'application/vnd.apple.mpegurl';
+
+// what a press of space or enter on is the pressing of it itself, rather than a key for the video
+const PRESSED = 'button, a[href], [role="button"], [role^="menuitem"]';
+
+/**
+ * Tells of the store of the player it's inside, which is what's asked for the player to go
+ * full screen or to show its controls.
+ */
+function Store({ onStore }) {
+    const store = usePlayer();
+    React.useEffect(() => {
+        onStore(store);
+        return () => onStore(null);
+    }, [store, onStore]);
+    return null;
+}
 
 export class VideoPlayer extends React.Component {
 
+    static defaultProps = {
+        autoplay: true,
+    };
+
     constructor(props) {
         super(props);
-        this.player = null;
-        this.videoJsContainer = React.createRef();
+        // the video element, and what plays a playlist in it, which a video played as it is has none of
+        this.media = null;
+        this.adapter = null;
+        this.store = null;
+        // the subtitles of the source, as they're added
+        this.tracks = [];
+        this.attempt = 0;
+        const sources = this.sources(props.sources);
+        this.state = {
+            source: sources?.[0] ?? null,
+            // counts the loads, each of which is played by a video element of its own
+            load: 0,
+            thumbnails: null,
+            subtitles: [],
+        };
+        this.setMedia = this.setMedia.bind(this);
+        this.setAdapter = this.setAdapter.bind(this);
+        this.setStore = this.setStore.bind(this);
+        this.onKeyDown = this.onKeyDown.bind(this);
+        this.onPlayerError = this.onPlayerError.bind(this);
+        this.onPlayerVolumeChange = this.onPlayerVolumeChange.bind(this);
+        this.onPlayerLoadedMetadata = this.onPlayerLoadedMetadata.bind(this);
     }
 
     componentDidMount() {
-        this.attempt = 0;
-        if (!this.player) {
-            const sound = this.sound;
-            const sources = this.sources(this.props.sources);
-            // start muted when it was left so, or the sound would be heard until the player is ready
-            const options = { ...this.props.options, sources, ...((sound.muted != null) && { muted: sound.muted }) };
-            const videoElement = document.createElement('video-js');
-            videoElement.classList.add('vjs-big-play-centered');
-            if (this.videoJsContainer.current) {
-                this.videoJsContainer.current.appendChild(videoElement);
-                this.player = videojs(videoElement, options, this.onPlayerReady.bind(this));
-                if (sound.volume != null) this.player.volume(sound.volume);
-                // only once the remembered sound is in place, or the defaults of the player would replace it
-                this.player.ready(() => this.player.on('volumechange', this.onPlayerVolumeChange.bind(this)));
-                this.player.abLoop();
-                this.player.on('loadstart', this.onPlayerLoadStart.bind(this));
-                this.player.on('loadeddata', this.onPlayerLoadedData.bind(this));
-                this.player.on('error', this.onPlayerError.bind(this));
-                this.player.on('loadedmetadata', this.onPlayerLoadedMetadata.bind(this));
-                if (this.props.sources.length === 1) {
-                    this.player.hlsQualitySelector({
-                        vjsIconClass: "vjs-icon-cog",
-                        displayCurrentQuality: false,
-                    });
-                    // the plugin is in place once the player is ready, as it puts it then
-                    this.player.ready(() => this.switchQualityAtOnce());
-                    // the picture changes size as the quality playing does, and has none while loading
-                    this.player.on(['resize', 'loadstart', 'loadedmetadata'], () => this.showQuality());
-                    // the menu of the qualities is as tall as the player has room for
-                    this.player.ready(() => this.measure());
-                    this.player.on(['playerresize', 'fullscreenchange'], () => this.measure());
-                }
-                this.attach();
-                this.start(this.props.start);
-            }
-        }
+        this.mounted = true;
+        this.attach();
+        this.start(this.props.start);
+    }
+
+    componentWillUnmount() {
+        this.mounted = false;
     }
 
     /**
-     * Have a quality picked in the cog played at once, whether one by hand or the player's own pick
-     * of them all. The selector only enables the quality picked and disables the others, which
-     * leaves the player playing what it has buffered of the one before, as long as half a minute.
+     * Whether a source is the playlist of a video converted rather than the video itself.
      */
-    switchQualityAtOnce() {
-        const selector = this.player?.hlsQualitySelector;
-        if (typeof selector?.setQuality !== 'function' || selector.switchesAtOnce) return;
-        const setQuality = selector.setQuality.bind(selector);
-        selector.setQuality = (quality) => {
-            setQuality(quality);
-            this.playQualityAtOnce();
-            this.showQuality();
-        };
-        selector.switchesAtOnce = true;
-    }
-
-    /**
-     * Drop what's buffered and load the quality the player picks now, of those enabled, from where
-     * it's playing. Its own fast quality change does so only for a quality whose playlist it has
-     * yet to load: of one it has already, it switches to it after what's buffered, and leaves the
-     * next change of quality, even one of the automatic choice, to drop what's buffered then.
-     */
-    playQualityAtOnce() {
-        const player = this.player;
-        const controller = player?.tech?.({ IWillNotUseThisInPlugins: true })?.vhs?.playlistController_;
-        const loader = controller?.mainPlaylistLoader_;
-        if ((typeof controller?.selectPlaylist !== 'function') || (typeof loader?.media !== 'function')) return;
-        // the player's own change comes a tenth of a second after the selector enabled a quality,
-        // to the last one it enabled. Asked for again, it's to the one the player picks, which is
-        // the one it's playing by then, so it does nothing
-        controller.fastQualityChange_?.();
-        if ((typeof controller.switchMedia_ !== 'function') || (typeof controller.runFastQualitySwitch_ !== 'function')) return;
-        const media = controller.selectPlaylist();
-        if (!media) return;
-        if (media === loader.media()) {
-            // it's loading that quality already, so nothing is dropped unless another is on screen yet
-            const size = media.attributes?.RESOLUTION;
-            if (!size || ((size.width === player.videoWidth?.()) && (size.height === player.videoHeight?.()))) return;
-        } else {
-            controller.switchMedia_(media, 'fast-quality');
-        }
-        // a playlist it has is switched to by now, and one it hasn't once it's loaded
-        if (loader.media() === media) controller.runFastQualitySwitch_();
-        else controller.waitingForFastQualityPlaylistReceived_ = true;
-    }
-
-    /**
-     * Tell the stylesheet how tall the player is, for the menu of the qualities to take the room
-     * there is above the controls rather than the few rows video.js gives the menu of a player
-     * that isn't wide, which left the automatic choice at its end out of sight.
-     */
-    measure() {
-        const player = this.player;
-        const height = player?.currentHeight?.();
-        if (height > 0) player.el?.()?.style?.setProperty?.('--player-height', `${height}px`);
+    static isPlaylist(source) {
+        return /\/master\.m3u8(\?.*)?$/.test(source ?? '');
     }
 
     /**
@@ -138,31 +104,29 @@ export class VideoPlayer extends React.Component {
      * its own, as in "Auto (1080p)".
      */
     static quality(automatic, width, height, auto = 'Auto') {
-        const pixels = Math.min(width, height);
-        if (!(pixels > 0)) return '';
-        return automatic ? `${auto} (${pixels}p)` : `${pixels}p`;
+        return quality(automatic, width, height, auto);
     }
 
     /**
-     * Show the quality playing beside the cog, which its menu doesn't tell of the automatic choice.
-     * It's that of the picture on screen rather than the one the player is loading, which is up to
-     * half a minute ahead of it, and nothing of a video that has no qualities to pick from.
+     * Take the video element of the source loaded, which is another with every load, and give
+     * it the sound and the repeating of the one before it: the remembered sound at first.
      */
-    showQuality() {
-        const player = this.player;
-        const button = player?.el?.()?.querySelector?.('.vjs-quality-selector > button');
-        if (!button) return;
-        let label = button.querySelector('.vjs-quality-playing');
-        if (!label) {
-            label = document.createElement('span');
-            label.className = 'vjs-quality-playing';
-            button.appendChild(label);
+    setMedia(media) {
+        if (media && (media !== this.heard)) {
+            // once, as an element may be given again that has been given a sound of its own since
+            this.heard = media;
+            const { volume, muted } = this.reported ?? this.sound;
+            if (volume != null) media.volume = volume;
+            if (muted != null) media.muted = muted;
+            if (this.looping != null) media.loop = this.looping;
+        } else if (!media && this.media) {
+            this.looping = this.media.loop;
         }
-        const levels = Array.from(player.qualityLevels?.() ?? []);
-        // a quality picked by hand is the only one left enabled
-        const automatic = (levels.length < 2) || (levels.filter(level => level.enabled).length !== 1);
-        const text = levels.length ? VideoPlayer.quality(automatic, player.videoWidth(), player.videoHeight(), player.localize('Auto')) : '';
-        if (label.textContent !== text) label.textContent = text;
+        this.media = media;
+    }
+
+    setAdapter(adapter) {
+        this.adapter = adapter;
     }
 
     /**
@@ -178,19 +142,19 @@ export class VideoPlayer extends React.Component {
 
     seek() {
         const pending = this.pending;
-        if (!pending || !this.player) return;
+        if (!pending || !this.media) return;
         if (pending.id !== this.props.sources[0]?.id) {
             this.pending = null;
             return;
         }
         // nothing can be sought before the metadata of the video is loaded
-        if (this.player.readyState() < 1) return;
+        if (this.media.readyState < 1) return;
         this.pending = null;
         // the playlist of a video converted starts the player's own HLS engine there itself, and
         // seeking too would have the segment it starts at converted twice, but a browser playing
         // HLS of its own, as Safari does, is sought as any other
-        if ((pending === this.started) && this.player.tech?.({ IWillNotUseThisInPlugins: true })?.vhs) return;
-        this.player.currentTime(pending.time);
+        if ((pending === this.started) && this.adapter?.engine) return;
+        this.media.currentTime = pending.time;
     }
 
     onPlayerLoadedMetadata() {
@@ -205,54 +169,45 @@ export class VideoPlayer extends React.Component {
         if (this.props.sources.length !== 1) return;
         const source = this.props.sources[0];
         const thumbnails = window.location.origin + "/api/thumbnails/" + source.id + "/sprite.vtt";
-        if (typeof this.player.vttThumbnails?.src === 'function') {
-            // the plugin has already been initialized for a previous source
-            this.player.vttThumbnails.src(thumbnails);
-        } else {
-            this.player.vttThumbnails({
-                src: thumbnails,
-                showTimestamp: false,
-            });
+        // drop the subtitles of the previous source
+        this.tracks = [];
+        let embedded = [];
+        try {
+            embedded = source.subtitles ? JSON.parse(source.subtitles) : [];
+        } catch {
+            embedded = [];
         }
-        // unlike vttThumbnails/hlsQualitySelector, addRemoteTextTrack needs the tech to be attached,
-        // which isn't guaranteed immediately after construction - called too early it silently
-        // no-ops, so it must wait for the player to be ready.
-        this.player.ready(() => {
-            // the source may have changed again while waiting
-            if (this.props.sources[0] !== source) return;
-            // drop the subtitles of the previous source
-            const tracks = this.player.remoteTextTracks();
-            for (let index = (tracks?.length ?? 0) - 1; index >= 0; index--) {
-                this.player.removeRemoteTextTrack(tracks[index]);
-            }
-            let embedded = [];
-            try {
-                embedded = source.subtitles ? JSON.parse(source.subtitles) : [];
-            } catch {
-                embedded = [];
-            }
-            if (!Array.isArray(embedded)) embedded = [];
-            // what's asked for below is of this attaching alone: a later one drops what this
-            // one added and adds its own, so that no subtitle is ever there twice
-            const attaching = this.attaching = (this.attaching ?? 0) + 1;
-            const current = () => this.player && !this.player.isDisposed?.() && (this.attaching === attaching) && (this.props.sources[0] === source);
-            if (embedded.length > 0) {
-                // the video has its own subtitle streams - use those instead of a
-                // whisper transcript, one track per embedded stream.
-                const indexed = embedded.map((subtitle) => ({ index: subtitle.Index, language: subtitle.Language }));
-                this.attachEmbedded(source, indexed, current).then(() => this.attachExternal(source, current));
-            } else {
-                this.player.addRemoteTextTrack({
-                    kind: "subtitles",
-                    src: window.location.origin + "/api/preview/video/" + source.id + "/subtitles.vtt",
-                    srclang: source.transcriptLanguage || "en",
-                    label: "Transcript",
-                    default: false,
-                }, false);
-                this.attachExternal(source, current);
-            }
-        });
+        if (!Array.isArray(embedded)) embedded = [];
+        // what's asked for below is of this attaching alone: a later one drops what this
+        // one added and adds its own, so that no subtitle is ever there twice
+        const attaching = this.attaching = (this.attaching ?? 0) + 1;
+        const current = () => (this.mounted !== false) && (this.attaching === attaching) && (this.props.sources[0] === source);
+        if (embedded.length > 0) {
+            // the video has its own subtitle streams - use those instead of a
+            // whisper transcript, one track per embedded stream.
+            const indexed = embedded.map((subtitle) => ({ index: subtitle.Index, language: subtitle.Language }));
+            this.setState({ thumbnails, subtitles: [] });
+            this.attachEmbedded(source, indexed, current).then(() => this.attachExternal(source, current));
+        } else {
+            this.addSubtitles([{
+                src: window.location.origin + "/api/preview/video/" + source.id + "/subtitles.vtt",
+                srclang: source.transcriptLanguage || "en",
+                label: "Transcript",
+            }], { thumbnails });
+            this.attachExternal(source, current);
+        }
     }
+
+    /**
+     * Add subtitles to those of the source, none of which is shown until it's picked, which is
+     * when it's loaded: a video may have dozens, each of which the server reads the whole video
+     * for and the browser stops to take in.
+     */
+    addSubtitles(subtitles, state = {}) {
+        this.tracks = [...this.tracks, ...subtitles.map((subtitle) => ({ kind: "subtitles", ...subtitle, default: false }))];
+        this.setState({ ...state, subtitles: this.tracks });
+    }
+
     /**
      * The name of a language of the code a subtitle tells it by, such as eng, the code itself
      * when it has no name, or nothing when it tells of none.
@@ -294,21 +249,16 @@ export class VideoPlayer extends React.Component {
     /**
      * Adds the subtitles in the video, as the video has them now when that can be asked, for the
      * titles that tell two of a language apart, and as it had them when it was scanned otherwise.
-     * A subtitle can't be given another name once it's added, so they're added when it's known.
      */
     attachEmbedded(source, indexed, current) {
         const add = (subtitles) => {
             if (!current()) return;
             const labels = VideoPlayer.subtitleLabels(subtitles, this.subtitleLabels());
-            subtitles.forEach((subtitle, index) => {
-                this.player.addRemoteTextTrack({
-                    kind: "subtitles",
-                    src: window.location.origin + "/api/preview/video/" + source.id + "/subtitles/" + subtitle.index + ".vtt",
-                    srclang: subtitle.language || "und",
-                    label: labels[index],
-                    default: false,
-                }, false);
-            });
+            this.addSubtitles(subtitles.map((subtitle, index) => ({
+                src: window.location.origin + "/api/preview/video/" + source.id + "/subtitles/" + subtitle.index + ".vtt",
+                srclang: subtitle.language || "und",
+                label: labels[index],
+            })));
         };
         return fetch("/api/preview/video/" + source.id + "/subtitles/embedded.json")
             .then((response) => response.ok ? response.json() : null)
@@ -319,36 +269,24 @@ export class VideoPlayer extends React.Component {
      * The names of the subtitles the player has now.
      */
     subtitleLabels() {
-        const tracks = this.player?.remoteTextTracks?.();
-        return Array.from({ length: tracks?.length ?? 0 }, (_, index) => tracks[index]?.label).filter(Boolean);
+        return this.tracks.map((track) => track.label).filter(Boolean);
     }
-    attachExternal(source, current = () => this.player && !this.player.isDisposed?.() && (this.props.sources[0] === source)) {
+    attachExternal(source, current = () => (this.mounted !== false) && (this.props.sources[0] === source)) {
         return fetch("/api/preview/video/" + source.id + "/subtitles.json")
             .then((response) => response.ok ? response.json() : [])
             .then((subtitles) => {
                 // the source may have changed, or the player gone, while they were asked for
                 if (!current()) return;
                 const beside = (Array.isArray(subtitles) ? subtitles : []).filter((subtitle) => subtitle?.file);
+                if (beside.length === 0) return;
                 const labels = VideoPlayer.subtitleLabels(beside, this.subtitleLabels());
-                beside.forEach((subtitle, index) => {
-                    this.player.addRemoteTextTrack({
-                        kind: "subtitles",
-                        src: window.location.origin + "/api/preview/video/" + source.id + "/subtitles/external/" + encodeURIComponent(subtitle.file),
-                        srclang: subtitle.language || "und",
-                        label: labels[index],
-                        default: false,
-                    }, false);
-                });
+                this.addSubtitles(beside.map((subtitle, index) => ({
+                    src: window.location.origin + "/api/preview/video/" + source.id + "/subtitles/external/" + encodeURIComponent(subtitle.file),
+                    srclang: subtitle.language || "und",
+                    label: labels[index],
+                })));
             })
             .catch(() => {});
-    }
-
-    // destroy player on unmount
-    componentWillUnmount() {
-        if (this.player && !this.player.isDisposed()) {
-            this.player.dispose();
-            this.player = null;
-        }
     }
 
     componentDidUpdate(prevProps) {
@@ -383,24 +321,77 @@ export class VideoPlayer extends React.Component {
     }
 
     onPlayerVolumeChange() {
-        const sound = { volume: this.player.volume(), muted: this.player.muted() };
+        if (!this.media) return;
+        const sound = { volume: this.media.volume, muted: this.media.muted };
         // the store hears of a change only, as dragging the volume reports the same one over and over
         if (isEqual(sound, this.reported ?? this.sound)) return;
         this.reported = sound;
         this.props.onSoundChange?.(sound);
     }
 
-    onPlayerReady() { }
+    setStore(store) {
+        this.store = store;
+    }
 
-    onPlayerLoadStart() { }
+    /**
+     * Shows the controls as a move of the mouse over the player does, for what a key did to the
+     * video to be seen.
+     */
+    wake() {
+        this.store?.state.toggleControls?.(true);
+    }
 
-    onPlayerLoadedData() { }
+    toggleFullscreen() {
+        const state = this.store?.state;
+        if (!state?.requestFullscreen) return;
+        // a browser that refuses says so in the promise, which there's nothing to do about
+        Promise.resolve(state.isFullscreen ? state.exitFullscreen() : state.requestFullscreen()).catch(() => {});
+    }
 
+    toggleMuted() {
+        if (this.media) this.media.muted = !this.media.muted;
+    }
+
+    togglePaused() {
+        if (!this.media) return;
+        if (this.media.paused) {
+            Promise.resolve(this.media.play()).catch(() => {});
+        } else {
+            this.media.pause();
+        }
+    }
+
+    /**
+     * Moves the video as many seconds on, or back when there are fewer than none.
+     */
+    seekBy(seconds) {
+        if (this.media) this.media.currentTime = Math.max(0, this.media.currentTime + seconds);
+    }
+
+    /**
+     * Turns the volume up by as much, or down when it's less than nothing.
+     */
+    volumeBy(step) {
+        if (this.media) this.media.volume = Math.min(Math.max(this.media.volume + step, 0), 1);
+    }
+
+    /**
+     * A key the player acted on itself goes no further, as whatever listens for keys beyond it,
+     * the library for one, would act on it again: seek twice, or pause what a press of space on
+     * the play button has just played.
+     */
+    onKeyDown(event) {
+        const pressed = ((event.key === ' ') || (event.key === 'Enter')) && event.target.matches?.(PRESSED);
+        if (event.nativeEvent.defaultPrevented || pressed) event.stopPropagation();
+    }
+
+    /**
+     * A video the browser can't play as it is, is played converted instead. Any other error, and
+     * one of a video converted already, is left for the player to tell of.
+     */
     onPlayerError() {
-        let error = this.player.error();
-        // check if the error code is 4 (MEDIA_ERR_SRC_NOT_SUPPORTED)
-        if (error && error.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED) {
-            this.player.error(null); // clear the error state
+        const error = this.media?.error;
+        if (error && (error.code === MEDIA_ERR_SRC_NOT_SUPPORTED)) {
             this.reload(true); // try to reload the player forcing format conversion
         }
     }
@@ -439,17 +430,60 @@ export class VideoPlayer extends React.Component {
         return "/api/preview/video/" + item.id + "/master.m3u8" + query;
     }
 
+    /**
+     * Load the sources anew, converted when forced to, unless they've been given up on.
+     */
     reload(force = false) {
-        let sources = this.sources(this.props.sources, force);
-        this.player.autoplay(this.props.options.autoplay);
-        if (sources) this.player.src(sources);
+        const sources = this.sources(this.props.sources, force);
+        if (sources) this.setState((state) => ({ source: sources[0] ?? null, load: state.load + 1 }));
     }
 
-    // wrap the player in a div with a `data-vjs-player` attribute so videojs won't create additional wrapper in the DOM
-    // see https://github.com/videojs/video.js/pull/3856
+    /**
+     * What plays the source: the player's HLS engine a playlist, where the browser plays none of
+     * its own, and the browser itself anything else.
+     */
+    video() {
+        const { source, load, thumbnails, subtitles } = this.state;
+        if (!source) return null;
+        const props = {
+            ref: this.setMedia,
+            autoPlay: !!this.props.autoplay,
+            playsInline: true,
+            onVolumeChange: this.onPlayerVolumeChange,
+            onLoadedMetadata: this.onPlayerLoadedMetadata,
+        };
+        const tracks = [
+            // the thumbnails of the progress bar
+            thumbnails ? <track key={thumbnails} kind="metadata" label="thumbnails" src={thumbnails} default /> : null,
+            ...subtitles.map((subtitle) => <track key={subtitle.src} kind={subtitle.kind} src={subtitle.src} srcLang={subtitle.srclang} label={subtitle.label} />),
+        ];
+        if (!VideoPlayer.isPlaylist(source)) return <Video key={load} {...props} src={source} onError={this.onPlayerError}>{tracks}</Video>;
+        // the same one for as long as the playlist is, or it would be loaded again
+        if (this.playing?.src !== source) {
+            this.playing = {
+                src: source,
+                type: PLAYLIST,
+                // pick the quality the server keeps up with, which is the copy of a video when
+                // it can be copied, rather than one no larger than the player
+                capRenditionToPlayerSize: false,
+                // have no more than the next minute asked of the server, which converts every
+                // segment as it's asked for, rather than as much as ten of them ahead
+                engine: { hlsJs: { maxBufferLength: 30, maxMaxBufferLength: 60 } },
+            };
+        }
+        return <HlsJsVideo key={load} {...props} mediaRef={this.setAdapter} source={this.playing}>{tracks}</HlsJsVideo>;
+    }
+
     render() {
         return (
-            <div ref={this.videoJsContainer} className={cx(this.props.className, "video-player")} data-vjs-player />
+            <div className={cx(this.props.className, "video-player", { expanded: this.props.expanded })} onKeyDown={this.onKeyDown}>
+                <Player>
+                    <Store onStore={this.setStore} />
+                    <VideoSkin>
+                        {this.video()}
+                    </VideoSkin>
+                </Player>
+            </div>
         )
     }
 }

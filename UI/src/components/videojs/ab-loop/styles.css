@@ -1,0 +1,82 @@
+/* In the layer of the skin it adds to, so the two are told apart by their selectors alone. */
+@layer components {
+  .media-ab-loop-button[data-enabled],
+  .media-video-loop-button[data-loop] {
+    color: #ffda65;
+  }
+
+  /* The progress bar is laid out as if this weren't around it. */
+  .media-ab-loop-slider {
+    display: contents;
+  }
+
+  .media-ab-loop-slider[data-selecting] .media-slider {
+    cursor: crosshair;
+  }
+
+  .media-ab-loop-marks {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    pointer-events: none;
+  }
+
+  .media-ab-loop-range {
+    position: absolute;
+    height: var(--media-spacing, 4px);
+    border-radius: 9999px;
+    background: rgb(255 218 101 / 0.55);
+  }
+
+  .media-ab-loop-marker {
+    position: absolute;
+    bottom: calc(50% + 9px);
+    translate: -50% 0;
+    padding: 0 3px;
+    border-radius: 2px;
+    color: #151515;
+    background: #ffda65;
+    font: bold 11px/1.4 Arial, sans-serif;
+    text-shadow: none;
+  }
+
+  .media-ab-loop-marker::after {
+    content: "";
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    width: 2px;
+    height: 11px;
+    translate: -50% 0;
+    background: #ffda65;
+  }
+
+  .media-ab-loop-status {
+    position: absolute;
+    z-index: 30;
+    /* at the top, as the subtitles and the thumbnails of the progress bar are over the controls */
+    top: calc(var(--media-spacing, 4px) * 3);
+    left: 50%;
+    translate: -50% 0;
+    max-width: 90%;
+    padding: 0.5em 0.8em;
+    border-radius: 4px;
+    background: rgb(0 0 0 / 0.8);
+    color: white;
+    font-size: 12px;
+    text-align: center;
+    pointer-events: none;
+    transition: opacity 0.15s ease-out;
+  }
+
+  .media-ab-loop-status:empty {
+    display: none;
+  }
+
+  /* It goes with the controls, but stays for as long as a point is yet to be picked. */
+  .media-ab-loop-status:not([data-visible]) {
+    opacity: 0;
+  }
+}

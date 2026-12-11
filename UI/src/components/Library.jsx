@@ -1433,7 +1433,7 @@ export class Library extends Component {
     onKeyDown(event) {
         if (this.editing) return;
         let photoViewer = extract(null, this.mediaViewer, 'current', 'photoViewer', 'current', 'viewer');
-        let videoPlayer = extract(null, this.mediaViewer, 'current', 'videoPlayer', 'current', 'player');
+        let videoPlayer = extract(null, this.mediaViewer, 'current', 'videoPlayer', 'current');
         if (this.viewing) {
             // handle the arrow up and down first
             switch (event.code) {
@@ -1449,38 +1449,34 @@ export class Library extends Component {
             // doesn't seem to be a next/prev, what else could it be...
             if (videoPlayer)
             {
-                videoPlayer.userActive(true);
+                videoPlayer.wake();
                 let step = this.state.options.videoPlayer.seekStep.small;
                 switch (event.code) {
                     case 'KeyF':
-                        if (videoPlayer.isFullscreen()) {
-                            videoPlayer.exitFullscreen();
-                        } else {
-                            videoPlayer.requestFullscreen();
-                        }
+                        videoPlayer.toggleFullscreen();
                         break;
                     case 'KeyM':
-                        videoPlayer.muted(videoPlayer.muted() ? false : true);
+                        videoPlayer.toggleMuted();
                         break;
                     case 'KeyK':
                     case 'Space':
-                        if (videoPlayer.paused()) videoPlayer.play(); else videoPlayer.pause();
+                        videoPlayer.togglePaused();
                         break;
                     case 'ArrowLeft':
                         if (event.metaKey) step = this.state.options.videoPlayer.seekStep.medium;
                         if (event.shiftKey) step = this.state.options.videoPlayer.seekStep.big;
-                        videoPlayer.currentTime(Math.max(0, videoPlayer.currentTime() - step));
+                        videoPlayer.seekBy(-step);
                         break;
                     case 'ArrowRight':
                         if (event.metaKey) step = this.state.options.videoPlayer.seekStep.medium;
                         if (event.shiftKey) step = this.state.options.videoPlayer.seekStep.big;
-                        videoPlayer.currentTime(videoPlayer.currentTime() + step);
+                        videoPlayer.seekBy(step);
                         break;
                     case 'ArrowUp':
-                        videoPlayer.volume(Math.min(videoPlayer.volume() + this.state.options.videoPlayer.volumeStep, 1.0));
+                        videoPlayer.volumeBy(this.state.options.videoPlayer.volumeStep);
                         break;
                     case 'ArrowDown':
-                        videoPlayer.volume(Math.max(videoPlayer.volume() - this.state.options.videoPlayer.volumeStep, 0.0));
+                        videoPlayer.volumeBy(-this.state.options.videoPlayer.volumeStep);
                         break;
                     default:
                         return;

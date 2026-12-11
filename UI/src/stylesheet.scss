@@ -19,7 +19,6 @@
  */
 
 @use "bootstrap-icons/font/bootstrap-icons.css";
-@use "video.js/dist/video-js.css";
 @use "animate.css/animate.css";
 
 // the brand colors of the logo
@@ -1918,61 +1917,26 @@ h1, h2, h3, h4, h5, h6 {
 .video-player {
     height: 100%;
 
-    .video-js {
-        .vjs-vtt-thumbnail-display {
-            transition: opacity .2s;
-            margin-bottom: 30px;
-            border: 2px solid;
-        }
+    // as wide as the viewer and of the shape of a film, until it's expanded to fill the viewer,
+    // and with the corners of the viewer rather than ones of its own
+    .media-container {
+        --media-border-radius: 0;
+        // a menu is as tall as the player has room for above its controls, so the qualities and
+        // most of the subtitles of a video show without scrolling
+        --media-menu-max-height: 100vh;
+        height: auto;
+        aspect-ratio: 16 / 9;
+    }
 
-        // the names in the menus with a capital to each word, rather than all in lowercase as
-        // video.js has them: English [SDH] rather than english [sdh]
-        .vjs-menu li.vjs-menu-item {
-            text-transform: capitalize;
-        }
+    &.expanded .media-container {
+        height: 100%;
+        aspect-ratio: auto;
+    }
 
-        // the cog of the qualities, with the quality playing beside it
-        .vjs-quality-selector {
-            width: auto;
-            min-width: 4em;
-
-            > button {
-                display: flex;
-                align-items: center;
-                justify-content: center;
-                width: 100%;
-                padding: 0 0.6em;
-
-                .vjs-icon-placeholder {
-                    flex: none;
-                    position: relative;
-                    width: 2.8em;
-                    height: 100%;
-                }
-            }
-
-            // its menu, of 10em, in the middle of the cog however wide the quality makes it
-            .vjs-menu {
-                left: 50%;
-                margin-left: -5em;
-            }
-
-            // and as tall as the player has room for above its controls, of 3em, and the gap of
-            // 1.5em over them, so every quality and the automatic choice show without scrolling
-            // where they fit. It's 15em, as video.js has it, until the player is measured
-            .vjs-menu .vjs-menu-content {
-                max-height: calc(var(--player-height, 20em) - 5em);
-            }
-
-            .vjs-quality-playing {
-                font-size: 1.1em;
-                white-space: nowrap;
-
-                &:empty {
-                    display: none;
-                }
-            }
-        }
+    // the player is styled in layers, which the styles of the page around it, in none, would
+    // otherwise come before: its buttons would be those of the page, with corners of their own
+    .media-container * {
+        all: revert-layer;
     }
 }
 
