@@ -20,6 +20,7 @@
 
 import pb from 'path-browserify';
 import initialState from './initialState';
+import { mapProvider } from '../../maps';
 import { sensitivityLevel } from '../../similar';
 import { createSlice } from '@reduxjs/toolkit';
 
@@ -248,6 +249,9 @@ export const uiSlice = createSlice({
         setSimilarSensitivity: (state, action) => {
             state.similar = { ...state.similar, sensitivity: sensitivityLevel(action.payload) };
         },
+        setMap: (state, action) => {
+            state.map = mapProvider(action.payload).value;
+        },
         setConflict: (state, action) => {
             state.uploads.conflict = ['rename', 'overwrite'].includes(action.payload) ? action.payload : initialState.uploads.conflict;
         },
@@ -311,6 +315,7 @@ export const {
     removeUploads,
     setSimultaneousUploads,
     setSimilarSensitivity,
+    setMap,
     setConflict,
     setReupload,
     pauseUploads,

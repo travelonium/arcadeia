@@ -19,7 +19,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { uiSlice, setSimilarSensitivity, setPlayerSound, setReupload, setConflict, queueUpload, pauseUploads, removeUploads, updateUpload, switchUploadState } from './slice';
+import { uiSlice, setSimilarSensitivity, setMap, setPlayerSound, setReupload, setConflict, queueUpload, pauseUploads, removeUploads, updateUpload, switchUploadState } from './slice';
 
 const reducer = uiSlice.reducer;
 
@@ -249,6 +249,21 @@ describe('setConflict', () => {
     it('renames for anything else', () => {
         const state = reducer(makeState(), setConflict('reject'));
         expect(state.uploads.conflict).toBe('rename');
+    });
+});
+
+describe('setMap', () => {
+    it('sets the map the locations are opened on', () => {
+        expect(reducer({ ...makeState(), map: 'google' }, setMap('apple')).map).toBe('apple');
+    });
+
+    it('goes back to Google Maps when given none or what is not a map', () => {
+        expect(reducer({ ...makeState(), map: 'apple' }, setMap()).map).toBe('google');
+        expect(reducer({ ...makeState(), map: 'apple' }, setMap('atlas')).map).toBe('google');
+    });
+
+    it('copes with a state saved before there was one', () => {
+        expect(reducer(makeState(), setMap('bing')).map).toBe('bing');
     });
 });
 

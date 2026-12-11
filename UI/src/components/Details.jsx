@@ -21,6 +21,7 @@
 import { Component } from 'react';
 import { toast } from 'react-toastify';
 import { duration, size } from '../utils';
+import { mapProvider } from '../maps';
 
 /**
  * A date as it's read in the details, or nothing when there's none.
@@ -65,13 +66,6 @@ export function exposure(seconds) {
  */
 export function coordinate(degrees, positive, negative) {
     return `${Math.abs(degrees).toFixed(5)}° ${(degrees < 0) ? negative : positive}`;
-}
-
-/**
- * The link to a location on a map, opened from the page.
- */
-export function map(latitude, longitude) {
-    return `https://www.openstreetmap.org/?mlat=${latitude}&mlon=${longitude}#map=16/${latitude}/${longitude}`;
 }
 
 /**
@@ -537,6 +531,8 @@ export class Details extends Component {
         const dates = this.dates(source, metadata);
         const path = source.path;
         const sections = [...photoSections(metadata?.photo), ...videoSections(metadata?.video)];
+        // the map the location is opened on, which is the default one unless another is set
+        const map = mapProvider(this.props.map);
         // a video of subtitles of its own isn't to be transcribed: those are shown and searched
         const transcript = ((this.state?.transcriptId === source.id) && this.state.transcript?.available) ? this.state.transcript : null;
         const transcribing = transcript && (transcript.state !== "idle");
@@ -602,7 +598,7 @@ export class Details extends Component {
                                         section.coordinates ?
                                         <>
                                             {this.copyButton(`${section.coordinates.latitude}, ${section.coordinates.longitude}`, "coordinates")}
-                                            <a className="map" href={map(section.coordinates.latitude, section.coordinates.longitude)} target="_blank" rel="noopener noreferrer" aria-label="Show on a map" title="Show on a map">
+                                            <a className="map" href={map.link(section.coordinates.latitude, section.coordinates.longitude)} target="_blank" rel="noopener noreferrer" aria-label={"Show on " + map.name} title={"Show on " + map.name}>
                                                 <i className="bi bi-geo-alt"></i>
                                             </a>
                                         </> : <></>

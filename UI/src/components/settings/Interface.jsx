@@ -23,13 +23,14 @@ import Form from 'react-bootstrap/Form';
 import Card from 'react-bootstrap/Card';
 import { useState, useEffect } from 'react';
 import Badge from 'react-bootstrap/Badge';
+import { MAPS, MAP, mapProvider } from '../../maps';
 import { SENSITIVITIES, SENSITIVITY } from '../../similar';
 import { Container, Row, Col } from 'react-bootstrap';
 import { useDispatch, useSelector } from 'react-redux';
 import uiInitialState from '../../features/ui/initialState';
 import { ToggleButton, ToggleButtonGroup } from 'react-bootstrap';
-import { selectReupload, selectConflict, selectSimilarSensitivity } from '../../features/ui/selectors';
-import { setTheme, resetView, setSimilarSensitivity, setSimultaneousUploads, setReupload, setConflict, setHistoryItems } from '../../features/ui/slice';
+import { selectReupload, selectConflict, selectSimilarSensitivity, selectMap } from '../../features/ui/selectors';
+import { setTheme, resetView, setSimilarSensitivity, setMap, setSimultaneousUploads, setReupload, setConflict, setHistoryItems } from '../../features/ui/slice';
 
 /**
  * A setting of its own, with what it does below it.
@@ -85,6 +86,7 @@ export default function Interface() {
     const theme = useSelector((state) => state.ui.theme) ?? uiInitialState.theme;
     const view = useSelector((state) => state.ui.view?.default) ?? uiInitialState.view.default;
     const sensitivity = useSelector(selectSimilarSensitivity);
+    const map = useSelector(selectMap);
     const history = useSelector((state) => state.ui.history?.items) ?? uiInitialState.history.items;
     const simultaneous = useSelector((state) => state.ui.uploads.simultaneous) ?? uiInitialState.uploads.simultaneous;
     const reupload = useSelector(selectReupload);
@@ -122,6 +124,12 @@ export default function Interface() {
                                 <Form.Range style={{width: "12rem"}} min={1} max={SENSITIVITIES.length} step={1} aria-label="Similarity"
                                     value={sensitivity} onChange={(event) => dispatch(setSimilarSensitivity(Number(event.target.value)))} />
                             </div>
+                        </Setting>
+
+                        <Setting name="map" title="Map" help={`The map the location of a photo or a video is opened on from its details. Default: ${mapProvider(MAP).name}.`}>
+                            <Form.Select size="sm" style={{width: "12rem"}} aria-label="Map" value={map} onChange={(event) => dispatch(setMap(event.target.value))}>
+                                {MAPS.map(({ value, name }) => <option key={value} value={value}>{name}</option>)}
+                            </Form.Select>
                         </Setting>
 
                         <Setting name="history" title="Search History" help={`How many of the past searches are kept to pick from. Default: ${uiInitialState.history.items}. None are kept at 0.`}>

@@ -21,8 +21,9 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { Details, date, web, exposure, coordinate, map, photoSections, videoSections, codec, bitrate, language, channels, transcriptLabel, transcriptProgress } from './Details';
+import { Details, date, web, exposure, coordinate, photoSections, videoSections, codec, bitrate, language, channels, transcriptLabel, transcriptProgress } from './Details';
 import { MediaContainer } from './MediaContainer';
+import { mapLink } from '../maps';
 
 vi.mock('react-toastify', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 import { toast } from 'react-toastify';
@@ -171,10 +172,6 @@ describe('Details of a photo', () => {
         expect(titles(photoSections({ timeZone: '+01:00' }))).toEqual(['Camera']);
     });
 
-    it('links the location to a map', () => {
-        expect(map(-33.85, 151.21)).toBe('https://www.openstreetmap.org/?mlat=-33.85&mlon=151.21#map=16/-33.85/151.21');
-    });
-
     it('shows the sections of the photo it has read the metadata of', () => {
         const source = video({ id: 'p', type: 'Photo', name: 'harbour.jpg', duration: null });
         const details = new Details({ source });
@@ -184,9 +181,18 @@ describe('Details of a photo', () => {
         expect(labels(element)).toEqual(expect.arrayContaining(['Camera', 'Aperture', 'Coordinates', 'Keywords']));
         const location = find(element, byClass('details-location'))[0];
         const link = find(location, (e) => e.type === 'a')[0];
-        expect(link.props.href).toBe(map(-33.85, 151.21));
+        expect(link.props.href).toBe('https://www.google.com/maps/search/?api=1&query=-33.85,151.21');
+        expect(link.props['aria-label']).toBe('Show on Google Maps');
         expect(link.props.rel).toBe('noopener noreferrer');
         expect(find(location, (e) => e.props?.['aria-label'] === 'Copy the coordinates')).toHaveLength(1);
+    });
+
+    it('links the location to the map set', () => {
+        const details = new Details({ source: video({ id: 'p', type: 'Photo', name: 'harbour.jpg', duration: null }), map: 'openstreetmap' });
+        details.state = { metadata: { photo: photo() }, metadataId: 'p' };
+        const link = find(find(details.render(), byClass('details-location'))[0], (e) => e.type === 'a')[0];
+        expect(link.props.href).toBe(mapLink(-33.85, 151.21, 'openstreetmap'));
+        expect(link.props.title).toBe('Show on OpenStreetMap');
     });
 
     it('shows nothing of the metadata of another file', () => {

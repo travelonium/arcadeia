@@ -75,6 +75,7 @@ describe('Interface', () => {
     it('shows the settings as they are', () => {
         expect(control('Conflict').value).toBe('rename');
         expect(control('Default View').value).toBe('card');
+        expect(control('Map').value).toBe('google');
         expect(control('Simultaneous Uploads').value).toBe('4');
         expect(radio('interface-reupload-off').checked).toBe(true);
     });
@@ -98,6 +99,14 @@ describe('Interface', () => {
         expect(store.getState().ui.uploads.simultaneous).toBe(4);
         type(control('Search History'), '-1');
         expect(store.getState().ui.history.items).toBe(100);
+    });
+
+    it('changes the map the locations are opened on', () => {
+        expect([...control('Map').options].map((option) => option.textContent)).toEqual(['Google Maps', 'Apple Maps', 'Bing Maps', 'OpenStreetMap']);
+        expect(container.querySelector('.map').textContent).toContain('Default: Google Maps.');
+        select(control('Map'), 'apple');
+        expect(store.getState().ui.map).toBe('apple');
+        expect(control('Map').value).toBe('apple');
     });
 
     it('changes the default view, the similarity and the theme', () => {

@@ -19,6 +19,7 @@
  */
 
 import { createSelector } from '@reduxjs/toolkit';
+import { mapProvider } from '../../maps';
 import { sensitivityLevel } from '../../similar';
 
 
@@ -68,6 +69,7 @@ export const selectConflict = (state) => state.ui.uploads.conflict ?? 'rename';
 
 // the states saved before there was one have none
 export const selectSimilarSensitivity = (state) => sensitivityLevel(state.ui.similar?.sensitivity);
+export const selectMap = (state) => mapProvider(state.ui.map).value;
 
 export const selectProgress = (state) => {
     console.debug('selectProgress()');

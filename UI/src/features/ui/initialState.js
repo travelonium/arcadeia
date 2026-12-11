@@ -33,6 +33,8 @@ const initialState = {
         // how alike the files listed as similar have to look, as one of the levels of similar.js
         sensitivity: 4,
     },
+    // the map the location of a photo or a video is opened on, as one of the maps of maps.js
+    map: "google",
     uploads: {
         items: [
             /*
