@@ -31,11 +31,17 @@ features:
   - title: Search your media archive
     details: Find media by filename, description or advanced query. Optional speech transcription makes spoken words searchable too.
 
+  - title: Find it by where it was taken
+    details: Photos and videos that record their location are named after the nearest city, region and country on your own server. Search for a place, or open the spot on the map you prefer.
+
   - title: Bring your media together
     details: Upload files, directories or URLs with drag and drop, and connect network storage locations. Uploads already in your library are skipped.
 
   - title: Clear out the copies
     details: Find duplicate files and the photos or videos that look alike at another size, quality or format, and select the ones to remove.
+
+  - title: Keep up with your folders
+    details: Scans pick up new and changed files and drop the entries of the ones you deleted. Scan the whole library on a schedule, or just the folder you are looking at.
 
   - title: Watch in your browser
     details: Transcode videos into web-friendly formats on the fly and browse your library from your devices.
@@ -73,6 +79,14 @@ Use Docker and Docker Compose on a compatible host, then add a few photos or vid
 ### Can I search for words spoken in videos?
 
 Yes. Optional local speech recognition makes transcribed speech searchable. It is disabled by default; enable it in [transcription settings](/docs/settings.html#transcription). Supported embedded text subtitles can also supply searchable text.
+
+### Can I find photos by where they were taken?
+
+Yes. A photo or video that records its location, as phones and cameras with GPS do, is indexed with the city, region and country of the nearest place, so searching for `Sydney` or `Australia` finds what was taken there. The names come from a list kept on your server; no coordinates are sent anywhere. Its details also link to the spot on Google Maps, Apple Maps, Bing Maps or OpenStreetMap. Read about [locations](/docs/settings.html#locations).
+
+### What happens when I add or delete files outside Arcadeia?
+
+The next scan catches up. A scan indexes new and changed files and removes the entries of files and folders that are no longer on disk; your original media is never deleted by it. Scans run at startup and every hour by default, and you can scan one folder from the library toolbar. Read [what a scan removes](/docs/settings.html#what-a-scan-removes).
 
 ### Can Arcadeia find duplicate photos and videos?
 

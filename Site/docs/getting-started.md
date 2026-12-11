@@ -91,6 +91,22 @@ Choose one option of each filter; choose it again to take it back, or **Clear Fi
 - **From** and **To** include both days; either can be left empty. Choosing one of the days above them replaces your range, and the other way round.
 - Filters are kept in the address, so the browser's back button undoes them and a link keeps them. They stay set as you move between folders, until you clear them.
 
+## Find media by place
+
+Photos and videos that record where they were taken, as those of phones and of cameras with GPS do, can be found by place: search for a city, region or country, such as `Sydney` or `Australia`. The details of such a file show the place above its coordinates, and the pin beside them opens the spot on a map. Choose which map under **Settings**, **Interface**, **Map**.
+
+The names are looked up on your server, so no coordinates leave it. Files that were in your library before this feature are named once you turn on **Force Read Missing Locations** for one scan; see [Locations](/docs/settings.html#locations).
+
+## Keep the library in step with your folders
+
+Files you upload are indexed straight away. Files you copy, change or delete on disk yourself are picked up by a scan:
+
+- A scan indexes new and changed files, then removes the entries of files and folders that are no longer there. Your original media is never deleted by a scan.
+- Scans run when Arcadeia starts and every hour by default; change that under **Settings**, **Media Scanner**.
+- To catch up on one folder now, open it and choose **Scan This Folder** at the right of the toolbar, beside **New Folder**. Progress shows in the activity panel.
+
+An entry that is removed takes its favorite mark, description and transcript with it, so automatic scans hold back unusually large removals, as when a network share fails to list its files. See [what a scan removes](/docs/settings.html#what-a-scan-removes).
+
 ## Stop and troubleshoot
 
 Stop the services without removing their persistent volumes:
@@ -113,6 +129,7 @@ docker compose -f docker-compose.yml -f docker-compose-production.yml logs --tai
 | A port is already allocated | Check whether another service is using port 80 or 443. |
 | The page is not ready | Check whether `app`, `solr` and `apache` are running and inspect their logs. |
 | Thumbnails are missing | Allow processing to finish; check application logs for FFmpeg errors. |
+| Deleted files are still listed | Scan the folder with **Scan This Folder**, or run **Start Now** under **Settings**, **Media Scanner**. An automatic scan may have [held the removal back](/docs/settings.html#what-a-scan-removes). |
 | An upload returns HTTP 413 | Check the request-body limit on any additional reverse proxy in front of Arcadeia. |
 
 Still stuck? [Open an issue](https://github.com/travelonium/arcadeia/issues) with your release version, operating system, Compose version, reproduction steps and relevant logs. Remove credentials and private paths from logs before sharing them.

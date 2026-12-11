@@ -9,7 +9,7 @@ description: "Learn how to install and configure Arcadeia, the open-source photo
 
 Arcadeia is an open-source, self-hosted photo and video library. Dynamic thumbnails preview video moments automatically, so you can recognize clips without opening every file. Search, favorites, network storage and browser playback help you revisit your archive.
 
-[Try the sample library](https://demo.arcadeia.org/Uploads/) or [install with Docker](/docs/getting-started.html). Optional [speech transcription](/docs/settings.html#transcription) makes words spoken in videos searchable. The library also finds [duplicates and files that look alike](/docs/duplicates.html).
+[Try the sample library](https://demo.arcadeia.org/Uploads/) or [install with Docker](/docs/getting-started.html). Optional [speech transcription](/docs/settings.html#transcription) makes words spoken in videos searchable. The library also finds [duplicates and files that look alike](/docs/duplicates.html), and photos and videos by [the place they were taken](/docs/settings.html#locations).
 
 <video src="./assets/introduction-video-preview.mp4" poster="/media-preview.jpg" title="Arcadeia media library preview" style="width: 100%; height: auto; border-radius: 10px;" controls muted playsinline preload="metadata"></video>
 

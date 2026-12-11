@@ -67,7 +67,7 @@ export default defineConfig({
                 downloadUrl: 'https://github.com/travelonium/arcadeia/releases',
                 screenshot: image,
                 offers: { '@type': 'Offer', price: 0, priceCurrency: 'USD', url: `${siteUrl}/docs/getting-started.html` },
-                featureList: ['Animated video thumbnails', 'Photo and video search', 'Browser playback', 'Optional local speech transcription'],
+                featureList: ['Animated video thumbnails', 'Photo and video search', 'Search by the place a photo or video was taken', 'Duplicate and similar file detection', 'Browser playback', 'Optional local speech transcription'],
             });
         } else if (pathname.startsWith('/docs/')) {
             graph.push({

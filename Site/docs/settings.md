@@ -284,7 +284,7 @@ A subtitle is loaded when it is picked, not when the video opens. The first pick
 
 ## Locations
 
-A photo or video that says where it was taken, as those of phones and of cameras with GPS do, is indexed with its coordinates and with the city, region and country of the nearest place. Its details show them above the coordinates, and searching for any of them, such as `Sydney` or `Australia`, finds the photos and videos taken there.
+A photo or video that says where it was taken, as those of phones and of cameras with GPS do, is indexed with its coordinates and with the city, region and country of the nearest place. Its details show them above the coordinates, and searching for any of them, such as `Sydney` or `Australia`, finds the photos and videos taken there. The pin beside the coordinates opens the spot on the map chosen under [**Interface**, **Map**](#interface-tab).
 
 The names come from a list of places kept on the server, the cities, towns and villages of more than 500 people of [GeoNames](https://www.geonames.org/), so no coordinates are sent anywhere to look them up. A location is named after the nearest place within 50 km. Farther than that from any, up to 200 km, it is given the region and country alone, and beyond that no name, as out at sea. There is no street address. As a place is a point rather than the area it covers, the nearest one is not always the one a location is in: close to a border it can be a town on the other side, and in a large city it can be a neighbouring municipality. The names are in English where GeoNames has them so.
 

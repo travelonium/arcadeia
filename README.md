@@ -11,12 +11,13 @@ Arcadeia is an open-source, self-hosted media library for browsing, searching an
 ## What you can do
 
 - **Browse visually:** animated video thumbnails show key moments without interaction.
-- **Search your archive:** find media with search and advanced queries.
+- **Search your archive:** find media with search and advanced queries, and photos and videos by the city or country they were taken in.
 - **Import media:** upload files, directories or URLs using drag and drop.
 - **Clear out the copies:** find duplicate files and photos or videos that look alike, and skip uploads that are already in your library.
 - **Keep favorites close:** mark files and filter your library by favorites.
 - **Play videos in the browser:** transcode into web-friendly formats on the fly.
 - **Connect network storage:** bring media from network locations into your library.
+- **Keep up with your folders:** scans pick up new and changed files and drop the entries of the ones you deleted, for the whole library or one folder.
 
 Built for people with personal media archives and self-hosting setups who want to find and revisit their files. Your library runs on your own server. Arcadeia is licensed under [AGPL-3.0](LICENSE).
 
