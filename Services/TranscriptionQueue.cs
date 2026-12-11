@@ -59,8 +59,26 @@ namespace Arcadeia.Services
       public void Complete(string id)
       {
          _queued.TryRemove(id, out _);
-         _demanded.TryRemove(id, out _);
-         _running.TryRemove(id, out _);
+
+         bool demanded = _demanded.TryRemove(id, out _);
+         bool running = _running.TryRemove(id, out _);
+
+         if (demanded || running) Notify(id);
+      }
+
+      public event Action<string>? Changed;
+
+      // Tells whoever listens that where the transcription of a video is at has changed, of which
+      // nothing that goes wrong with them is to stop the transcribing.
+      private void Notify(string id)
+      {
+         try
+         {
+            Changed?.Invoke(id);
+         }
+         catch (Exception)
+         {
+         }
       }
 
       // The Ids asked for on their own, apart from the ones enqueued with the rest: these are
@@ -91,6 +109,8 @@ namespace Arcadeia.Services
          _outcomes.TryRemove(id, out _);
          _demands.Writer.TryWrite(id);
 
+         Notify(id);
+
          return true;
       }
 
@@ -106,7 +126,11 @@ namespace Arcadeia.Services
          // one no longer waiting was transcribed meanwhile, by the other kind of worker
          var waiting = demanded ? _demanded : _queued;
 
-         return waiting.ContainsKey(id) && _running.TryAdd(id, 0);
+         if (!waiting.ContainsKey(id) || !_running.TryAdd(id, 0)) return false;
+
+         Notify(id);
+
+         return true;
       }
 
       public void Complete(string id, TranscriptOutcome outcome)

@@ -75,6 +75,12 @@ namespace Arcadeia.Services
       void Complete(string id, TranscriptOutcome outcome);
 
       /// <summary>
+      /// Raised with the Id of a video whenever where its transcription is at changes: it's asked
+      /// for on its own, it starts, by either kind of worker, or it finishes.
+      /// </summary>
+      event Action<string>? Changed;
+
+      /// <summary>
       /// Where the transcription of the given Id is at. One enqueued with the rest is idle until
       /// it's running, as it may wait for as long as transcription is disabled.
       /// </summary>

@@ -422,6 +422,160 @@ describe('Details of the transcript of a video', () => {
         expect(asked()).toHaveLength(2);
     });
 
+    // a connection to the server as SignalR gives it, with what's listened to through it
+    const connection = (state = 'Connected') => {
+        const handlers = {};
+        return {
+            state, handlers,
+            on: vi.fn((name, handler) => { handlers[name] = handler; }),
+            off: vi.fn((name, handler) => { if (handlers[name] === handler) delete handlers[name]; }),
+        };
+    };
+
+    function mountWith(source, signalRConnection, respond) {
+        globalThis.fetch = vi.fn((url, options) => url.includes('/transcript/') ? respond(url, options) : Promise.resolve({ ok: false }));
+        const details = new Details({ source, signalRConnection });
+        details.setState = vi.fn((state) => { details.state = { ...details.state, ...state }; });
+        details.componentDidMount();
+        return details;
+    }
+
+    it('asks where the transcript is at when the server tells it has changed, rather than every while', async () => {
+        const hub = connection();
+        const answers = [status({ state: 'queued' }), status({ state: 'running' }), status({ transcribed: true, language: 'en', outcome: 'transcribed' })];
+        const details = mountWith(video(), hub, () => answer(answers.shift()));
+        await settle();
+        expect(hub.on).toHaveBeenCalledWith('TranscriptionChanged', expect.any(Function));
+        expect(asked()).toHaveLength(1);
+        // it isn't asked after as often as without a connection
+        vi.advanceTimersByTime(Details.TRANSCRIPT_INTERVAL * 3);
+        await settle();
+        expect(asked()).toHaveLength(1);
+        hub.handlers.TranscriptionChanged('v');
+        await settle();
+        expect(asked()).toHaveLength(2);
+        expect(details.state.transcript.state).toBe('running');
+        hub.handlers.TranscriptionChanged('v');
+        await settle();
+        expect(details.state.transcript.state).toBe('idle');
+        // and no more once it's done
+        vi.advanceTimersByTime(Details.TRANSCRIPT_FALLBACK_INTERVAL * 2);
+        await settle();
+        expect(asked()).toHaveLength(3);
+    });
+
+    it('asks nothing when told of another video, of a photo or of no video', async () => {
+        const hub = connection();
+        let details = mountWith(video(), hub, () => answer(status()));
+        await settle();
+        hub.handlers.TranscriptionChanged('other');
+        hub.handlers.TranscriptionChanged(undefined);
+        await settle();
+        expect(asked()).toHaveLength(1);
+        details.componentWillUnmount();
+
+        details = mountWith(video({ id: 'p', type: 'Photo' }), hub, () => answer(status()));
+        hub.handlers.TranscriptionChanged('p');
+        await settle();
+        expect(asked()).toHaveLength(0);
+    });
+
+    it('still asks after a transcript being made now and then, in case of a change it was not told of', async () => {
+        const hub = connection();
+        const answers = [status({ state: 'running' }), status({ state: 'running' }), status({ transcribed: true, language: 'en' })];
+        const details = mountWith(video(), hub, () => answer(answers.shift()));
+        await settle();
+        vi.advanceTimersByTime(Details.TRANSCRIPT_FALLBACK_INTERVAL - 1);
+        await settle();
+        expect(asked()).toHaveLength(1);
+        vi.advanceTimersByTime(1);
+        await settle();
+        expect(asked()).toHaveLength(2);
+        vi.advanceTimersByTime(Details.TRANSCRIPT_FALLBACK_INTERVAL);
+        await settle();
+        expect(details.state.transcript.state).toBe('idle');
+        expect(asked()).toHaveLength(3);
+    });
+
+    it('asks as often as without a connection through one that is not connected', async () => {
+        const hub = connection('Reconnecting');
+        mountWith(video(), hub, () => answer(status({ state: 'running' })));
+        await settle();
+        vi.advanceTimersByTime(Details.TRANSCRIPT_INTERVAL);
+        await settle();
+        expect(asked()).toHaveLength(2);
+        // and as seldom again once it's connected
+        hub.state = 'Connected';
+        vi.advanceTimersByTime(Details.TRANSCRIPT_INTERVAL);
+        await settle();
+        expect(asked()).toHaveLength(3);
+        vi.advanceTimersByTime(Details.TRANSCRIPT_INTERVAL * 3);
+        await settle();
+        expect(asked()).toHaveLength(3);
+    });
+
+    it('asks once after being told while it waits to ask, and not once for each', async () => {
+        const hub = connection();
+        mountWith(video(), hub, () => answer(status({ state: 'running' })));
+        await settle();
+        hub.handlers.TranscriptionChanged('v');
+        await settle();
+        expect(asked()).toHaveLength(2);
+        vi.advanceTimersByTime(Details.TRANSCRIPT_FALLBACK_INTERVAL);
+        await settle();
+        expect(asked()).toHaveLength(3);
+    });
+
+    it('drops what comes of an asking that was asked again since', async () => {
+        const hub = connection();
+        const resolves = [];
+        const details = mountWith(video(), hub, () => new Promise((done) => { resolves.push(done); }));
+        hub.handlers.TranscriptionChanged('v');
+        expect(resolves).toHaveLength(2);
+        // the newer comes first, and the older after it
+        resolves[1]({ ok: true, json: () => Promise.resolve(status({ transcribed: true, language: 'en', outcome: 'transcribed' })) });
+        await settle();
+        resolves[0]({ ok: true, json: () => Promise.resolve(status({ state: 'running' })) });
+        await settle();
+        expect(details.state.transcript.state).toBe('idle');
+        vi.advanceTimersByTime(Details.TRANSCRIPT_FALLBACK_INTERVAL * 2);
+        await settle();
+        expect(asked()).toHaveLength(2);
+    });
+
+    it('is not told it failed by where it was at before it was asked for', async () => {
+        const hub = connection();
+        const resolves = [];
+        const details = mountWith(video(), hub, (url, options) => options?.method === 'POST' ? answer(status({ state: 'queued' })) : new Promise((done) => { resolves.push(done); }));
+        resolves[0]({ ok: true, json: () => Promise.resolve(status()) });
+        await settle();
+        // told of a change of another kind, which is asked after and yet to be answered
+        hub.handlers.TranscriptionChanged('v');
+        await details.transcribe();
+        await settle();
+        resolves[1]({ ok: true, json: () => Promise.resolve(status()) });
+        await settle();
+        expect(details.state.transcript.state).toBe('queued');
+        expect(toast.error).not.toHaveBeenCalled();
+    });
+
+    it('listens no more once the details are closed, and through another connection once given one', async () => {
+        const first = connection();
+        const second = connection();
+        const details = mountWith(video(), first, () => answer(status()));
+        await settle();
+        details.props = { ...details.props, signalRConnection: second };
+        details.componentDidUpdate({ source: video(), signalRConnection: first });
+        expect(first.handlers.TranscriptionChanged).toBeUndefined();
+        expect(second.handlers.TranscriptionChanged).toBeInstanceOf(Function);
+        const handler = second.handlers.TranscriptionChanged;
+        details.componentWillUnmount();
+        expect(second.handlers.TranscriptionChanged).toBeUndefined();
+        handler('v');
+        await settle();
+        expect(asked()).toHaveLength(1);
+    });
+
     it.each([
         [{ title: 'Permission Denied', detail: 'The library is read-only.' }, 'The library is read-only.'],
         [null, 'Unable to ask for the video to be transcribed.'],

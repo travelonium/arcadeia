@@ -52,6 +52,15 @@ namespace Arcadeia.Services
             await _hubContext.Clients.All.SendAsync("ScanCancelled", uuid, title, path);
         }
 
+        /// <summary>
+        /// Tells that where the transcription of a video is at has changed, by its Id alone:
+        /// whoever shows it asks for the rest.
+        /// </summary>
+        public async Task TranscriptionChangedAsync(string id)
+        {
+            await _hubContext.Clients.All.SendAsync("TranscriptionChanged", id);
+        }
+
         public async Task RefreshAsync(string path)
         {
             await _hubContext.Clients.All.SendAsync("Refresh", path);

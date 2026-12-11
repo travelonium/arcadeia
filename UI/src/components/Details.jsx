@@ -319,8 +319,11 @@ export class Details extends Component {
 
     static displayName = Details.name;
 
-    // how often a transcript being made is asked after, in milliseconds
+    // how often a transcript being made is asked after, in milliseconds: the server tells when
+    // where it's at changes, so it's seldom asked, in case of that being missed, and often only
+    // without a connection to be told through
     static TRANSCRIPT_INTERVAL = 3000;
+    static TRANSCRIPT_FALLBACK_INTERVAL = 30000;
 
     constructor(props) {
         super(props);
@@ -331,16 +334,44 @@ export class Details extends Component {
 
     componentDidMount() {
         this.mounted = true;
+        this.listen(this.props.signalRConnection);
         this.load();
     }
 
     componentDidUpdate(previous) {
+        if (previous.signalRConnection !== this.props.signalRConnection) this.listen(this.props.signalRConnection);
         if (previous.source?.id !== this.props.source?.id) this.load();
     }
 
     componentWillUnmount() {
         this.mounted = false;
+        this.listen(null);
         clearTimeout(this.asking);
+    }
+
+    /**
+     * Listens to the server telling of a video whose transcription has changed, through the
+     * connection given, and no more through the one before.
+     */
+    listen(connection) {
+        if (this.listening === connection) return;
+        this.listening?.off?.("TranscriptionChanged", this.onTranscriptionChanged);
+        this.listening = connection ?? null;
+        this.listening?.on?.("TranscriptionChanged", this.onTranscriptionChanged);
+    }
+
+    /**
+     * Asks where the transcript of the video shown is at when the server tells it has changed.
+     */
+    onTranscriptionChanged = (id) => {
+        if (this.mounted && id && (id === this.props.source?.id) && (this.props.source.type === "Video")) this.ask(id);
+    };
+
+    /**
+     * How long until a transcript being made is asked after again.
+     */
+    interval() {
+        return (this.listening?.state === "Connected") ? Details.TRANSCRIPT_FALLBACK_INTERVAL : Details.TRANSCRIPT_INTERVAL;
     }
 
     /**
@@ -371,14 +402,18 @@ export class Details extends Component {
      */
     ask(id) {
         clearTimeout(this.asking);
+        // what comes of an asking is dropped when it's asked again meanwhile, as when told of a
+        // change, so that what's older never comes after what's newer
+        const turn = this.turn = (this.turn ?? 0) + 1;
+        const latest = (transcript) => (turn === this.turn) ? this.told(id, transcript) : undefined;
         return fetch("/api/library/transcript/" + encodeURIComponent(id))
             .then((response) => {
                 // the video is no more, and nothing is shown of its transcript
                 if (response.status === 404) return { gone: true };
                 return response.ok ? response.json() : null;
             })
-            .then((transcript) => this.told(id, transcript))
-            .catch(() => this.told(id, null));
+            .then(latest)
+            .catch(() => latest(null));
     }
 
     /**
@@ -396,12 +431,14 @@ export class Details extends Component {
             // it couldn't be asked this once, as of a server restarting: one that was being made
             // is asked after again, rather than left as being made for ever
             const shown = (this.state?.transcriptId === id) ? this.state.transcript : null;
-            if (shown && (shown.state !== "idle")) this.asking = setTimeout(() => this.ask(id), Details.TRANSCRIPT_INTERVAL);
+            clearTimeout(this.asking);
+            if (shown && (shown.state !== "idle")) this.asking = setTimeout(() => this.ask(id), this.interval());
             return;
         }
         this.setState({ transcript, transcriptId: id });
+        clearTimeout(this.asking);
         if (transcript.state !== "idle") {
-            this.asking = setTimeout(() => this.ask(id), Details.TRANSCRIPT_INTERVAL);
+            this.asking = setTimeout(() => this.ask(id), this.interval());
             return;
         }
         if (this.awaited !== id) return;
@@ -420,10 +457,13 @@ export class Details extends Component {
         const id = this.props.source?.id;
         if (!id) return;
         this.awaited = id;
+        // where it was at when asked before this is no longer of use
+        const turn = this.turn = (this.turn ?? 0) + 1;
         return fetch("/api/library/transcript/" + encodeURIComponent(id), { method: "POST" })
             .then((response) => response.json().catch(() => null).then((body) => {
                 if (!response.ok) throw new Error(body?.detail ?? "");
-                this.told(id, body);
+                // unless it's been asked again since, as when told of it starting at once
+                if (turn === this.turn) this.told(id, body);
             }))
             .catch((error) => {
                 if (this.awaited === id) this.awaited = null;

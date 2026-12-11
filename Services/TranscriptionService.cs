@@ -58,8 +58,30 @@ namespace Arcadeia.Services
       private CancellationTokenSource? _demandedCancellationTokenSource;
       private Task? _demandedWorker;
 
+      // Tells the UI of a video whose transcription has changed, so that it needn't keep asking.
+      private void OnChanged(string id)
+      {
+         var notifications = _services.GetService<NotificationService>();
+
+         if (notifications is null) return;
+
+         _ = Task.Run(async () =>
+         {
+            try
+            {
+               await notifications.TranscriptionChangedAsync(id);
+            }
+            catch (Exception e)
+            {
+               _logger.LogDebug("Failed To Notify Of The Transcription Of: {}, Because: {}", id, e.Message);
+            }
+         });
+      }
+
       public async Task StartAsync(CancellationToken cancellationToken)
       {
+         _queue.Changed += OnChanged;
+
          _demandedCancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(_applicationLifetime.ApplicationStopping);
 
          var demanded = _demandedCancellationTokenSource.Token;
@@ -97,6 +119,8 @@ namespace Arcadeia.Services
             {
             }
          }
+
+         _queue.Changed -= OnChanged;
       }
 
       /// <summary>

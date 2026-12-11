@@ -281,6 +281,70 @@ namespace Arcadeia.Tests
             await Assert.ThrowsAsync<OperationCanceledException>(() => rest.MoveNextAsync().AsTask());
         }
 
+        // ── Changed: what the UI is told of ──────────────────────────────────────
+
+        [Fact]
+        public void Changed_IsRaised_WhenAVideoIsAskedFor_Starts_AndFinishes()
+        {
+            var queue = new TranscriptionQueue();
+            var changed = new List<string>();
+            queue.Changed += changed.Add;
+
+            queue.Demand("clip");
+            Assert.Equal(["clip"], changed);
+
+            // asked for again while it waits, nothing has changed
+            queue.Demand("clip");
+            Assert.Equal(["clip"], changed);
+
+            queue.TryStart("clip", demanded: true);
+            Assert.Equal(["clip", "clip"], changed);
+
+            // refused, as it's running already
+            queue.TryStart("clip", demanded: true);
+            Assert.Equal(["clip", "clip"], changed);
+
+            queue.Complete("clip", TranscriptOutcome.Transcribed);
+            Assert.Equal(["clip", "clip", "clip"], changed);
+            // what came of it is there to be asked for by the time it's told
+            Assert.Equal(TranscriptOutcome.Transcribed, queue.Outcome("clip"));
+        }
+
+        [Fact]
+        public void Changed_IsRaised_OfOneEnqueuedWithTheRest_OnlyOnceItRuns()
+        {
+            var queue = new TranscriptionQueue();
+            var changed = new List<string>();
+            queue.Changed += changed.Add;
+
+            queue.Enqueue("clip");
+            Assert.Empty(changed);
+
+            queue.TryStart("clip");
+            queue.Complete("clip");
+            Assert.Equal(["clip", "clip"], changed);
+
+            // of one that was never running or asked for, nothing has changed
+            queue.Complete("unknown");
+            queue.Enqueue("other");
+            queue.Complete("other");
+            Assert.Equal(["clip", "clip"], changed);
+        }
+
+        [Fact]
+        public void Changed_ThatThrows_DoesNotStopTheQueue()
+        {
+            var queue = new TranscriptionQueue();
+            queue.Changed += _ => throw new InvalidOperationException("no one to tell");
+
+            Assert.True(queue.Demand("clip"));
+            Assert.True(queue.TryStart("clip", demanded: true));
+            queue.Complete("clip", TranscriptOutcome.Transcribed);
+
+            Assert.Equal(TranscriptionState.Idle, queue.State("clip"));
+            Assert.Equal(TranscriptOutcome.Transcribed, queue.Outcome("clip"));
+        }
+
         // ── The worker of the videos asked for ───────────────────────────────────
 
         private static async Task<bool> Until(Func<bool> met, int milliseconds = 2000)

@@ -1833,7 +1833,7 @@ export class Library extends Component {
                             </Modal>
                             <Uploads ref={this.uploads} onShow={this.onUploadsShow.bind(this)} onHide={this.onUploadsHide.bind(this)} onUpload={() => this.uploadZone.current?.upload(null, true)} onOpen={this.onUploadsOpen.bind(this)} />
                         </UploadZone>
-                        <Details source={details} onClose={() => this.setState({ details: null })} onLocate={this.locate.bind(this)} onSeek={this.seek.bind(this)} />
+                        <Details source={details} signalRConnection={this.props.signalRConnection} onClose={() => this.setState({ details: null })} onLocate={this.locate.bind(this)} onSeek={this.seek.bind(this)} />
                     </div>
                 </div>
             </>
