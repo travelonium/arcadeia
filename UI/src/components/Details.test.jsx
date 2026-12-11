@@ -525,7 +525,24 @@ describe('Details of a video', () => {
             ['Swedish', 'SRT · Forced'],
             ['English', 'WebVTT · External'],
             ['sdh', 'SRT · English · External'],
-            ['clip.ass', 'ASS · External'],
+            // told by the name of its file alone, which has all of the width of its row
+            ['clip.ass', 'ASS · External', null, true],
+        ]);
+    });
+
+    it('gives a subtitle told by the name of its file a row of all the width, and no other', () => {
+        const details = new Details({ source: video() });
+        details.state = { metadataId: 'v', metadata: { video: { subtitles: [
+            { codec: 'subrip', language: 'swe' },
+            { codec: 'subrip', file: 'No.Hard.Feelings.2023.1080p.WEBRip.x265.10bit.AAC5.1-[YTS.MX].srt' },
+            { codec: 'subrip' },
+        ] } } };
+        const section = find(details.render(), byClass('details-subtitles'))[0];
+        const rows = find(section, (e) => e.type === 'div' && find(e.props.children, (c) => c.type === 'dt').length === 1 && e.props.className !== 'heading');
+        expect(rows.map((row) => [find(row, (e) => e.type === 'dt')[0].props.children, row.props.className])).toEqual([
+            ['Swedish', undefined],
+            ['No.Hard.Feelings.2023.1080p.WEBRip.x265.10bit.AAC5.1-[YTS.MX].srt', 'wide'],
+            ['Track 3', undefined],
         ]);
     });
 

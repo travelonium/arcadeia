@@ -260,14 +260,17 @@ export function videoSections(video) {
         {
             title: "Subtitles",
             // a subtitle of a file of its own, beside the video, is told by the name of the file
-            // when nothing else tells it, and said to be external
-            rows: subtitles.map((stream, index) => [
-                stream.title ?? language(stream.language) ?? stream.file ?? `Track ${index + 1}`,
-                join([
+            // when nothing else tells it, and said to be external. The name of a file is too long
+            // for where a row is told, so such a row has all of the width, the name above the rest
+            rows: subtitles.map((stream, index) => {
+                const named = stream.title ?? language(stream.language);
+                const said = join([
                     codec(stream.codec), stream.title ? language(stream.language) : null, stream.forced ? "Forced" : null,
                     stream.default ? "Default" : null, stream.file ? "External" : null,
-                ]),
-            ]),
+                ]);
+                if (named || !stream.file) return [named ?? `Track ${index + 1}`, said];
+                return [stream.file, said, null, true];
+            }),
         },
         {
             title: "Chapters",
@@ -552,8 +555,8 @@ export class Details extends Component {
                                 </div>
                                 <dl className="details-rows">
                                     {
-                                        section.rows.map(([label, value, time], index) =>
-                                            <div key={index}>
+                                        section.rows.map(([label, value, time, wide], index) =>
+                                            <div key={index} className={wide ? "wide" : undefined}>
                                                 <dt>{label}</dt>
                                                 <dd>
                                                     {

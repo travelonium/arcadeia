@@ -2577,9 +2577,12 @@ body:has(.selection-bar) {
         }
 
         dt {
+            min-width: 0;
             color: var(--arc-muted);
             font-size: 0.8125rem;
             font-weight: 400;
+            // a long one, as the title of a track, is broken rather than run over what it tells
+            overflow-wrap: anywhere;
         }
 
         dd {
@@ -2587,6 +2590,13 @@ body:has(.selection-bar) {
             font-size: 0.84375rem;
             font-variant-numeric: tabular-nums;
             overflow-wrap: anywhere;
+        }
+
+        // a row told by something as long as the name of a file, which has all of the width
+        // above what's said of it
+        > div.wide {
+            grid-template-columns: minmax(0, 1fr);
+            gap: 0.125rem;
         }
 
         // the path of the file opening its folder, and a chapter of a video playing it from there
