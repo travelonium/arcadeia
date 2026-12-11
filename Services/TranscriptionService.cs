@@ -53,8 +53,19 @@ namespace Arcadeia.Services
       private IDisposable? _onChange;
       private bool _running;
 
+      // The worker of the videos asked for on their own, which runs whether transcription is
+      // enabled or not, until the application stops.
+      private CancellationTokenSource? _demandedCancellationTokenSource;
+      private Task? _demandedWorker;
+
       public async Task StartAsync(CancellationToken cancellationToken)
       {
+         _demandedCancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(_applicationLifetime.ApplicationStopping);
+
+         var demanded = _demandedCancellationTokenSource.Token;
+
+         _demandedWorker = Task.Run(() => RunDemandedAsync(_queue, TranscribeDemanded, _logger, demanded), demanded);
+
          // React to Transcription.Enabled being toggled live via the Settings API, rather than only
          // consulting it once here - otherwise enabling transcription after having started with it
          // disabled would silently do nothing, since the worker pool would never get created.
@@ -72,7 +83,90 @@ namespace Arcadeia.Services
       {
          _onChange?.Dispose();
 
+         _demandedCancellationTokenSource?.Cancel();
+
          await StopWorkersAsync(cancellationToken);
+
+         if (_demandedWorker is not null)
+         {
+            try
+            {
+               await _demandedWorker.WaitAsync(cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+         }
+      }
+
+      /// <summary>
+      /// Transcribes the videos asked for on their own as they come, one at a time, until it's
+      /// cancelled. One being transcribed already, or transcribed meanwhile, is skipped.
+      /// </summary>
+      /// <param name="queue">The queue they're asked for through.</param>
+      /// <param name="transcribe">Transcribes the video of an Id and stores what came of it.</param>
+      /// <param name="logger">The logger to use.</param>
+      /// <param name="cancellationToken">Stops it once the video it's at is done.</param>
+      internal static async Task RunDemandedAsync(ITranscriptionQueue queue, Func<string, TranscriptOutcome> transcribe, ILogger logger, CancellationToken cancellationToken)
+      {
+         try
+         {
+            await foreach (var id in queue.DequeueDemandedAsync(cancellationToken))
+            {
+               if (!queue.TryStart(id, demanded: true)) continue;
+
+               TranscriptOutcome outcome = TranscriptOutcome.Failed;
+
+               try
+               {
+                  logger.LogInformation("Transcribing On Demand: {}", id);
+
+                  outcome = transcribe(id);
+
+                  logger.LogInformation("Transcribed On Demand: {}, Outcome: {}", id, outcome);
+               }
+               catch (Exception e)
+               {
+                  logger.LogWarning("Failed To Transcribe: {}, Because: {}", id, e.Message);
+               }
+               finally
+               {
+                  queue.Complete(id, outcome);
+               }
+            }
+         }
+         catch (OperationCanceledException)
+         {
+         }
+      }
+
+      /// <summary>
+      /// Transcribes a video asked for on its own, whether transcription is enabled or not. What
+      /// came of it is stored in the video as it's stored by then rather than as it was before,
+      /// which a view or a rename during the many minutes it may take would otherwise be lost to.
+      /// </summary>
+      private TranscriptOutcome TranscribeDemanded(string id)
+      {
+         TranscriptOutcome outcome;
+         string transcript;
+         string? language, segments;
+
+         using (var container = _mediaLibrary.UpdateMediaContainer(id: id, type: "Video"))
+         {
+            if (container is not VideoFile video) return TranscriptOutcome.Failed;
+
+            outcome = video.Transcribe(out transcript, out language, out segments);
+         }
+
+         using (var container = _mediaLibrary.UpdateMediaContainer(id: id, type: "Video"))
+         {
+            if (container is VideoFile video)
+            {
+               video.StoreTranscript(outcome, transcript, language, segments);
+            }
+         }
+
+         return outcome;
       }
 
       private async Task ApplyEnabledStateSafelyAsync()
@@ -161,6 +255,9 @@ namespace Arcadeia.Services
          {
             await foreach (var id in _queue.DequeueAllAsync(cancellationToken))
             {
+               // being transcribed already, or transcribed meanwhile, as one asked for on its own
+               if (!_queue.TryStart(id)) continue;
+
                try
                {
                   _logger.LogDebug("Transcribing: {}", id);

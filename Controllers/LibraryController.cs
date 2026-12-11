@@ -852,6 +852,117 @@ namespace Arcadeia.Controllers
          return metadata;
       }
 
+      /// <summary>
+      /// Whether subtitles of its own are stored of a video, in which case it's those the player
+      /// shows and the search reads, and a transcript of its speech would replace them in the search.
+      /// </summary>
+      /// <param name="subtitles">The subtitles stored of the video, a JSON array, if any.</param>
+      internal static bool HasSubtitles(string? subtitles)
+      {
+         if (string.IsNullOrWhiteSpace(subtitles)) return false;
+
+         try
+         {
+            using var document = System.Text.Json.JsonDocument.Parse(subtitles);
+
+            return (document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Array) && (document.RootElement.GetArrayLength() > 0);
+         }
+         catch (System.Text.Json.JsonException)
+         {
+            return false;
+         }
+      }
+
+      /// <summary>
+      /// Where the speech transcript of a video is at, of what's stored of it and of what the
+      /// transcription queue knows of it.
+      /// </summary>
+      internal static Models.TranscriptStatus TranscriptStatusOf(Models.MediaContainer stored, TranscriptionState state, TranscriptOutcome? outcome)
+      {
+         bool transcribed = !string.IsNullOrEmpty(stored.TranscriptSegments);
+
+         static string camel(string name) => char.ToLowerInvariant(name[0]) + name[1..];
+
+         return new Models.TranscriptStatus(
+            Available: !HasSubtitles(stored.Subtitles),
+            State: camel(state.ToString()),
+            Transcribed: transcribed,
+            Language: transcribed ? stored.TranscriptLanguage : null,
+            Outcome: outcome is null ? null : camel(outcome.Value.ToString()));
+      }
+
+      /// <summary>
+      /// What's stored of a video whose file is there, or null of anything else.
+      /// </summary>
+      private Models.MediaContainer? StoredVideo(string id)
+      {
+         Models.MediaContainer? container;
+
+         using (IServiceScope scope = _services.CreateScope())
+         {
+            ISolrIndexService<Models.MediaContainer> solrIndexService = scope.ServiceProvider.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();
+            container = solrIndexService.Get("id", id).FirstOrDefault();
+         }
+
+         if ((container?.FullPath == null) || (container.Type != MediaContainerType.Video.ToString()) || !System.IO.File.Exists(container.FullPath))
+         {
+            return null;
+         }
+
+         return container;
+      }
+
+      // GET: /api/library/transcript/{id}
+      /// <summary>
+      /// Where the speech transcript of a video is at: whether there's one, and whether one asked
+      /// for is waiting or running.
+      /// </summary>
+      [HttpGet]
+      [Route("transcript/{id}")]
+      [Produces("application/json")]
+      public ActionResult<Models.TranscriptStatus> Transcript(string id)
+      {
+         var stored = StoredVideo(id);
+
+         if (stored == null) return NotFound();
+
+         var queue = _services.GetRequiredService<ITranscriptionQueue>();
+
+         return TranscriptStatusOf(stored, queue.State(id), queue.Outcome(id));
+      }
+
+      // POST: /api/library/transcript/{id}
+      /// <summary>
+      /// Asks for the speech of a video to be transcribed, whether transcription is enabled or not.
+      /// It's done in the background, one video at a time, and may take many minutes: where it's at
+      /// is told by GET.
+      /// </summary>
+      [HttpPost]
+      [Route("transcript/{id}")]
+      [Produces("application/json")]
+      public ActionResult<Models.TranscriptStatus> Transcribe(string id)
+      {
+         if (_settings.CurrentValue.Security.Library.ReadOnly)
+         {
+            return Problem(title: "Permission Denied", detail: "The library is read-only.", statusCode: 403);
+         }
+
+         var stored = StoredVideo(id);
+
+         if (stored == null) return NotFound();
+
+         if (HasSubtitles(stored.Subtitles))
+         {
+            return Problem(title: "Not Transcribed", detail: "The video has subtitles of its own, which are used instead of a transcript.", statusCode: 409);
+         }
+
+         var queue = _services.GetRequiredService<ITranscriptionQueue>();
+
+         queue.Demand(id);
+
+         return Accepted(TranscriptStatusOf(stored, queue.State(id), queue.Outcome(id)));
+      }
+
       // GET: /api/library/clear/history
       [HttpGet]
       [Route("clear/history")]

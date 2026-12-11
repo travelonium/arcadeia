@@ -20,6 +20,17 @@
 
 namespace Arcadeia.Services
 {
+   /// <summary>
+   /// What came of transcribing a video: a transcript, no speech in its audio, no audio at all, or
+   /// a failure of whisper.cpp or of FFmpeg.
+   /// </summary>
+   public enum TranscriptOutcome { Transcribed, NoSpeech, NoAudio, Failed }
+
+   /// <summary>
+   /// Where the transcription of a video is at: not asked for, waiting for its turn, or running.
+   /// </summary>
+   public enum TranscriptionState { Idle, Queued, Running }
+
    public interface ITranscriptionQueue
    {
       /// <summary>
@@ -37,5 +48,42 @@ namespace Arcadeia.Services
       /// Marks the transcription of the given Id as finished, allowing it to be enqueued again.
       /// </summary>
       void Complete(string id);
+
+      /// <summary>
+      /// Asks for a video to be transcribed on its own, whether transcription is enabled or not.
+      /// It's transcribed ahead of the ones enqueued, one asked for at a time.
+      /// </summary>
+      /// <returns>False if it's asked for already and has yet to finish.</returns>
+      bool Demand(string id);
+
+      /// <summary>
+      /// Asynchronously enumerates the Ids asked for with <see cref="Demand"/> as they come.
+      /// </summary>
+      IAsyncEnumerable<string> DequeueDemandedAsync(CancellationToken cancellationToken);
+
+      /// <summary>
+      /// Claims an Id that was dequeued for transcribing it, so that it's never transcribed twice
+      /// at once. It's to be skipped, without completing it, when this returns false: it's being
+      /// transcribed already, or was meanwhile by whoever else it was waiting for.
+      /// </summary>
+      /// <param name="demanded">Whether it was dequeued of the ones asked for on their own.</param>
+      bool TryStart(string id, bool demanded = false);
+
+      /// <summary>
+      /// Marks the transcription of the given Id as finished and keeps what came of it.
+      /// </summary>
+      void Complete(string id, TranscriptOutcome outcome);
+
+      /// <summary>
+      /// Where the transcription of the given Id is at. One enqueued with the rest is idle until
+      /// it's running, as it may wait for as long as transcription is disabled.
+      /// </summary>
+      TranscriptionState State(string id);
+
+      /// <summary>
+      /// What came of the last transcription of the given Id, if it's known: it's kept in memory
+      /// alone, and forgotten when it's asked for again.
+      /// </summary>
+      TranscriptOutcome? Outcome(string id);
    }
 }

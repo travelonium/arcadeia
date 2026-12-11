@@ -295,16 +295,35 @@ export function videoSections(video) {
 }
 
 /**
+ * Where the transcript of the speech of a video is at, in a word or a few: being made, made and
+ * in what language, or what came of making it when nothing did.
+ */
+export function transcriptLabel(transcript) {
+    if (!transcript) return null;
+    if (transcript.state === "running") return "Transcribing…";
+    if (transcript.state === "queued") return "Waiting to be transcribed";
+    if (transcript.outcome === "failed") return transcript.transcribed ? "Failed; the one before is kept" : "Failed";
+    if (transcript.transcribed || (transcript.outcome === "transcribed")) return ["Transcribed", language(transcript.language)].filter(Boolean).join(" · ");
+    if (transcript.outcome === "noSpeech") return "No speech found";
+    if (transcript.outcome === "noAudio") return "No audio";
+    return "None";
+}
+
+/**
  * The details of a file, the ones its card has no room for, beside the grid.
  */
 export class Details extends Component {
 
     static displayName = Details.name;
 
+    // how often a transcript being made is asked after, in milliseconds
+    static TRANSCRIPT_INTERVAL = 3000;
+
     constructor(props) {
         super(props);
-        // what the file says of itself, read of it when its details are shown, and of which file
-        this.state = { metadata: null, metadataId: null };
+        // what the file says of itself, read of it when its details are shown, and of which file,
+        // and where the transcript of the speech of a video is at, and of which video
+        this.state = { metadata: null, metadataId: null, transcript: null, transcriptId: null };
     }
 
     componentDidMount() {
@@ -318,6 +337,7 @@ export class Details extends Component {
 
     componentWillUnmount() {
         this.mounted = false;
+        clearTimeout(this.asking);
     }
 
     /**
@@ -326,9 +346,12 @@ export class Details extends Component {
      */
     load() {
         const source = this.props.source;
-        this.setState({ metadata: null, metadataId: null });
+        clearTimeout(this.asking);
+        this.awaited = null;
+        this.setState({ metadata: null, metadataId: null, transcript: null, transcriptId: null });
         if (!source?.id || ((source.type !== "Photo") && (source.type !== "Video"))) return;
         const id = source.id;
+        if (source.type === "Video") this.ask(id);
         fetch("/api/library/metadata/" + encodeURIComponent(id))
             .then((response) => response.ok ? response.json() : null)
             .then((metadata) => {
@@ -337,6 +360,72 @@ export class Details extends Component {
                 }
             })
             .catch(() => {});
+    }
+
+    /**
+     * Asks where the transcript of the video is at, and again in a while for as long as one is
+     * waiting or being made. What comes for a video no longer shown is dropped.
+     */
+    ask(id) {
+        clearTimeout(this.asking);
+        return fetch("/api/library/transcript/" + encodeURIComponent(id))
+            .then((response) => {
+                // the video is no more, and nothing is shown of its transcript
+                if (response.status === 404) return { gone: true };
+                return response.ok ? response.json() : null;
+            })
+            .then((transcript) => this.told(id, transcript))
+            .catch(() => this.told(id, null));
+    }
+
+    /**
+     * Takes where the transcript of the video is at: it's shown, asked again in a while when it's
+     * yet to be made, and what came of the one asked for here is said once it's done.
+     */
+    told(id, transcript) {
+        if (!this.mounted || (this.props.source?.id !== id)) return;
+        if (transcript?.gone) {
+            if (this.awaited === id) this.awaited = null;
+            this.setState({ transcript: null, transcriptId: null });
+            return;
+        }
+        if (!transcript) {
+            // it couldn't be asked this once, as of a server restarting: one that was being made
+            // is asked after again, rather than left as being made for ever
+            const shown = (this.state?.transcriptId === id) ? this.state.transcript : null;
+            if (shown && (shown.state !== "idle")) this.asking = setTimeout(() => this.ask(id), Details.TRANSCRIPT_INTERVAL);
+            return;
+        }
+        this.setState({ transcript, transcriptId: id });
+        if (transcript.state !== "idle") {
+            this.asking = setTimeout(() => this.ask(id), Details.TRANSCRIPT_INTERVAL);
+            return;
+        }
+        if (this.awaited !== id) return;
+        this.awaited = null;
+        const name = this.props.source.name;
+        if (transcript.outcome === "noSpeech") toast.info(`No speech was found in ${name}.`);
+        else if (transcript.outcome === "noAudio") toast.info(`${name} has no audio to transcribe.`);
+        else if ((transcript.transcribed || (transcript.outcome === "transcribed")) && (transcript.outcome !== "failed")) toast.success(`Transcribed ${name}.`);
+        else toast.error(`Unable to transcribe ${name}.`);
+    }
+
+    /**
+     * Asks for the speech of the video to be transcribed, whether transcription is enabled or not.
+     */
+    transcribe() {
+        const id = this.props.source?.id;
+        if (!id) return;
+        this.awaited = id;
+        return fetch("/api/library/transcript/" + encodeURIComponent(id), { method: "POST" })
+            .then((response) => response.json().catch(() => null).then((body) => {
+                if (!response.ok) throw new Error(body?.detail ?? "");
+                this.told(id, body);
+            }))
+            .catch((error) => {
+                if (this.awaited === id) this.awaited = null;
+                if (this.mounted && (this.props.source?.id === id)) toast.error(error.message || "Unable to ask for the video to be transcribed.");
+            });
     }
 
     copy(text, what) {
@@ -391,6 +480,9 @@ export class Details extends Component {
         const dates = this.dates(source, metadata);
         const path = source.path;
         const sections = [...photoSections(metadata?.photo), ...videoSections(metadata?.video)];
+        // a video of subtitles of its own isn't to be transcribed: those are shown and searched
+        const transcript = ((this.state?.transcriptId === source.id) && this.state.transcript?.available) ? this.state.transcript : null;
+        const transcribing = transcript && (transcript.state !== "idle");
         return (
             <aside className="details-panel" aria-label="Details">
                 <div className="details-header">
@@ -476,6 +568,21 @@ export class Details extends Component {
                                 </dl>
                             </section>
                         )
+                    }
+                    {
+                        transcript ?
+                        <section className="details-transcript">
+                            <div className="heading">
+                                <span className="eyebrow">Transcript</span>
+                                <button type="button" className="transcribe" disabled={!!transcribing} title="Transcribe the speech of this video" onClick={() => this.transcribe()}>
+                                    <i className={transcribing ? "bi bi-hourglass-split" : "bi bi-mic"}></i>
+                                    <span>{transcript.transcribed ? "Transcribe Again" : "Transcribe"}</span>
+                                </button>
+                            </div>
+                            <dl className="details-rows">
+                                <div><dt>Status</dt><dd>{transcriptLabel(transcript)}</dd></div>
+                            </dl>
+                        </section> : <></>
                     }
                     {
                         source.checksum ?

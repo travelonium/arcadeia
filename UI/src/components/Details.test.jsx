@@ -20,11 +20,11 @@
  *
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { Details, date, web, exposure, coordinate, map, photoSections, videoSections, codec, bitrate, language, channels } from './Details';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { Details, date, web, exposure, coordinate, map, photoSections, videoSections, codec, bitrate, language, channels, transcriptLabel } from './Details';
 import { MediaContainer } from './MediaContainer';
 
-vi.mock('react-toastify', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('react-toastify', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 import { toast } from 'react-toastify';
 
 const video = (extra = {}) => ({
@@ -197,7 +197,8 @@ describe('Details of a photo', () => {
 
     it('reads the metadata of a photo or a video alone, and drops what comes for a file no longer shown', async () => {
         const resolves = [];
-        globalThis.fetch = vi.fn(() => new Promise((done) => { resolves.push(done); }));
+        // where the transcript of a video is at is asked for too, which nothing comes of here
+        globalThis.fetch = vi.fn((url) => url.includes('/metadata/') ? new Promise((done) => { resolves.push(done); }) : Promise.resolve({ ok: false }));
         const details = new Details({ source: video({ id: 'p', type: 'Photo' }) });
         details.setState = vi.fn((state) => { details.state = { ...details.state, ...state }; });
         details.componentDidMount();
@@ -213,8 +214,228 @@ describe('Details of a photo', () => {
         expect(details.state.metadataId).toBe('v');
         details.props = { source: video({ id: 'a', type: 'Audio' }) };
         details.componentDidUpdate({ source: video({ id: 'v' }) });
-        expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+        // the metadata of the photo, and the transcript and the metadata of the video
+        expect(globalThis.fetch).toHaveBeenCalledTimes(3);
         expect(details.state.metadataId).toBeNull();
+    });
+});
+
+describe('Details of the transcript of a video', () => {
+    const status = (extra = {}) => ({ available: true, state: 'idle', transcribed: false, language: null, outcome: null, ...extra });
+    const answer = (body, ok = true) => Promise.resolve({ ok, json: () => Promise.resolve(body) });
+    const settle = async () => { for (let turn = 0; turn < 6; turn++) await Promise.resolve(); };
+
+    // the details of a video as mounted, with what's asked of the server answered as given
+    function mount(source, respond) {
+        globalThis.fetch = vi.fn((url, options) => url.includes('/transcript/') ? respond(url, options) : Promise.resolve({ ok: false }));
+        const details = new Details({ source });
+        details.setState = vi.fn((state) => { details.state = { ...details.state, ...state }; });
+        details.componentDidMount();
+        return details;
+    }
+
+    const asked = () => globalThis.fetch.mock.calls.filter(([url]) => url.includes('/transcript/'));
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        vi.useFakeTimers();
+    });
+
+    afterEach(() => vi.useRealTimers());
+
+    it.each([
+        [null, null],
+        [status(), 'None'],
+        [status({ state: 'queued' }), 'Waiting to be transcribed'],
+        [status({ state: 'running', transcribed: true, language: 'en' }), 'Transcribing…'],
+        [status({ transcribed: true, language: 'sv' }), 'Transcribed · Swedish'],
+        [status({ transcribed: true }), 'Transcribed'],
+        [status({ transcribed: true, language: 'en', outcome: 'transcribed' }), 'Transcribed · English'],
+        // transcribed, of which what's stored is yet to say so
+        [status({ outcome: 'transcribed' }), 'Transcribed'],
+        [status({ outcome: 'noSpeech' }), 'No speech found'],
+        [status({ outcome: 'noAudio' }), 'No audio'],
+        [status({ outcome: 'failed' }), 'Failed'],
+        [status({ outcome: 'failed', transcribed: true, language: 'en' }), 'Failed; the one before is kept'],
+    ])('tells where the transcript %j is at as %s', (transcript, label) => {
+        expect(transcriptLabel(transcript)).toBe(label);
+    });
+
+    it('asks where the transcript of a video is at and shows it with a button to transcribe it', async () => {
+        const details = mount(video(), () => answer(status()));
+        await settle();
+        expect(asked()).toEqual([['/api/library/transcript/v']]);
+        const section = find(details.render(), byClass('details-transcript'))[0];
+        expect(labels(section)).toEqual(['Status']);
+        expect(find(section, (e) => e.type === 'dd')[0].props.children).toBe('None');
+        const button = find(section, byClass('transcribe'))[0];
+        expect(button.props.disabled).toBe(false);
+        expect(find(button, (e) => e.type === 'span')[0].props.children).toBe('Transcribe');
+    });
+
+    it('offers to transcribe a video again that has a transcript', async () => {
+        const details = mount(video(), () => answer(status({ transcribed: true, language: 'en' })));
+        await settle();
+        const button = find(details.render(), byClass('transcribe'))[0];
+        expect(find(button, (e) => e.type === 'span')[0].props.children).toBe('Transcribe Again');
+    });
+
+    it('shows nothing of a transcript of a video of subtitles of its own, of a photo or of another video', async () => {
+        let details = mount(video(), () => answer(status({ available: false })));
+        await settle();
+        expect(find(details.render(), byClass('details-transcript'))).toHaveLength(0);
+        details = mount(video({ id: 'p', type: 'Photo' }), () => answer(status()));
+        await settle();
+        expect(asked()).toHaveLength(0);
+        expect(find(details.render(), byClass('details-transcript'))).toHaveLength(0);
+        details = mount(video(), () => answer(null, false));
+        await settle();
+        expect(find(details.render(), byClass('details-transcript'))).toHaveLength(0);
+        details.state = { ...details.state, transcript: status(), transcriptId: 'other' };
+        expect(find(details.render(), byClass('details-transcript'))).toHaveLength(0);
+    });
+
+    it('asks again in a while for as long as a transcript is being made, with the button disabled', async () => {
+        const answers = [status({ state: 'queued' }), status({ state: 'running' }), status({ transcribed: true, language: 'en', outcome: 'transcribed' })];
+        const details = mount(video(), () => answer(answers.shift()));
+        await settle();
+        expect(find(details.render(), byClass('transcribe'))[0].props.disabled).toBe(true);
+        expect(asked()).toHaveLength(1);
+        vi.advanceTimersByTime(Details.TRANSCRIPT_INTERVAL);
+        await settle();
+        expect(details.state.transcript.state).toBe('running');
+        expect(asked()).toHaveLength(2);
+        vi.advanceTimersByTime(Details.TRANSCRIPT_INTERVAL);
+        await settle();
+        expect(details.state.transcript.state).toBe('idle');
+        expect(find(details.render(), byClass('transcribe'))[0].props.disabled).toBe(false);
+        vi.advanceTimersByTime(Details.TRANSCRIPT_INTERVAL * 4);
+        await settle();
+        expect(asked()).toHaveLength(3);
+        // it wasn't asked for from here, so what came of it isn't said
+        expect(toast.success).not.toHaveBeenCalled();
+    });
+
+    it('asks no more once the details are closed or show another file', async () => {
+        let details = mount(video(), () => answer(status({ state: 'running' })));
+        await settle();
+        details.componentWillUnmount();
+        vi.advanceTimersByTime(Details.TRANSCRIPT_INTERVAL * 4);
+        await settle();
+        expect(asked()).toHaveLength(1);
+
+        details = mount(video(), (url) => answer(status({ state: url.endsWith('/v') ? 'running' : 'idle' })));
+        await settle();
+        details.props = { source: video({ id: 'w' }) };
+        details.componentDidUpdate({ source: video() });
+        await settle();
+        vi.advanceTimersByTime(Details.TRANSCRIPT_INTERVAL * 4);
+        await settle();
+        expect(asked().map(([url]) => url)).toEqual(['/api/library/transcript/v', '/api/library/transcript/w']);
+        expect(details.state.transcriptId).toBe('w');
+    });
+
+    it('drops where the transcript of a video no longer shown is at', async () => {
+        const resolves = [];
+        const details = mount(video(), () => new Promise((done) => { resolves.push(done); }));
+        details.props = { source: video({ id: 'w' }) };
+        details.componentDidUpdate({ source: video() });
+        resolves[0]({ ok: true, json: () => Promise.resolve(status({ state: 'running' })) });
+        await settle();
+        expect(details.state.transcriptId).toBeNull();
+        vi.advanceTimersByTime(Details.TRANSCRIPT_INTERVAL * 2);
+        await settle();
+        expect(asked()).toHaveLength(2);
+    });
+
+    it.each([
+        [status({ transcribed: true, language: 'en', outcome: 'transcribed' }), 'success', 'Transcribed clip.mp4.'],
+        [status({ transcribed: true, language: 'en' }), 'success', 'Transcribed clip.mp4.'],
+        [status({ outcome: 'transcribed' }), 'success', 'Transcribed clip.mp4.'],
+        [status({ outcome: 'noSpeech' }), 'info', 'No speech was found in clip.mp4.'],
+        [status({ outcome: 'noAudio' }), 'info', 'clip.mp4 has no audio to transcribe.'],
+        [status({ outcome: 'failed' }), 'error', 'Unable to transcribe clip.mp4.'],
+        [status({ outcome: 'failed', transcribed: true }), 'error', 'Unable to transcribe clip.mp4.'],
+        // what came of it is forgotten, as after a restart, and there's no transcript
+        [status(), 'error', 'Unable to transcribe clip.mp4.'],
+    ])('asks for a video to be transcribed and says what came of it once: %j', async (done, kind, message) => {
+        const answers = [status(), status({ state: 'queued' }), status({ state: 'running' }), done, done];
+        const details = mount(video(), () => answer(answers.shift()));
+        await settle();
+        find(details.render(), byClass('transcribe'))[0].props.onClick();
+        await settle();
+        expect(asked()[1]).toEqual(['/api/library/transcript/v', { method: 'POST' }]);
+        expect(details.state.transcript.state).toBe('queued');
+        vi.advanceTimersByTime(Details.TRANSCRIPT_INTERVAL);
+        await settle();
+        expect(toast[kind]).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(Details.TRANSCRIPT_INTERVAL);
+        await settle();
+        expect(toast[kind]).toHaveBeenCalledWith(message);
+        expect(toast.success.mock.calls.length + toast.info.mock.calls.length + toast.error.mock.calls.length).toBe(1);
+        // asked where it's at again from elsewhere, it's not said twice
+        await details.ask('v');
+        await settle();
+        expect(toast.success.mock.calls.length + toast.info.mock.calls.length + toast.error.mock.calls.length).toBe(1);
+    });
+
+    it('asks again after a transcript being made when it could not be asked this once', async () => {
+        const answers = [
+            () => answer(status({ state: 'running' })),
+            () => answer(null, false),
+            () => Promise.reject(new Error('offline')),
+            () => answer(status({ transcribed: true, language: 'en', outcome: 'transcribed' })),
+        ];
+        const details = mount(video(), () => answers.shift()());
+        await settle();
+        for (let turn = 0; turn < 2; turn++) {
+            vi.advanceTimersByTime(Details.TRANSCRIPT_INTERVAL);
+            await settle();
+            expect(details.state.transcript.state).toBe('running');
+        }
+        vi.advanceTimersByTime(Details.TRANSCRIPT_INTERVAL);
+        await settle();
+        expect(asked()).toHaveLength(4);
+        expect(details.state.transcript.state).toBe('idle');
+        expect(find(details.render(), byClass('transcribe'))[0].props.disabled).toBe(false);
+    });
+
+    it('asks no more of a transcript that could not be asked of when none was being made', async () => {
+        const details = mount(video(), () => answer(null, false));
+        await settle();
+        vi.advanceTimersByTime(Details.TRANSCRIPT_INTERVAL * 4);
+        await settle();
+        expect(asked()).toHaveLength(1);
+        expect(details.state.transcript).toBeNull();
+    });
+
+    it('shows nothing more of the transcript of a video that is no more', async () => {
+        const answers = [() => answer(status({ state: 'running' })), () => Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve(null) })];
+        const details = mount(video(), () => answers.shift()());
+        await settle();
+        expect(find(details.render(), byClass('details-transcript'))).toHaveLength(1);
+        vi.advanceTimersByTime(Details.TRANSCRIPT_INTERVAL);
+        await settle();
+        expect(find(details.render(), byClass('details-transcript'))).toHaveLength(0);
+        vi.advanceTimersByTime(Details.TRANSCRIPT_INTERVAL * 4);
+        await settle();
+        expect(asked()).toHaveLength(2);
+    });
+
+    it.each([
+        [{ title: 'Permission Denied', detail: 'The library is read-only.' }, 'The library is read-only.'],
+        [null, 'Unable to ask for the video to be transcribed.'],
+    ])('says why a video is not to be transcribed: %j', async (problem, message) => {
+        const details = mount(video(), (url, options) => options?.method === 'POST' ? answer(problem, false) : answer(status()));
+        await settle();
+        await details.transcribe();
+        await settle();
+        expect(toast.error).toHaveBeenCalledWith(message);
+        expect(details.state.transcript.state).toBe('idle');
+        // and nothing is said of a transcription that was never asked for
+        await details.ask('v');
+        await settle();
+        expect(toast.error).toHaveBeenCalledTimes(1);
     });
 });
 

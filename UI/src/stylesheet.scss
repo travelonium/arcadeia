@@ -2479,6 +2479,29 @@ body:has(.selection-bar) {
         color: var(--arc-text);
     }
 
+    // asks for the speech of a video to be transcribed
+    button.transcribe {
+        display: inline-flex;
+        flex: none;
+        align-items: center;
+        gap: 0.375rem;
+        padding: 0.25rem 0.625rem;
+        border: 1px solid var(--arc-hairline);
+        border-radius: 0.5rem;
+        background: transparent;
+        color: var(--arc-text);
+        font-size: 0.8125rem;
+
+        &:hover:not(:disabled) {
+            background-color: var(--arc-hover);
+        }
+
+        &:disabled {
+            color: var(--arc-muted);
+            cursor: default;
+        }
+    }
+
     .details-header {
         display: flex;
         align-items: flex-start;

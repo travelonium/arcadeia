@@ -59,6 +59,79 @@ namespace Arcadeia.Services
       public void Complete(string id)
       {
          _queued.TryRemove(id, out _);
+         _demanded.TryRemove(id, out _);
+         _running.TryRemove(id, out _);
+      }
+
+      // The Ids asked for on their own, apart from the ones enqueued with the rest: these are
+      // transcribed whether transcription is enabled or not, by a worker of their own.
+      private readonly Channel<string> _demands = Channel.CreateUnbounded<string>(new UnboundedChannelOptions
+      {
+         SingleReader = false,
+         SingleWriter = false,
+      });
+
+      // The Ids asked for on their own that have yet to finish, the ones being transcribed by
+      // either kind of worker, and what came of the ones asked for that have finished.
+      private readonly ConcurrentDictionary<string, byte> _demanded = new();
+      private readonly ConcurrentDictionary<string, byte> _running = new();
+      private readonly ConcurrentDictionary<string, TranscriptOutcome> _outcomes = new();
+
+      // What came of as many is kept before it's all forgotten: it's told once, to whoever asked.
+      internal const int MaximumOutcomes = 1024;
+
+      public bool Demand(string id)
+      {
+         if (string.IsNullOrEmpty(id)) return false;
+
+         if (!_demanded.TryAdd(id, 0)) return false;
+
+         // as one enqueued too, so that a scan doesn't enqueue it again while it waits
+         _queued.TryAdd(id, 0);
+         _outcomes.TryRemove(id, out _);
+         _demands.Writer.TryWrite(id);
+
+         return true;
+      }
+
+      public IAsyncEnumerable<string> DequeueDemandedAsync(CancellationToken cancellationToken)
+      {
+         return _demands.Reader.ReadAllAsync(cancellationToken);
+      }
+
+      public bool TryStart(string id, bool demanded = false)
+      {
+         if (string.IsNullOrEmpty(id)) return false;
+
+         // one no longer waiting was transcribed meanwhile, by the other kind of worker
+         var waiting = demanded ? _demanded : _queued;
+
+         return waiting.ContainsKey(id) && _running.TryAdd(id, 0);
+      }
+
+      public void Complete(string id, TranscriptOutcome outcome)
+      {
+         if (string.IsNullOrEmpty(id)) return;
+
+         if (_outcomes.Count >= MaximumOutcomes) _outcomes.Clear();
+
+         _outcomes[id] = outcome;
+
+         Complete(id);
+      }
+
+      public TranscriptionState State(string id)
+      {
+         if (string.IsNullOrEmpty(id)) return TranscriptionState.Idle;
+         if (_running.ContainsKey(id)) return TranscriptionState.Running;
+         if (_demanded.ContainsKey(id)) return TranscriptionState.Queued;
+
+         return TranscriptionState.Idle;
+      }
+
+      public TranscriptOutcome? Outcome(string id)
+      {
+         return (!string.IsNullOrEmpty(id) && _outcomes.TryGetValue(id, out var outcome)) ? outcome : null;
       }
    }
 }

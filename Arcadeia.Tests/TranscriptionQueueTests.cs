@@ -112,5 +112,423 @@ namespace Arcadeia.Tests
 
             queue.Complete("never-enqueued");
         }
+
+        // ── Demand: a video asked for on its own ─────────────────────────────────
+
+        [Fact]
+        public async Task Demand_YieldsTheIdAmongTheOnesAskedFor_AndNotAmongTheRest()
+        {
+            var queue = new TranscriptionQueue();
+
+            Assert.True(queue.Demand("clip"));
+
+            await using var demanded = queue.DequeueDemandedAsync(Timeout()).GetAsyncEnumerator();
+            Assert.True(await demanded.MoveNextAsync());
+            Assert.Equal("clip", demanded.Current);
+
+            await using var rest = queue.DequeueAllAsync(Timeout(200)).GetAsyncEnumerator();
+            await Assert.ThrowsAsync<OperationCanceledException>(() => rest.MoveNextAsync().AsTask());
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData("")]
+        public void Demand_NoId_IsRefused(string? id)
+        {
+            var queue = new TranscriptionQueue();
+
+            Assert.False(queue.Demand(id!));
+            Assert.False(queue.TryStart(id!, demanded: true));
+            Assert.Equal(TranscriptionState.Idle, queue.State(id!));
+            Assert.Null(queue.Outcome(id!));
+        }
+
+        [Fact]
+        public void Demand_Twice_IsRefusedUntilItHasFinished()
+        {
+            var queue = new TranscriptionQueue();
+
+            Assert.True(queue.Demand("clip"));
+            Assert.False(queue.Demand("clip"));
+            Assert.True(queue.TryStart("clip", demanded: true));
+            Assert.False(queue.Demand("clip"));
+
+            queue.Complete("clip", TranscriptOutcome.Transcribed);
+
+            Assert.True(queue.Demand("clip"));
+        }
+
+        [Fact]
+        public void State_FollowsAVideoAskedFor_FromWaitingToRunningToDone()
+        {
+            var queue = new TranscriptionQueue();
+
+            Assert.Equal(TranscriptionState.Idle, queue.State("clip"));
+
+            queue.Demand("clip");
+            Assert.Equal(TranscriptionState.Queued, queue.State("clip"));
+
+            Assert.True(queue.TryStart("clip", demanded: true));
+            Assert.Equal(TranscriptionState.Running, queue.State("clip"));
+
+            queue.Complete("clip", TranscriptOutcome.NoSpeech);
+            Assert.Equal(TranscriptionState.Idle, queue.State("clip"));
+            Assert.Equal(TranscriptOutcome.NoSpeech, queue.Outcome("clip"));
+        }
+
+        [Fact]
+        public void State_OfOneEnqueuedWithTheRest_IsIdleUntilItRuns()
+        {
+            // it may wait for as long as transcription is disabled, which isn't to be told as waiting
+            var queue = new TranscriptionQueue();
+            queue.Enqueue("clip");
+
+            Assert.Equal(TranscriptionState.Idle, queue.State("clip"));
+
+            Assert.True(queue.TryStart("clip"));
+            Assert.Equal(TranscriptionState.Running, queue.State("clip"));
+
+            queue.Complete("clip");
+            Assert.Equal(TranscriptionState.Idle, queue.State("clip"));
+            Assert.Null(queue.Outcome("clip"));
+        }
+
+        [Fact]
+        public void Outcome_IsForgotten_WhenTheVideoIsAskedForAgain()
+        {
+            var queue = new TranscriptionQueue();
+            queue.Demand("clip");
+            queue.TryStart("clip", demanded: true);
+            queue.Complete("clip", TranscriptOutcome.Failed);
+
+            Assert.Equal(TranscriptOutcome.Failed, queue.Outcome("clip"));
+
+            queue.Demand("clip");
+
+            Assert.Null(queue.Outcome("clip"));
+        }
+
+        [Fact]
+        public void Outcome_OfManyVideos_IsForgottenRatherThanKeptForEver()
+        {
+            var queue = new TranscriptionQueue();
+
+            for (int index = 0; index <= TranscriptionQueue.MaximumOutcomes; index++)
+            {
+                queue.Complete($"clip-{index}", TranscriptOutcome.Transcribed);
+            }
+
+            Assert.Null(queue.Outcome("clip-0"));
+            Assert.Equal(TranscriptOutcome.Transcribed, queue.Outcome($"clip-{TranscriptionQueue.MaximumOutcomes}"));
+        }
+
+        [Fact]
+        public void TryStart_OfOneBeingTranscribedAlready_IsRefusedToEitherKindOfWorker()
+        {
+            var queue = new TranscriptionQueue();
+            queue.Enqueue("clip");
+            queue.Demand("clip");
+
+            Assert.True(queue.TryStart("clip"));
+            Assert.False(queue.TryStart("clip", demanded: true));
+            Assert.False(queue.TryStart("clip"));
+
+            queue.Complete("clip");
+
+            // and of one transcribed meanwhile, which waits no longer
+            Assert.False(queue.TryStart("clip", demanded: true));
+            Assert.False(queue.TryStart("clip"));
+        }
+
+        [Fact]
+        public void TryStart_OfOneNeverAskedFor_IsRefused()
+        {
+            var queue = new TranscriptionQueue();
+            queue.Enqueue("enqueued");
+            queue.Demand("demanded");
+
+            Assert.False(queue.TryStart("unknown"));
+            Assert.False(queue.TryStart("unknown", demanded: true));
+            Assert.False(queue.TryStart("enqueued", demanded: true));
+            // one asked for on its own counts as enqueued too, so that a scan doesn't add it again
+            Assert.True(queue.TryStart("demanded"));
+        }
+
+        [Fact]
+        public async Task Demand_OfOneEnqueued_LeavesTheOneEnqueuedToBeSkippedOnceItIsDone()
+        {
+            var queue = new TranscriptionQueue();
+            queue.Enqueue("clip");
+            queue.Demand("clip");
+
+            Assert.True(queue.TryStart("clip", demanded: true));
+            queue.Complete("clip", TranscriptOutcome.Transcribed);
+
+            await using var rest = queue.DequeueAllAsync(Timeout()).GetAsyncEnumerator();
+            Assert.True(await rest.MoveNextAsync());
+            Assert.Equal("clip", rest.Current);
+            Assert.False(queue.TryStart(rest.Current));
+        }
+
+        [Fact]
+        public async Task Enqueue_OfOneAskedFor_AddsNothing()
+        {
+            var queue = new TranscriptionQueue();
+            queue.Demand("clip");
+            queue.Enqueue("clip");
+
+            await using var rest = queue.DequeueAllAsync(Timeout(200)).GetAsyncEnumerator();
+            await Assert.ThrowsAsync<OperationCanceledException>(() => rest.MoveNextAsync().AsTask());
+        }
+
+        // ── The worker of the videos asked for ───────────────────────────────────
+
+        private static async Task<bool> Until(Func<bool> met, int milliseconds = 2000)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+
+            while (!met())
+            {
+                if (watch.ElapsedMilliseconds > milliseconds) return false;
+                await Task.Delay(5);
+            }
+
+            return true;
+        }
+
+        [Fact]
+        public async Task RunDemandedAsync_TranscribesWhatIsAskedFor_OneAtATime_AndKeepsWhatCameOfIt()
+        {
+            var queue = new TranscriptionQueue();
+            var transcribed = new List<string>();
+            int running = 0, most = 0;
+            using var cancellation = new CancellationTokenSource();
+
+            Task worker = TranscriptionService.RunDemandedAsync(queue, id =>
+            {
+                most = Math.Max(most, Interlocked.Increment(ref running));
+                Assert.Equal(TranscriptionState.Running, queue.State(id));
+                Thread.Sleep(20);
+                lock (transcribed) transcribed.Add(id);
+                Interlocked.Decrement(ref running);
+                return (id == "silent") ? TranscriptOutcome.NoSpeech : TranscriptOutcome.Transcribed;
+            }, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, cancellation.Token);
+
+            queue.Demand("first");
+            queue.Demand("silent");
+            queue.Demand("third");
+
+            Assert.True(await Until(() => queue.Outcome("third") is not null));
+            Assert.Equal(["first", "silent", "third"], transcribed);
+            Assert.Equal(1, most);
+            Assert.Equal(TranscriptOutcome.Transcribed, queue.Outcome("first"));
+            Assert.Equal(TranscriptOutcome.NoSpeech, queue.Outcome("silent"));
+            Assert.Equal(TranscriptionState.Idle, queue.State("third"));
+
+            cancellation.Cancel();
+            await worker.WaitAsync(TimeSpan.FromSeconds(2));
+        }
+
+        [Fact]
+        public async Task RunDemandedAsync_OfOneThatThrows_KeepsItAsFailed_AndGoesOn()
+        {
+            var queue = new TranscriptionQueue();
+            using var cancellation = new CancellationTokenSource();
+
+            Task worker = TranscriptionService.RunDemandedAsync(queue, id =>
+            {
+                if (id == "broken") throw new InvalidOperationException("no whisper");
+                return TranscriptOutcome.Transcribed;
+            }, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, cancellation.Token);
+
+            queue.Demand("broken");
+            queue.Demand("fine");
+
+            Assert.True(await Until(() => queue.Outcome("fine") is not null));
+            Assert.Equal(TranscriptOutcome.Failed, queue.Outcome("broken"));
+            Assert.Equal(TranscriptOutcome.Transcribed, queue.Outcome("fine"));
+            // and it's to be asked for again
+            Assert.True(queue.Demand("broken"));
+
+            cancellation.Cancel();
+            await worker.WaitAsync(TimeSpan.FromSeconds(2));
+        }
+
+        [Fact]
+        public async Task RunDemandedAsync_SkipsOneBeingTranscribedAlready_WithoutCompletingIt()
+        {
+            var queue = new TranscriptionQueue();
+            var transcribed = new List<string>();
+            using var cancellation = new CancellationTokenSource();
+
+            // a worker of the rest is at it by the time it's asked for
+            queue.Enqueue("busy");
+            Assert.True(queue.TryStart("busy"));
+            queue.Demand("busy");
+            queue.Demand("next");
+
+            Task worker = TranscriptionService.RunDemandedAsync(queue, id =>
+            {
+                lock (transcribed) transcribed.Add(id);
+                return TranscriptOutcome.Transcribed;
+            }, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, cancellation.Token);
+
+            Assert.True(await Until(() => queue.Outcome("next") is not null));
+            Assert.Equal(["next"], transcribed);
+            Assert.Equal(TranscriptionState.Running, queue.State("busy"));
+
+            queue.Complete("busy");
+            Assert.Equal(TranscriptionState.Idle, queue.State("busy"));
+
+            cancellation.Cancel();
+            await worker.WaitAsync(TimeSpan.FromSeconds(2));
+        }
+
+        [Fact]
+        public async Task RunDemandedAsync_Cancelled_EndsWithoutThrowing()
+        {
+            var queue = new TranscriptionQueue();
+            using var cancellation = new CancellationTokenSource();
+
+            Task worker = TranscriptionService.RunDemandedAsync(queue, _ => TranscriptOutcome.Transcribed, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, cancellation.Token);
+
+            cancellation.Cancel();
+            await worker.WaitAsync(TimeSpan.FromSeconds(2));
+
+            Assert.True(worker.IsCompletedSuccessfully);
+        }
+
+        // ── What's stored and what's told of a transcript ────────────────────────
+
+        [Theory]
+        [InlineData(TranscriptOutcome.Transcribed, null, true)]
+        [InlineData(TranscriptOutcome.Transcribed, "[{}]", true)]
+        [InlineData(TranscriptOutcome.NoSpeech, null, true)]
+        [InlineData(TranscriptOutcome.NoSpeech, "", true)]
+        [InlineData(TranscriptOutcome.NoAudio, null, true)]
+        // a transcript there is isn't lost to one that found nothing or failed
+        [InlineData(TranscriptOutcome.NoSpeech, "[{}]", false)]
+        [InlineData(TranscriptOutcome.NoAudio, "[{}]", false)]
+        [InlineData(TranscriptOutcome.Failed, "[{}]", false)]
+        [InlineData(TranscriptOutcome.Failed, null, false)]
+        public void ReplacesTranscript_KeepsATranscriptThatNothingBetterCameAfter(TranscriptOutcome outcome, string? stored, bool expected)
+        {
+            Assert.Equal(expected, VideoFile.ReplacesTranscript(outcome, stored));
+        }
+
+        // ── Segments whisper.cpp is stuck repeating ──────────────────────────────
+
+        private static List<VideoFile.TranscriptSegment> Segments(params string[] texts)
+        {
+            return [.. texts.Select((text, index) => new VideoFile.TranscriptSegment(index * 1000, (index + 1) * 1000, text))];
+        }
+
+        [Fact]
+        public void RemoveStuckSegments_OfATextInTwoCases_DoesNotThrow_AndCountsThemAsOne()
+        {
+            // [music] and [Music] of one film threw, and all of its transcript was lost
+            var segments = Segments("Hello there.", "[music]", "How are you?", "[Music]", "Fine.", "[MUSIC]", "Good.", "[music]", "Bye.", "See you.");
+
+            var kept = VideoFile.RemoveStuckSegments(segments, "film.mkv", Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+
+            // four of ten, in whatever case, is one text stuck
+            Assert.Equal(["Hello there.", "How are you?", "Fine.", "Good.", "Bye.", "See you."], kept.Select(segment => segment.Text));
+        }
+
+        [Fact]
+        public void RemoveStuckSegments_KeepsATextThatComesAFewTimesAmongMany()
+        {
+            var texts = Enumerable.Range(0, 40).Select(index => $"Line {index}.").ToList();
+            texts.InsertRange(10, ["[music]", "[Music]", "[music]", "[Music]"]);
+
+            var kept = VideoFile.RemoveStuckSegments(Segments([.. texts]), "film.mkv", Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+
+            Assert.Equal(44, kept.Count);
+        }
+
+        [Fact]
+        public void RemoveStuckSegments_OfFewSegments_KeepsThemAll()
+        {
+            var kept = VideoFile.RemoveStuckSegments(Segments("Hi.", "hi.", "HI."), "clip.mp4", Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+
+            Assert.Equal(3, kept.Count);
+        }
+
+        [Theory]
+        // the kinds of the streams of a video as ffprobe lists them, when no audio came of it
+        [InlineData("video\n", TranscriptOutcome.NoAudio)]
+        [InlineData("video\nsubtitle\nattachment\n", TranscriptOutcome.NoAudio)]
+        [InlineData("", TranscriptOutcome.NoAudio)]
+        // it has audio, which FFmpeg failed to read, as out of time
+        [InlineData("video\naudio\n", TranscriptOutcome.Failed)]
+        [InlineData("video\r\nAUDIO\r\n", TranscriptOutcome.Failed)]
+        [InlineData("video,\naudio,\n", TranscriptOutcome.Failed)]
+        // its streams couldn't be listed either, as of a file that's gone
+        [InlineData(null, TranscriptOutcome.Failed)]
+        public void NoAudioOutcome_TellsAVideoOfNoAudioFromOneWhoseAudioCouldNotBeRead(string? streams, TranscriptOutcome expected)
+        {
+            Assert.Equal(expected, VideoFile.NoAudioOutcome(streams is null ? null : System.Text.Encoding.UTF8.GetBytes(streams)));
+        }
+
+        [Theory]
+        [InlineData(null, false)]
+        [InlineData("", false)]
+        [InlineData("   ", false)]
+        [InlineData("[]", false)]
+        [InlineData("not json", false)]
+        [InlineData("{}", false)]
+        [InlineData("[{\"Index\":2,\"Language\":\"eng\",\"Codec\":\"subrip\"}]", true)]
+        public void HasSubtitles_OfWhatIsStoredOfAVideo(string? subtitles, bool expected)
+        {
+            Assert.Equal(expected, Arcadeia.Controllers.LibraryController.HasSubtitles(subtitles));
+        }
+
+        [Fact]
+        public void TranscriptStatusOf_AVideoNeverTranscribed()
+        {
+            var stored = new Models.MediaContainer { Id = "clip", Subtitles = "[]", Flags = [] };
+
+            var status = Arcadeia.Controllers.LibraryController.TranscriptStatusOf(stored, TranscriptionState.Idle, null);
+
+            Assert.Equal(new Models.TranscriptStatus(Available: true, State: "idle", Transcribed: false, Language: null, Outcome: null), status);
+        }
+
+        [Fact]
+        public void TranscriptStatusOf_AVideoTranscribedAndAskedForAgain()
+        {
+            var stored = new Models.MediaContainer { Id = "clip", Transcript = "Hello", TranscriptLanguage = "en", TranscriptSegments = "[{}]", Flags = [] };
+
+            var status = Arcadeia.Controllers.LibraryController.TranscriptStatusOf(stored, TranscriptionState.Running, null);
+
+            Assert.Equal(new Models.TranscriptStatus(true, "running", true, "en", null), status);
+        }
+
+        [Theory]
+        [InlineData(TranscriptOutcome.Transcribed, "transcribed")]
+        [InlineData(TranscriptOutcome.NoSpeech, "noSpeech")]
+        [InlineData(TranscriptOutcome.NoAudio, "noAudio")]
+        [InlineData(TranscriptOutcome.Failed, "failed")]
+        public void TranscriptStatusOf_NamesWhatCameOfIt(TranscriptOutcome outcome, string expected)
+        {
+            var stored = new Models.MediaContainer { Id = "clip", Flags = [] };
+
+            Assert.Equal(expected, Arcadeia.Controllers.LibraryController.TranscriptStatusOf(stored, TranscriptionState.Queued, outcome).Outcome);
+            Assert.Equal("queued", Arcadeia.Controllers.LibraryController.TranscriptStatusOf(stored, TranscriptionState.Queued, outcome).State);
+        }
+
+        [Fact]
+        public void TranscriptStatusOf_AVideoOfSubtitlesOfItsOwn_IsNotToBeTranscribed()
+        {
+            // the language is that of its subtitles, which the search reads, and not of a transcript
+            var stored = new Models.MediaContainer
+            {
+                Id = "film", Transcript = "Hello", TranscriptLanguage = "eng", Flags = [],
+                Subtitles = "[{\"Index\":2,\"Language\":\"eng\",\"Codec\":\"subrip\"}]",
+            };
+
+            var status = Arcadeia.Controllers.LibraryController.TranscriptStatusOf(stored, TranscriptionState.Idle, null);
+
+            Assert.Equal(new Models.TranscriptStatus(false, "idle", false, null, null), status);
+        }
     }
 }

@@ -27,6 +27,7 @@ using System.Globalization;
 using Microsoft.Extensions.Options;
 using ImageMagick;
 using Arcadeia.Configuration;
+using Arcadeia.Services;
 
 namespace Arcadeia
 {
@@ -545,7 +546,7 @@ namespace Arcadeia
          return thumbnails;
       }
 
-      private readonly record struct TranscriptSegment(long Start, long End, string Text);
+      internal readonly record struct TranscriptSegment(long Start, long End, string Text);
 
       private readonly record struct EmbeddedSubtitle(int Index, string? Language, string Codec);
 
@@ -556,9 +557,12 @@ namespace Arcadeia
       // download the same missing model file at once.
       private static readonly SemaphoreSlim ModelDownloadLock = new(1, 1);
 
-      private void EnsureModelDownloaded(string modelPath, ILogger logger)
+      private static void EnsureModelDownloaded(string modelPath, int timeout, IServiceProvider? services, ILogger logger)
       {
          if (File.Exists(modelPath)) return;
+
+         // nothing to download it with: whisper.cpp says so of the model it can't find
+         if (services is null) return;
 
          ModelDownloadLock.Wait();
 
@@ -576,8 +580,8 @@ namespace Arcadeia
 
             logger.LogInformation("Downloading Whisper Model: {} -> {}", url, modelPath);
 
-            var client = Services.GetRequiredService<IHttpClientFactory>().CreateClient();
-            client.Timeout = TimeSpan.FromMilliseconds(Settings.CurrentValue.Transcription.TimeoutMilliseconds);
+            var client = services.GetRequiredService<IHttpClientFactory>().CreateClient();
+            client.Timeout = TimeSpan.FromMilliseconds(timeout);
 
             using (var response = client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult())
             {
@@ -603,9 +607,51 @@ namespace Arcadeia
          }
       }
 
-      private byte[]? ExtractAudio(string path)
+      /// <summary>
+      /// Why no audio came of a video, told of the kinds of its streams as ffprobe lists them, one
+      /// to a line: it has none, or it has and FFmpeg failed to read it, as out of time or of a
+      /// file it can't open. One whose streams couldn't be listed either counts as a failure.
+      /// </summary>
+      internal static TranscriptOutcome NoAudioOutcome(byte[]? streams)
       {
-         string executable = System.IO.Path.Combine(Settings.CurrentValue.FFmpeg.Path ?? "", $"ffmpeg{Platform.Extension.Executable}");
+         if (streams is null) return TranscriptOutcome.Failed;
+
+         bool audio = Encoding.UTF8.GetString(streams)
+                              .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                              .Any(kind => kind.Trim(',').Equals("audio", StringComparison.OrdinalIgnoreCase));
+
+         return audio ? TranscriptOutcome.Failed : TranscriptOutcome.NoAudio;
+      }
+
+      private static byte[]? ProbeStreamKinds(string path, FFmpegSettings ffmpeg, ILogger logger)
+      {
+         string executable = System.IO.Path.Combine(ffmpeg.Path ?? "", $"ffprobe{Platform.Extension.Executable}");
+
+         string[] arguments =
+         [
+            "-v error",
+            // The kind of each stream alone: video, audio, subtitle...
+            "-show_entries stream=codec_type",
+            "-of csv=p=0",
+            $"\"{path}\"",
+         ];
+
+         try
+         {
+            return FFmpeg(executable, arguments, ffmpeg.TimeoutMilliseconds, true, logger);
+         }
+         catch (Exception e)
+         {
+            logger.LogDebug("Failed To List The Streams Of: {}, Because: {}", path, e.Message);
+
+            return null;
+         }
+      }
+
+      /// <param name="timeout">How long it may take, in milliseconds: all of the audio is decoded, which of a film takes longer than what FFmpeg is otherwise given.</param>
+      private static byte[]? ExtractAudio(string path, FFmpegSettings ffmpeg, int timeout, ILogger logger)
+      {
+         string executable = System.IO.Path.Combine(ffmpeg.Path ?? "", $"ffmpeg{Platform.Extension.Executable}");
 
          string[] arguments =
          [
@@ -627,7 +673,7 @@ namespace Arcadeia
             "-",
          ];
 
-         return FFmpeg(executable, arguments, Settings.CurrentValue.FFmpeg.TimeoutMilliseconds, true, Logger);
+         return FFmpeg(executable, arguments, timeout, true, logger);
       }
 
       // Image-based subtitle formats (DVD/Blu-ray) are bitmaps, not text - they can't be converted
@@ -1159,37 +1205,120 @@ namespace Arcadeia
          if (!force && !string.IsNullOrEmpty(Transcript)) return;
          if (string.IsNullOrEmpty(FullPath)) return;
 
+         Transcribe(out string transcript, out string? language, out string? segments);
+
+         Transcript = transcript;
+         TranscriptLanguage = language;
+         TranscriptSegments = segments;
+      }
+
+      /// <summary>
+      /// Transcribes the speech of the video with whisper.cpp whether transcription is enabled or
+      /// not, as when it's asked for of this video alone. Nothing of the video is changed by it:
+      /// what comes of it is stored with <see cref="StoreTranscript"/>.
+      /// </summary>
+      /// <param name="transcript">The plain text of the transcript, empty when there's none.</param>
+      /// <param name="language">The language whisper.cpp transcribed it in, if it said.</param>
+      /// <param name="segments">The timestamped segments as JSON, or null when there are none.</param>
+      /// <returns>What came of it.</returns>
+      public TranscriptOutcome Transcribe(out string transcript, out string? language, out string? segments)
+      {
+         if (string.IsNullOrEmpty(FullPath))
+         {
+            (transcript, language, segments) = ("", null, null);
+
+            return TranscriptOutcome.Failed;
+         }
+
+         return Transcribe(FullPath, Settings.CurrentValue, Services, Logger, out transcript, out language, out segments);
+      }
+
+      /// <summary>
+      /// Whether what came of transcribing a video replaces the transcript stored of it. A
+      /// transcript does; finding no speech or no audio does only when there's no transcript to
+      /// lose by it, and a failure never does.
+      /// </summary>
+      /// <param name="outcome">What came of transcribing the video.</param>
+      /// <param name="stored">The segments of the transcript stored of the video, if any.</param>
+      internal static bool ReplacesTranscript(TranscriptOutcome outcome, string? stored)
+      {
+         return outcome switch
+         {
+            TranscriptOutcome.Transcribed => true,
+            TranscriptOutcome.NoSpeech or TranscriptOutcome.NoAudio => string.IsNullOrEmpty(stored),
+            _ => false,
+         };
+      }
+
+      /// <summary>
+      /// Stores what came of <see cref="Transcribe(out string, out string?, out string?)"/>, unless
+      /// it's to be left as it is, see <see cref="ReplacesTranscript"/>.
+      /// </summary>
+      public void StoreTranscript(TranscriptOutcome outcome, string transcript, string? language, string? segments)
+      {
+         if (!ReplacesTranscript(outcome, TranscriptSegments)) return;
+
+         Transcript = transcript;
+         TranscriptLanguage = language;
+         TranscriptSegments = segments;
+      }
+
+      /// <summary>
+      /// Transcribes the speech of a video file with whisper.cpp: its audio is extracted with
+      /// FFmpeg as 16 kHz mono, and what whisper.cpp writes of it is read back.
+      /// </summary>
+      /// <param name="path">The full path of the video file.</param>
+      /// <param name="settings">The settings, of which those of FFmpeg and of transcription are used.</param>
+      /// <param name="services">The services to download a missing model with, or null to not download one.</param>
+      /// <param name="logger">The logger to use.</param>
+      /// <param name="transcript">The plain text of the transcript, empty when there's none.</param>
+      /// <param name="language">The language whisper.cpp transcribed it in, if it said.</param>
+      /// <param name="segments">The timestamped segments as JSON, or null when there are none.</param>
+      /// <returns>What came of it.</returns>
+      internal static TranscriptOutcome Transcribe(string path, Configuration.Settings settings, IServiceProvider? services, ILogger logger, out string transcript, out string? language, out string? segments)
+      {
+         (transcript, language, segments) = ("", null, null);
+
          DirectoryInfo temp = Directory.CreateDirectory(System.IO.Path.Combine(System.IO.Path.GetTempPath(), System.IO.Path.GetRandomFileName()));
 
          try
          {
             string audioPath = System.IO.Path.Combine(temp.FullName, "audio.wav");
-            byte[]? audio = ExtractAudio(FullPath);
+            // the audio of a film takes longer to decode than what FFmpeg is otherwise given, and
+            // is part of transcribing it, so it's given as long as that is
+            int timeout = Math.Max(settings.FFmpeg.TimeoutMilliseconds, settings.Transcription.TimeoutMilliseconds);
+            byte[]? audio = ExtractAudio(path, settings.FFmpeg, timeout, logger);
 
             if ((audio == null) || (audio.Length == 0))
             {
-               Logger.LogDebug("No Audio Track Found For: {}", FullPath);
+               // none to read, or FFmpeg failed to read what there is
+               TranscriptOutcome outcome = NoAudioOutcome(ProbeStreamKinds(path, settings.FFmpeg, logger));
 
-               Transcript = "";
-               TranscriptLanguage = null;
-               TranscriptSegments = null;
+               if (outcome == TranscriptOutcome.NoAudio)
+               {
+                  logger.LogDebug("No Audio Track Found For: {}", path);
+               }
+               else
+               {
+                  logger.LogWarning("Failed To Read The Audio Of: {}", path);
+               }
 
-               return;
+               return outcome;
             }
 
             File.WriteAllBytes(audioPath, audio);
 
-            EnsureModelDownloaded(Settings.CurrentValue.Transcription.Model, Logger);
+            EnsureModelDownloaded(settings.Transcription.Model, settings.Transcription.TimeoutMilliseconds, services, logger);
 
-            string executable = System.IO.Path.Combine(Settings.CurrentValue.Transcription.Path ?? "", $"whisper-cli{Platform.Extension.Executable}");
+            string executable = System.IO.Path.Combine(settings.Transcription.Path ?? "", $"whisper-cli{Platform.Extension.Executable}");
             string outputBase = System.IO.Path.Combine(temp.FullName, "output");
 
             string[] arguments =
             [
                // Path to the ggml model
-               $"-m \"{Settings.CurrentValue.Transcription.Model}\"",
+               $"-m \"{settings.Transcription.Model}\"",
                // Language to transcribe in, or "auto" to detect
-               $"-l {Settings.CurrentValue.Transcription.Language ?? "auto"}",
+               $"-l {settings.Transcription.Language ?? "auto"}",
                // Write the transcript as JSON
                "-oj",
                // Output file path, without extension
@@ -1198,33 +1327,29 @@ namespace Arcadeia
                $"\"{audioPath}\"",
             ];
 
-            byte[]? output = FFmpeg(executable, arguments, Settings.CurrentValue.Transcription.TimeoutMilliseconds, true, Logger);
+            byte[]? output = FFmpeg(executable, arguments, settings.Transcription.TimeoutMilliseconds, true, logger);
 
             if (output is not null && output.Length > 0)
             {
-               Logger.LogTrace("{}", Encoding.UTF8.GetString(output));
+               logger.LogTrace("{}", Encoding.UTF8.GetString(output));
             }
 
             string outputPath = outputBase + ".json";
 
             if (!File.Exists(outputPath))
             {
-               Logger.LogWarning("Transcription Failed, No Output Produced For: {}", FullPath);
+               logger.LogWarning("Transcription Failed, No Output Produced For: {}", path);
 
-               Transcript = "";
-               TranscriptLanguage = null;
-               TranscriptSegments = null;
-
-               return;
+               return TranscriptOutcome.Failed;
             }
 
             var result = JsonDocument.Parse(File.ReadAllText(outputPath)).RootElement;
 
-            TranscriptLanguage = result.TryGetProperty("result", out var resultElement) &&
-                                  resultElement.TryGetProperty("language", out var languageElement)
-                                  ? languageElement.GetString() : null;
+            string? spoken = result.TryGetProperty("result", out var resultElement) &&
+                             resultElement.TryGetProperty("language", out var languageElement)
+                             ? languageElement.GetString() : null;
 
-            var segments = new List<TranscriptSegment>();
+            var found = new List<TranscriptSegment>();
 
             if (result.TryGetProperty("transcription", out var transcriptionElement))
             {
@@ -1241,29 +1366,32 @@ namespace Arcadeia
                   // highly-repetitive string compresses far better than natural language does.
                   if (IsRepetitive(text))
                   {
-                     Logger.LogDebug("Repetitive Transcript Segment Discarded For: {}, Text: {}", FullPath, text);
+                     logger.LogDebug("Repetitive Transcript Segment Discarded For: {}, Text: {}", path, text);
                      continue;
                   }
 
                   long start = entry.GetProperty("offsets").GetProperty("from").GetInt64();
                   long end = entry.GetProperty("offsets").GetProperty("to").GetInt64();
 
-                  segments.Add(new TranscriptSegment(start, end, text));
+                  found.Add(new TranscriptSegment(start, end, text));
                }
             }
 
-            segments = RemoveStuckSegments(segments);
+            found = RemoveStuckSegments(found, path, logger);
 
-            Transcript = string.Join(" ", segments.Select(segment => segment.Text));
-            TranscriptSegments = segments.Count > 0 ? JsonSerializer.Serialize(segments) : null;
+            transcript = string.Join(" ", found.Select(segment => segment.Text));
+            language = spoken;
+            segments = found.Count > 0 ? JsonSerializer.Serialize(found) : null;
+
+            return (found.Count > 0) ? TranscriptOutcome.Transcribed : TranscriptOutcome.NoSpeech;
          }
          catch (Exception e)
          {
-            Logger.LogWarning("Failed To Generate Transcript For: {}, Because: {}", FullPath, e.Message);
+            logger.LogWarning("Failed To Generate Transcript For: {}, Because: {}", path, e.Message);
 
-            Transcript = "";
-            TranscriptLanguage = null;
-            TranscriptSegments = null;
+            (transcript, language, segments) = ("", null, null);
+
+            return TranscriptOutcome.Failed;
          }
          finally
          {
@@ -1303,11 +1431,14 @@ namespace Arcadeia
       private const double StuckSegmentRatioThreshold = 0.2;
       private const int StuckSegmentMinimumCount = 4;
 
-      private List<TranscriptSegment> RemoveStuckSegments(List<TranscriptSegment> segments)
+      internal static List<TranscriptSegment> RemoveStuckSegments(List<TranscriptSegment> segments, string path, ILogger logger)
       {
          if (segments.Count < StuckSegmentMinimumCount) return segments;
 
-         var counts = segments.CountBy(segment => segment.Text)
+         // counted whatever its case, as it's looked up: counted by its case and looked up
+         // without, [music] and [Music] in one transcript were the same key twice, which threw
+         // and lost all of the transcript
+         var counts = segments.CountBy(segment => segment.Text, StringComparer.OrdinalIgnoreCase)
                                .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.OrdinalIgnoreCase);
 
          return segments.Where(segment =>
@@ -1316,7 +1447,7 @@ namespace Arcadeia
 
             if ((count < StuckSegmentMinimumCount) || ((double)count / segments.Count < StuckSegmentRatioThreshold)) return true;
 
-            Logger.LogDebug("Stuck Transcript Segment Discarded For: {}, Text: {}, Count: {}", FullPath, segment.Text, count);
+            logger.LogDebug("Stuck Transcript Segment Discarded For: {}, Text: {}, Count: {}", path, segment.Text, count);
 
             return false;
          }).ToList();

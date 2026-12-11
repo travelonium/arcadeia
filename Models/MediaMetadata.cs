@@ -151,6 +151,16 @@ namespace Arcadeia.Models
    /// </summary>
    public sealed record SubtitleTrack(int Index, string? Language, string? Title, string Codec, bool Default, bool Forced);
 
+   /// <summary>
+   /// Where the speech transcript of a video is at, as its details show it.
+   /// </summary>
+   /// <param name="Available">Whether the video can be asked to be transcribed: one with subtitles of its own can't.</param>
+   /// <param name="State">Whether a transcription of it is idle, queued or running.</param>
+   /// <param name="Transcribed">Whether a transcript of its speech is stored.</param>
+   /// <param name="Language">The language of the transcript stored, if any.</param>
+   /// <param name="Outcome">What came of the last transcription asked for, if it's known: transcribed, noSpeech, noAudio or failed.</param>
+   public sealed record TranscriptStatus(bool Available, string State, bool Transcribed, string? Language, string? Outcome);
+
    public class Chapter
    {
       public double Start { get; set; }

@@ -74,7 +74,7 @@ Dropdowns reflect the installed FFmpeg build. Choices save immediately and apply
 
 | UI control | How to use it | Default / configuration |
 | --- | --- | --- |
-| **Enabled** | Turn ON to start local speech recognition workers. Processing is queued in the background; it does not complete when the switch changes. | OFF; `Transcription.Enabled` |
+| **Enabled** | Turn ON to start local speech recognition workers. Processing is queued in the background; it does not complete when the switch changes. A single video can be transcribed from its details while this is OFF. | OFF; `Transcription.Enabled` |
 | **Model** | Choose Tiny, Base, Small, Medium or Large. **(Downloaded)** marks a model already present. Missing models download when needed; larger models require more resources. | Small; `Transcription.Model` |
 | **Language** | Choose the recording's spoken language or **Detect Automatically**. Speech is recognized in its original language, rather than translated. | Automatic; `Transcription.Language` |
 | **Timeout** | Enter a positive number of minutes and leave the field to save. Allow more time for long recordings or slow models. | 30 minutes; stored as `Transcription.TimeoutMilliseconds` |
@@ -222,13 +222,25 @@ Enable it in the application's transcription settings, or add this override:
 
 Transcription runs in a background queue. Allow it to finish before searching for spoken words. It is CPU-intensive, and its accuracy depends on the language, recording and model.
 
+### Transcribing one video
+
+The details of a video have a **Transcribe** button under **Transcript**, which transcribes that video whether transcription is enabled or not. Use it to get a transcript for one video without turning transcription on for the whole library, or to transcribe a video again after changing the model or the language.
+
+- The video is transcribed in the background, ahead of the queue and one such video at a time, with the configured model, language and timeout. The details show **Waiting to be transcribed**, then **Transcribing…**, then the result. When transcription is also enabled, this runs beside its **Parallel Tasks**.
+- A model that is configured but not yet downloaded is downloaded first, as it is when transcription is enabled.
+- Reading the audio and transcribing it each get the transcription **Timeout** (30 minutes by default). A feature film may need more on a server without a fast CPU. A transcription that has started can't be cancelled.
+- When the video is transcribed again and nothing comes of it (no speech found, or a failure), the transcript it already had is kept.
+- A video with embedded text subtitles has no **Transcript** section: the player shows those subtitles and the search reads them, and a transcript would replace them in the search.
+- A read-only library refuses it.
+- What came of the last request is kept in memory only. After a restart during a transcription, ask for it again.
+
 | Setting | Default | Purpose |
 | --- | --- | --- |
 | `Enabled` | `false` | Enable speech transcription and transcript search. |
 | `Path` | `null` | Directory containing `whisper-cli`; the process search path is used when unset. |
 | `Model` | `/usr/share/whisper/ggml-small.bin` | Model file accessible to the application. |
 | `Language` | `auto` | Detect the spoken language or use a configured language code. |
-| `TimeoutMilliseconds` | `1800000` | Maximum processing time for one video: 30 minutes. |
+| `TimeoutMilliseconds` | `1800000` | Maximum time for reading the audio of one video, and again for transcribing it: 30 minutes. |
 | `ParallelTasks` | `1` | Number of concurrent transcription tasks. |
 | `CatchUpOnStartup` | `true` | Queue existing videos that are still missing transcripts when transcription starts. |
 
