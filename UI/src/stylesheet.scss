@@ -691,10 +691,34 @@ h1, h2, h3, h4, h5, h6 {
             position: relative;
         }
 
-        // a selected card would be lost on a band of its own color, so it's lifted off it instead
+        // a selected card leaves the band to be seen through it, as a group selected as a whole
+        // would otherwise hide its color, and is told by the ring around it instead
         .media-container.card-view.selected .card {
-            background-color: var(--arc-surface);
+            background-color: transparent;
             box-shadow: inset 0 0 0 2px var(--arc-accent);
+        }
+
+        // the ring of a selected thumbnail would cover the frame, so it's drawn within the
+        // thumbnail, with a light line inside it to tell it from a frame of its own color
+        .media-container.thumbnail-view.selected .card .thumbnail-container {
+            box-shadow: none;
+
+            &::after {
+                content: "";
+                position: absolute;
+                inset: 0;
+                z-index: 1;
+                border-radius: inherit;
+                box-shadow: inset 0 0 0 3px var(--arc-accent), inset 0 0 0 4.5px rgba(255, 255, 255, 0.92);
+                pointer-events: none;
+            }
+
+            // the position of the animated thumbnail gives way for the ring, which would cover it
+            .thumbnail .progress {
+                left: 0.3125rem;
+                bottom: 0.3125rem;
+                width: calc(100% - 0.625rem);
+            }
         }
 
         // the thumbnails leave little of the band to be seen, so it's the frame they share
