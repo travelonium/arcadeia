@@ -1606,6 +1606,30 @@ h1, h2, h3, h4, h5, h6 {
     }
 }
 
+.sensitivity-menu {
+
+    .dropdown-menu {
+        min-width: 15rem;
+
+        // the level the slider is at, which is told apart from the name of the menu beside it
+        .dropdown-header .level {
+            font-variant-numeric: tabular-nums;
+        }
+
+        .sensitivity-range {
+            .form-range {
+                display: block;
+            }
+
+            // what the two ends of the slider stand for
+            .ends {
+                color: var(--arc-muted);
+                font-size: 0.75rem;
+            }
+        }
+    }
+}
+
 .selection-menu {
 
     .dropdown-menu {

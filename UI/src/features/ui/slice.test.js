@@ -254,14 +254,20 @@ describe('setConflict', () => {
 
 describe('setSimilarSensitivity', () => {
     it('sets how alike the files listed as similar have to look', () => {
-        expect(reducer({ ...makeState(), similar: { sensitivity: 'normal' } }, setSimilarSensitivity('loose')).similar.sensitivity).toBe('loose');
+        expect(reducer({ ...makeState(), similar: { sensitivity: 4 } }, setSimilarSensitivity(7)).similar.sensitivity).toBe(7);
     });
 
-    it('goes back to the normal one when given none', () => {
-        expect(reducer({ ...makeState(), similar: { sensitivity: 'strict' } }, setSimilarSensitivity()).similar.sensitivity).toBe('normal');
+    it('goes back to the default one when given none or what is not a level', () => {
+        expect(reducer({ ...makeState(), similar: { sensitivity: 2 } }, setSimilarSensitivity()).similar.sensitivity).toBe(4);
+        expect(reducer({ ...makeState(), similar: { sensitivity: 2 } }, setSimilarSensitivity('loose')).similar.sensitivity).toBe(4);
+    });
+
+    it('keeps to the levels there are', () => {
+        expect(reducer(makeState(), setSimilarSensitivity(0)).similar.sensitivity).toBe(1);
+        expect(reducer(makeState(), setSimilarSensitivity(99)).similar.sensitivity).toBe(8);
     });
 
     it('copes with a state saved before there was one', () => {
-        expect(reducer(makeState(), setSimilarSensitivity('strict')).similar.sensitivity).toBe('strict');
+        expect(reducer(makeState(), setSimilarSensitivity(2)).similar.sensitivity).toBe(2);
     });
 });

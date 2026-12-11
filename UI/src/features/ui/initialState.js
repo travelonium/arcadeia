@@ -30,8 +30,8 @@ const initialState = {
     },
     scrollPosition: {},
     similar: {
-        // how alike the files listed as similar have to look, see the sensitivities of similar.js
-        sensitivity: "normal",
+        // how alike the files listed as similar have to look, as one of the levels of similar.js
+        sensitivity: 4,
     },
     uploads: {
         items: [

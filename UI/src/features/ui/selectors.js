@@ -19,6 +19,7 @@
  */
 
 import { createSelector } from '@reduxjs/toolkit';
+import { sensitivityLevel } from '../../similar';
 
 
 export const selectAll = (state) => {
@@ -66,7 +67,7 @@ export const selectReupload = (state) => state.ui.uploads.reupload ?? false;
 export const selectConflict = (state) => state.ui.uploads.conflict ?? 'rename';
 
 // the states saved before there was one have none
-export const selectSimilarSensitivity = (state) => state.ui.similar?.sensitivity ?? "normal";
+export const selectSimilarSensitivity = (state) => sensitivityLevel(state.ui.similar?.sensitivity);
 
 export const selectProgress = (state) => {
     console.debug('selectProgress()');

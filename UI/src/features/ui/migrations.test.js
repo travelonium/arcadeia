@@ -19,7 +19,8 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { migrateUploadSettings } from './migrations';
+import { tolerances } from '../../similar';
+import { migrateUploadSettings, migrateSimilarSensitivity } from './migrations';
 
 const stored = (uploads) => ({ ui: { theme: 'dark', uploads: { items: [], simultaneous: 2, paused: false, ...uploads } } });
 
@@ -58,5 +59,33 @@ describe('migrateUploadSettings', () => {
         const state = { ui: { theme: 'light' } };
         expect(migrateUploadSettings(state)).toBe(state);
         expect(migrateUploadSettings(undefined)).toBeUndefined();
+    });
+});
+
+describe('migrateSimilarSensitivity', () => {
+    const level = (similar) => migrateSimilarSensitivity({ ui: { theme: 'dark', similar } }).ui.similar.sensitivity;
+
+    it('turns the three sensitivities there were into the levels of the same tolerances', () => {
+        expect(level({ sensitivity: 'strict' })).toBe(2);
+        expect(level({ sensitivity: 'normal' })).toBe(4);
+        expect(level({ sensitivity: 'loose' })).toBe(7);
+        expect(tolerances(2)).toEqual({ photos: 1, videos: 3 });
+        expect(tolerances(4)).toEqual({ photos: 3, videos: 6 });
+        expect(tolerances(7)).toEqual({ photos: 6, videos: 10 });
+    });
+
+    it('takes the default level for anything else and when nothing was set', () => {
+        expect(level({ sensitivity: 'looser' })).toBe(4);
+        expect(level({})).toBe(4);
+        expect(level(undefined)).toBe(4);
+    });
+
+    it('leaves a level as it is', () => {
+        expect(level({ sensitivity: 6 })).toBe(6);
+    });
+
+    it('keeps the rest of the state', () => {
+        expect(migrateSimilarSensitivity({ ui: { theme: 'dark', similar: { sensitivity: 'loose' } } }).ui.theme).toBe('dark');
+        expect(migrateSimilarSensitivity(undefined)).toBeUndefined();
     });
 });

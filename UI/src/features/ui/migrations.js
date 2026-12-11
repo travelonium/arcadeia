@@ -19,6 +19,7 @@
  */
 
 import uiInitialState from './initialState';
+import { sensitivityLevel } from '../../similar';
 
 /**
  * Turn the upload settings stored before into the ones that replaced them. "skipExisting" became
@@ -39,6 +40,28 @@ export function migrateUploadSettings(state) {
                 ...rest,
                 reupload: (skipExisting === undefined) ? uiInitialState.uploads.reupload : !skipExisting,
                 conflict: (overwrite && !duplicate) ? 'overwrite' : uiInitialState.uploads.conflict,
+            }
+        }
+    };
+}
+
+// the levels that took the place of the three sensitivities there were, each of the same tolerances
+const SENSITIVITIES = { strict: 2, normal: 4, loose: 7 };
+
+/**
+ * Turn the sensitivity stored by its name into the level that replaced it, which groups the files
+ * that look alike just as it did.
+ */
+export function migrateSimilarSensitivity(state) {
+    if (!state?.ui) return state;
+    const sensitivity = state.ui.similar?.sensitivity;
+    return {
+        ...state,
+        ui: {
+            ...state.ui,
+            similar: {
+                ...state.ui.similar,
+                sensitivity: SENSITIVITIES[sensitivity] ?? sensitivityLevel(sensitivity),
             }
         }
     };

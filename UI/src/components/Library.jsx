@@ -52,7 +52,7 @@ const FIELDS = "id,name,type,parent,parentType,parents,description,path,fullPath
 
 import { findDuplicates, findHeirs, pickOriginal } from '../duplicates';
 import { filterQueries } from '../filters';
-import { groupSimilar, sortSimilar, pickKeeper, findBlurred, findSimilarCopies, SENSITIVITIES, SENSITIVITY } from '../similar';
+import { groupSimilar, sortSimilar, pickKeeper, findBlurred, findSimilarCopies, tolerances } from '../similar';
 import { setScrollPosition } from '../features/ui/slice';
 import { clone, extract, size, querify, withRouter, isEqualExcluding, differenceWith, getFlag, encodePath } from '../utils';
 
@@ -773,7 +773,7 @@ export class Library extends Component {
             }
             this.fingerprints = photos;
         }
-        const { photos: tolerance, videos: videoTolerance } = SENSITIVITIES[this.props.ui?.similar?.sensitivity] ?? SENSITIVITIES[SENSITIVITY];
+        const { photos: tolerance, videos: videoTolerance } = tolerances(this.props.ui?.similar?.sensitivity);
         return { groups: groupSimilar(photos, tolerance, videoTolerance), count: photos.length };
     }
 
@@ -1504,6 +1504,8 @@ export class Library extends Component {
             }
         } else {
             if (!this.grid.current) return;
+            // the keys that scroll the grid are the ones that move a slider when it's one that has them
+            if (event.target?.type === 'range') return;
             let grid = this.grid.current;
             let height = grid.props.height;
             let rowCount = grid.props.rowCount;

@@ -327,6 +327,22 @@ describe('viewer navigation', () => {
         expect(instance.indexOf('a.jpg')).toBe(1);
     });
 
+    it('scrolls the grid by the keys unless a slider has them', () => {
+        const instance = makeInstance();
+        instance.grid = { current: { props: { height: 600, rowCount: 20, rowHeight: 200 }, state: { scrollTop: 400 } } };
+        const press = (target) => {
+            const event = { code: 'ArrowDown', target, preventDefault: vi.fn(), stopPropagation: vi.fn() };
+            instance.onKeyDown(event);
+            return event;
+        };
+        expect(press(document.body).preventDefault).toHaveBeenCalled();
+        expect(instance.scrollToItem).toHaveBeenLastCalledWith(null, true, "start", 3);
+        instance.scrollToItem.mockClear();
+        const slider = Object.assign(document.createElement('input'), { type: 'range' });
+        expect(press(slider).preventDefault).not.toHaveBeenCalled();
+        expect(instance.scrollToItem).not.toHaveBeenCalled();
+    });
+
     it('removes the very key listener it installed', () => {
         const instance = makeInstance();
         const add = vi.spyOn(document, 'addEventListener');
@@ -637,8 +653,8 @@ describe('similar photos', () => {
         const instance = makeLibrary();
         await search(instance);
         expect(instance.state.items.map(item => item.id).sort()).toEqual(['1', '2']);
-        // the two that look alike differ in a bit, which is still within the strict tolerance
-        instance.props.ui.similar = { sensitivity: 'strict' };
+        // the two that look alike differ in a bit, which is still within the tolerance of the level
+        instance.props.ui.similar = { sensitivity: 2 };
         requests.length = 0;
         await new Promise((resolve) => instance.search({ regroup: true, callback: resolve }));
         expect(requests.map(request => request.params.get('fl'))).not.toContain('id,fingerprint,type,duration');

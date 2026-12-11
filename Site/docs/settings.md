@@ -93,7 +93,7 @@ These settings are kept in the browser rather than on the server, so each browse
 | --- | --- | --- |
 | **Theme** | Choose LIGHT or DARK. The button in the navigation bar switches it too. | LIGHT |
 | **Default View** | Choose how folders are shown, as **Cards** or **Thumbnails**. A view set for a folder from the toolbar takes precedence for that folder. | Cards |
-| **Similarity** | Choose how alike photos and videos have to look to be listed in the [**Similar** view](/docs/duplicates.html#find-similar-photos-and-videos): **Strict** lists fewer, **Loose** lists more. The toolbar of the Similar view changes it too. | Normal |
+| **Similarity** | Slide to how alike photos and videos have to look to be listed in the [**Similar** view](/docs/duplicates.html#find-similar-photos-and-videos), from level 1 to 8: a [lower level](/docs/duplicates.html#adjust-the-sensitivity) is stricter and lists fewer, a higher one is looser and lists more. The toolbar of the Similar view changes it too. | 4 |
 | **Search History** | Enter how many past searches are kept to pick from, from 0 to 1000. None are kept at 0. | 100 |
 | **Simultaneous Uploads** | Enter how many files and URLs are uploaded at once, from 1 to 16. | 4 |
 | **Reupload** | Turn ON to upload the files whose content is in the library already, and the URLs of pages a file was downloaded from already, rather than [leave them out](/docs/duplicates.html#skip-uploads-that-are-already-in-the-library). The switch in the Uploads dialog changes it too, and **Upload Anyway** uploads a single one that was left out. | OFF |

@@ -103,8 +103,10 @@ describe('Interface', () => {
     it('changes the default view, the similarity and the theme', () => {
         select(control('Default View'), 'thumbnail');
         expect(store.getState().ui.view.default).toBe('thumbnail');
-        select(control('Similarity'), 'strict');
-        expect(store.getState().ui.similar.sensitivity).toBe('strict');
+        expect(control('Similarity').value).toBe('4');
+        type(control('Similarity'), '7');
+        expect(store.getState().ui.similar.sensitivity).toBe(7);
+        expect(container.querySelector('.similar .badge').textContent).toBe('7');
         act(() => radio('interface-theme-dark').click());
         expect(store.getState().ui.theme).toBe('dark');
     });

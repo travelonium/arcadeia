@@ -46,15 +46,16 @@ The same scan measures how sharp each photo is, which decides the photo that is 
 
 ### Adjust the sensitivity
 
-While **Similar** is on, a menu next to it sets how alike files have to look to be listed together:
+While **Similar** is on, the **Level** menu next to it holds a slider that sets how alike files have to look to be listed together. It goes from level 1, the strictest, to level 8, the loosest, and each level lets the fingerprints differ a little more than the one before:
 
-| Setting | Effect |
+| Level | Effect |
 | --- | --- |
-| **Strict** | Only near-identical copies. Fewer wrong matches, but copies that came out a little different are left out. |
-| **Normal** | The default. |
-| **Loose** | Finds more copies, such as heavily compressed ones, at the price of more files that merely resemble each other. |
+| **1** | Only copies whose fingerprints are the same or all but the same. The fewest wrong matches, but most copies that came out a little different are left out. |
+| **2** to **3** | Near-identical copies. |
+| **4** | The default. |
+| **5** to **8** | Finds more copies, such as heavily compressed ones, at the price of more files that merely resemble each other, the more so the higher the level. |
 
-The list regroups at once when you change it; nothing is scanned again. The setting is remembered in your browser. Look through the groups before removing anything on **Loose**.
+The list regroups when you let go of the slider; nothing is scanned again. The level is remembered in your browser, and **Similarity** in the [Interface settings](/docs/settings.html#interface-tab) sets it too. Look through the groups before removing anything at the higher levels.
 
 ### What Similar finds and what it misses
 
@@ -90,7 +91,7 @@ When you took several shots of the same picture and some came out blurred, the S
 
 - Sharpness is measured on the photo itself, not on its thumbnail, so it also tells a shot that is only a little soft at full size.
 - Photos within 15% of the sharpest of their group count as equally sharp, because that much can come and go with compression. The larger file is kept of those.
-- Shots of a burst are only listed together when they look alike enough. Try the **Loose** sensitivity if they are not.
+- Shots of a burst are only listed together when they look alike enough. Try a [higher level](#adjust-the-sensitivity) if they are not.
 - Videos are not measured. Photos that were in your library before this feature are measured when **Force Generate Missing Fingerprints** is on, which reads each of them once, and a group is chosen the old way until all of its largest photos are.
 
 Nothing is deleted by selecting. Check the selection before you delete, especially in the Similar view.

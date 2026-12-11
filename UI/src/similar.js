@@ -47,17 +47,40 @@ export function distance(left, right) {
          + bits((parseInt(left.slice(8), 16) ^ parseInt(right.slice(8), 16)) >>> 0);
 }
 
-// how alike two files have to look to be taken for the same one, as the number of bits their
-// fingerprints may differ in, of the photos and of the videos. The normal one is that of the server,
-// the strict one leaves out the copies that came out a little different and the loose one finds
-// more of them at the price of taking more different files for the same one.
-export const SENSITIVITIES = {
-    strict: { label: "Strict", photos: 1, videos: 3 },
-    normal: { label: "Normal", photos: 3, videos: 6 },
-    loose: { label: "Loose", photos: 6, videos: 10 },
-};
+// how alike two files have to look to be taken for the same one, level by level from the strictest
+// to the loosest, as the number of bits their fingerprints may differ in, of the photos and of the
+// videos. A stricter level leaves out the copies that came out a little different and a looser one
+// finds more of them at the price of taking more different files for the same one. The photos take
+// a bit more with each level, up to the 7 bits beyond which all of them would have to be compared
+// with each other, see groupSimilar, and the videos about one and a half.
+export const SENSITIVITIES = [
+    { photos: 0, videos: 1 },
+    { photos: 1, videos: 3 },
+    { photos: 2, videos: 4 },
+    { photos: 3, videos: 6 },
+    { photos: 4, videos: 7 },
+    { photos: 5, videos: 9 },
+    { photos: 6, videos: 10 },
+    { photos: 7, videos: 12 },
+];
 
-export const SENSITIVITY = "normal";
+// the level files are grouped at unless another one is set, which is the one of the tolerances of
+// the server, counted from 1 as the levels are
+export const SENSITIVITY = 4;
+
+/**
+ * The level that's meant by a value, which is the default one for anything that isn't a number and
+ * the nearest one there is for a number that isn't one of them.
+ */
+export function sensitivityLevel(value) {
+    if ((typeof value !== 'number') || !Number.isFinite(value)) return SENSITIVITY;
+    return Math.min(Math.max(Math.round(value), 1), SENSITIVITIES.length);
+}
+
+/**
+ * The number of bits the fingerprints of two photos and of two videos may differ in at a level.
+ */
+export const tolerances = (level) => SENSITIVITIES[sensitivityLevel(level) - 1];
 
 // the number of bits the fingerprints of two videos may differ in, which is more than of the photos
 // as the frames of a copy aren't taken at exactly the same moments, see MediaFingerprint.cs

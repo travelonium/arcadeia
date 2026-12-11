@@ -20,6 +20,7 @@
 
 import pb from 'path-browserify';
 import initialState from './initialState';
+import { sensitivityLevel } from '../../similar';
 import { createSlice } from '@reduxjs/toolkit';
 
 export const uiSlice = createSlice({
@@ -245,7 +246,7 @@ export const uiSlice = createSlice({
             state.uploads.simultaneous = action.payload ?? initialState.uploads.simultaneous;
         },
         setSimilarSensitivity: (state, action) => {
-            state.similar = { ...state.similar, sensitivity: action.payload ?? initialState.similar.sensitivity };
+            state.similar = { ...state.similar, sensitivity: sensitivityLevel(action.payload) };
         },
         setConflict: (state, action) => {
             state.uploads.conflict = ['rename', 'overwrite'].includes(action.payload) ? action.payload : initialState.uploads.conflict;

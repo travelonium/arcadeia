@@ -22,12 +22,13 @@ import SettingsHelp from './SettingsHelp';
 import Form from 'react-bootstrap/Form';
 import Card from 'react-bootstrap/Card';
 import { useState, useEffect } from 'react';
-import { SENSITIVITIES } from '../../similar';
+import Badge from 'react-bootstrap/Badge';
+import { SENSITIVITIES, SENSITIVITY } from '../../similar';
 import { Container, Row, Col } from 'react-bootstrap';
 import { useDispatch, useSelector } from 'react-redux';
 import uiInitialState from '../../features/ui/initialState';
 import { ToggleButton, ToggleButtonGroup } from 'react-bootstrap';
-import { selectReupload, selectConflict } from '../../features/ui/selectors';
+import { selectReupload, selectConflict, selectSimilarSensitivity } from '../../features/ui/selectors';
 import { setTheme, resetView, setSimilarSensitivity, setSimultaneousUploads, setReupload, setConflict, setHistoryItems } from '../../features/ui/slice';
 
 /**
@@ -83,7 +84,7 @@ export default function Interface() {
 
     const theme = useSelector((state) => state.ui.theme) ?? uiInitialState.theme;
     const view = useSelector((state) => state.ui.view?.default) ?? uiInitialState.view.default;
-    const sensitivity = useSelector((state) => state.ui.similar?.sensitivity) ?? uiInitialState.similar.sensitivity;
+    const sensitivity = useSelector(selectSimilarSensitivity);
     const history = useSelector((state) => state.ui.history?.items) ?? uiInitialState.history.items;
     const simultaneous = useSelector((state) => state.ui.uploads.simultaneous) ?? uiInitialState.uploads.simultaneous;
     const reupload = useSelector(selectReupload);
@@ -115,10 +116,12 @@ export default function Interface() {
                             </Form.Select>
                         </Setting>
 
-                        <Setting name="similar" title="Similarity" help="How alike the photos and the videos have to look to be listed as similar. Default: Normal. Strict lists fewer, Loose lists more.">
-                            <Form.Select size="sm" style={{width: "12rem"}} aria-label="Similarity" value={sensitivity} onChange={(event) => dispatch(setSimilarSensitivity(event.target.value))}>
-                                {Object.entries(SENSITIVITIES).map(([key, { label }]) => <option key={key} value={key}>{label}</option>)}
-                            </Form.Select>
+                        <Setting name="similar" title="Similarity" help={`How alike the photos and the videos have to look to be listed as similar, from 1, the strictest, to ${SENSITIVITIES.length}, the loosest. Default: ${SENSITIVITY}. A stricter level lists fewer, a looser one lists more.`}>
+                            <div className="d-flex align-items-center">
+                                <Badge bg="info" className="me-3">{sensitivity}</Badge>
+                                <Form.Range style={{width: "12rem"}} min={1} max={SENSITIVITIES.length} step={1} aria-label="Similarity"
+                                    value={sensitivity} onChange={(event) => dispatch(setSimilarSensitivity(Number(event.target.value)))} />
+                            </div>
                         </Setting>
 
                         <Setting name="history" title="Search History" help={`How many of the past searches are kept to pick from. Default: ${uiInitialState.history.items}. None are kept at 0.`}>

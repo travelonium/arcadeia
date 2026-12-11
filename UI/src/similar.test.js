@@ -19,7 +19,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { distance, groupSimilar, compareSimilar, compareKeepers, sortSimilar, pickKeeper, findBlurred, findSimilarCopies, durationMargin, MARGIN, TOLERANCE, VIDEO_TOLERANCE, SENSITIVITIES, SENSITIVITY } from './similar';
+import { distance, groupSimilar, compareSimilar, compareKeepers, sortSimilar, pickKeeper, findBlurred, findSimilarCopies, durationMargin, MARGIN, TOLERANCE, VIDEO_TOLERANCE, SENSITIVITIES, SENSITIVITY, sensitivityLevel, tolerances } from './similar';
 
 const photo = (id, fingerprint, extra = {}) => ({ id, fingerprint, name: `${id}.jpg`, ...extra });
 
@@ -155,28 +155,73 @@ describe('groupSimilar of videos', () => {
 });
 
 describe('the sensitivities', () => {
-    const groups = (items, sensitivity) => Object.fromEntries(groupSimilar(items, SENSITIVITIES[sensitivity].photos, SENSITIVITIES[sensitivity].videos));
+    const groups = (items, level) => Object.fromEntries(groupSimilar(items, tolerances(level).photos, tolerances(level).videos));
     const video = (id, fingerprint) => ({ id, fingerprint, type: 'Video', duration: 60 });
+    // the levels that took the place of the strict, the normal and the loose one there were
+    const STRICT = 2, NORMAL = 4, LOOSE = 7;
 
-    it('has the tolerances of the server as the normal one', () => {
-        expect(SENSITIVITIES[SENSITIVITY]).toMatchObject({ photos: TOLERANCE, videos: VIDEO_TOLERANCE });
+    it('has the tolerances of the server as the default one', () => {
+        expect(SENSITIVITY).toBe(NORMAL);
+        expect(tolerances(SENSITIVITY)).toEqual({ photos: TOLERANCE, videos: VIDEO_TOLERANCE });
     });
 
-    it('takes fewer files for the same one when strict and more when loose', () => {
+    it('keeps the tolerances of the three there were', () => {
+        expect(tolerances(STRICT)).toEqual({ photos: 1, videos: 3 });
+        expect(tolerances(LOOSE)).toEqual({ photos: 6, videos: 10 });
+    });
+
+    it('takes more with every level, of the photos and of the videos', () => {
+        SENSITIVITIES.slice(1).forEach((level, index) => {
+            expect(level.photos).toBeGreaterThan(SENSITIVITIES[index].photos);
+            expect(level.videos).toBeGreaterThan(SENSITIVITIES[index].videos);
+        });
+    });
+
+    it('goes from the same fingerprint to no more bits than a byte is left as it is by', () => {
+        expect(SENSITIVITIES[0].photos).toBe(0);
+        expect(SENSITIVITIES[SENSITIVITIES.length - 1].photos).toBe(7);
+    });
+
+    it('takes the nearest level for a number and the default one for anything else', () => {
+        expect(sensitivityLevel(1)).toBe(1);
+        expect(sensitivityLevel(SENSITIVITIES.length)).toBe(SENSITIVITIES.length);
+        expect(sensitivityLevel(0)).toBe(1);
+        expect(sensitivityLevel(99)).toBe(SENSITIVITIES.length);
+        expect(sensitivityLevel(2.6)).toBe(3);
+        [undefined, null, 'loose', '3', NaN, Infinity].forEach(value => expect(sensitivityLevel(value)).toBe(SENSITIVITY));
+        expect(tolerances('strict')).toBe(tolerances(SENSITIVITY));
+    });
+
+    it('takes fewer files for the same one when stricter and more when looser', () => {
         const photos = [photo('a', A), photo('b', flip(A, 5)), photo('c', flip(A, 0, 20, 40)), photo('d', flip(A, 1, 11, 21, 31, 41, 51))];
-        expect(Object.keys(groups(photos, 'strict')).sort()).toEqual(['a', 'b']);
-        expect(Object.keys(groups(photos, 'normal')).sort()).toEqual(['a', 'b', 'c']);
-        expect(Object.keys(groups(photos, 'loose')).sort()).toEqual(['a', 'b', 'c', 'd']);
+        expect(Object.keys(groups(photos, 1))).toEqual([]);
+        expect(Object.keys(groups(photos, STRICT)).sort()).toEqual(['a', 'b']);
+        expect(Object.keys(groups(photos, NORMAL - 1)).sort()).toEqual(['a', 'b']);
+        expect(Object.keys(groups(photos, NORMAL)).sort()).toEqual(['a', 'b', 'c']);
+        expect(Object.keys(groups(photos, LOOSE - 1)).sort()).toEqual(['a', 'b', 'c']);
+        expect(Object.keys(groups(photos, LOOSE)).sort()).toEqual(['a', 'b', 'c', 'd']);
     });
 
     it('does the same of the videos', () => {
         const videos = [video('a', A), video('b', flip(A, 0, 20, 40)), video('c', flip(A, 1, 11, 21, 31, 41, 51)), video('d', flip(A, 2, 8, 14, 22, 28, 34, 42, 48, 54, 62))];
-        expect(Object.keys(groups(videos, 'strict')).sort()).toEqual(['a', 'b']);
-        expect(Object.keys(groups(videos, 'normal')).sort()).toEqual(['a', 'b', 'c']);
-        expect(Object.keys(groups(videos, 'loose')).sort()).toEqual(['a', 'b', 'c', 'd']);
+        expect(Object.keys(groups(videos, 1))).toEqual([]);
+        expect(Object.keys(groups(videos, STRICT)).sort()).toEqual(['a', 'b']);
+        expect(Object.keys(groups(videos, NORMAL)).sort()).toEqual(['a', 'b', 'c']);
+        expect(Object.keys(groups(videos, LOOSE - 1)).sort()).toEqual(['a', 'b', 'c']);
+        expect(Object.keys(groups(videos, LOOSE)).sort()).toEqual(['a', 'b', 'c', 'd']);
     });
 
-    it('finds the photos within the loose tolerance wherever the bits differ', () => {
+    it('finds the photos within the loosest tolerance wherever the bits differ', () => {
+        const loosest = SENSITIVITIES.length;
+        // one bit in each of seven of the eight bytes
+        for (let shift = 0; shift < 8; shift++) {
+            const positions = [0, 1, 2, 3, 4, 5, 6].map(index => ((index + shift) % 8) * 8 + index);
+            expect(Object.keys(groups([photo('a', A), photo('b', flip(A, ...positions))], loosest)).sort()).toEqual(['a', 'b']);
+        }
+        expect(Object.keys(groups([photo('a', A), photo('b', flip(A, 0, 9, 18, 27, 36, 45, 54, 63))], loosest))).toEqual([]);
+    });
+
+    it('finds the photos within a tolerance of six bits wherever the bits differ', () => {
         // one bit in each of six of the eight bytes, and in each of the four quarters
         for (let shift = 0; shift < 8; shift++) {
             const positions = [0, 1, 2, 3, 4, 5].map(index => ((index + shift) % 8) * 8 + index);

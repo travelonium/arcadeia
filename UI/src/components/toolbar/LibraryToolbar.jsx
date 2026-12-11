@@ -19,10 +19,12 @@
  */
 
 import cx from 'classnames';
+import { useState, useEffect, useRef } from 'react';
 import { Button } from './Button';
 import { ViewDropdown } from './ViewDropdown';
 import { SortDropdown } from './SortDropdown';
 import { FilterDropdown } from './FilterDropdown';
+import Form from 'react-bootstrap/Form';
 import Dropdown from 'react-bootstrap/Dropdown';
 import { getFlag, setFlag } from '../../utils';
 import { useDispatch, useSelector } from 'react-redux';
@@ -47,6 +49,55 @@ function Chip({ icon, label, title, active, onClick }) {
             <i className={cx("bi", icon)} />
             <span>{label}</span>
         </button>
+    );
+}
+
+/**
+ * The slider of the levels of how alike the files have to look, from the strictest to the loosest.
+ * It tells of every level it's moved over and, apart from those, of the one it's let go of at.
+ */
+function SensitivityRange({ value, onInput, onChange }) {
+    const range = useRef(null);
+
+    // the slider being let go of, or moved by a key, is told by the change event of the browser,
+    // which isn't the one React goes by as that one comes with every step of the way
+    useEffect(() => {
+        const input = range.current;
+        const onCommit = () => onChange(Number(input.value));
+        input.addEventListener('change', onCommit);
+        return () => input.removeEventListener('change', onCommit);
+    }, [onChange]);
+
+    return (
+        <div className="sensitivity-range px-3 pb-2">
+            <Form.Range ref={range} min={1} max={SENSITIVITIES.length} step={1} aria-label="Sensitivity" aria-valuetext={`Level ${value} of ${SENSITIVITIES.length}`}
+                value={value} onChange={(event) => onInput(Number(event.target.value))} />
+            <div className="ends d-flex justify-content-between" aria-hidden="true"><span>Strict</span><span>Loose</span></div>
+        </div>
+    );
+}
+
+/**
+ * The menu setting how alike the files have to look to be listed together. The level is shown as
+ * the slider is moved and only set once it's let go of, as the files are grouped again whenever
+ * it's set.
+ */
+function SensitivityDropdown({ value, onChange }) {
+    const [level, setLevel] = useState(value);
+
+    useEffect(() => setLevel(value), [value]);
+
+    return (
+        <Dropdown className="sensitivity-menu d-inline" autoClose="outside">
+            <Dropdown.Toggle as="button" type="button" id="dropdown-sensitivity" className="chip" title={`How alike the files have to look to be listed together, from 1, the strictest, to ${SENSITIVITIES.length}, the loosest. Default: ${SENSITIVITY}.`}>
+                <i className="bi bi-sliders" />
+                <span>Level {level}</span>
+            </Dropdown.Toggle>
+            <Dropdown.Menu>
+                <Dropdown.Header className="d-flex justify-content-between"><span>Sensitivity</span><span className="level">{level} of {SENSITIVITIES.length}</span></Dropdown.Header>
+                <SensitivityRange value={level} onInput={setLevel} onChange={onChange} />
+            </Dropdown.Menu>
+        </Dropdown>
     );
 }
 
@@ -121,22 +172,7 @@ export default function LibraryToolbar({ library }) {
                 {
                     // how alike the files have to look, which only matters while they're listed
                     (similar && !duplicates) ?
-                    <Dropdown className="sensitivity-menu d-inline" onSelect={(key) => dispatch(setSimilarSensitivity(key))}>
-                        <Dropdown.Toggle as="button" type="button" id="dropdown-sensitivity" className="chip" title="How alike the files have to look to be listed together">
-                            <i className="bi bi-sliders" />
-                            <span>{(SENSITIVITIES[sensitivity] ?? SENSITIVITIES[SENSITIVITY]).label}</span>
-                        </Dropdown.Toggle>
-                        <Dropdown.Menu>
-                            <Dropdown.Header>Sensitivity</Dropdown.Header>
-                        {
-                            Object.entries(SENSITIVITIES).map(([key, value]) => (
-                                <Dropdown.Item key={key} eventKey={key} active={false}>
-                                    <span className="d-flex align-items-center"><i className={cx("bi bi-check2 pe-3", { invisible: key !== sensitivity })}></i>{value.label}</span>
-                                </Dropdown.Item>
-                            ))
-                        }
-                        </Dropdown.Menu>
-                    </Dropdown>
+                    <SensitivityDropdown value={sensitivity} onChange={(level) => dispatch(setSimilarSensitivity(level))} />
                     : <></>
                 }
                 <Chip icon="bi-diagram-3" label="Subfolders" title="Include everything in the subfolders" active={recursive} onClick={() => toggle("recursive", !recursive)} />
