@@ -226,7 +226,7 @@ Transcription runs in a background queue. Allow it to finish before searching fo
 
 The details of a video have a **Transcribe** button under **Transcript**, which transcribes that video whether transcription is enabled or not. Use it to get a transcript for one video without turning transcription on for the whole library, or to transcribe a video again after changing the model or the language.
 
-- The video is transcribed in the background, ahead of the queue and one such video at a time, with the configured model, language and timeout. The details show **Waiting to be transcribed**, then **Transcribing…**, then the result. When transcription is also enabled, this runs beside its **Parallel Tasks**.
+- The video is transcribed in the background, ahead of the queue and one such video at a time, with the configured model, language and timeout. The details show **Waiting to be transcribed**, then **Preparing…** while the audio is read, then **Transcribing…** with how far it is in percent and a bar under it, then the result. whisper.cpp tells how far it is about every 5% of the audio, and no more often than every 30 seconds of it, so a short video goes in a few large steps. When transcription is also enabled, this runs beside its **Parallel Tasks**.
 - A model that is configured but not yet downloaded is downloaded first, as it is when transcription is enabled.
 - Reading the audio and transcribing it each get the transcription **Timeout** (30 minutes by default). A feature film may need more on a server without a fast CPU. A transcription that has started can't be cancelled.
 - When the video is transcribed again and nothing comes of it (no speech found, or a failure), the transcript it already had is kept.

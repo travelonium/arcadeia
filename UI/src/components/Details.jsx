@@ -298,12 +298,25 @@ export function videoSections(video) {
 }
 
 /**
+ * How far the transcript of a video being made is, in percent, or null of one that isn't being
+ * made or that has yet to say.
+ */
+export function transcriptProgress(transcript) {
+    if ((transcript?.state !== "running") || !Number.isFinite(transcript.progress)) return null;
+    return Math.min(Math.max(Math.round(transcript.progress), 0), 100);
+}
+
+/**
  * Where the transcript of the speech of a video is at, in a word or a few: being made, made and
  * in what language, or what came of making it when nothing did.
  */
 export function transcriptLabel(transcript) {
     if (!transcript) return null;
-    if (transcript.state === "running") return "Transcribing…";
+    if (transcript.state === "running") {
+        const progress = transcriptProgress(transcript);
+        // the audio of the video is read first, and the model downloaded when it's not there
+        return (progress === null) ? "Preparing…" : `Transcribing… ${progress}%`;
+    }
     if (transcript.state === "queued") return "Waiting to be transcribed";
     if (transcript.outcome === "failed") return transcript.transcribed ? "Failed; the one before is kept" : "Failed";
     if (transcript.transcribed || (transcript.outcome === "transcribed")) return ["Transcribed", language(transcript.language)].filter(Boolean).join(" · ");
@@ -527,6 +540,7 @@ export class Details extends Component {
         // a video of subtitles of its own isn't to be transcribed: those are shown and searched
         const transcript = ((this.state?.transcriptId === source.id) && this.state.transcript?.available) ? this.state.transcript : null;
         const transcribing = transcript && (transcript.state !== "idle");
+        const progress = transcriptProgress(transcript);
         return (
             <aside className="details-panel" aria-label="Details">
                 <div className="details-header">
@@ -624,7 +638,18 @@ export class Details extends Component {
                                 </button>
                             </div>
                             <dl className="details-rows">
-                                <div><dt>Status</dt><dd>{transcriptLabel(transcript)}</dd></div>
+                                <div>
+                                    <dt>Status</dt>
+                                    <dd>
+                                        {transcriptLabel(transcript)}
+                                        {
+                                            (progress !== null) ?
+                                            <span className="transcript-progress" role="progressbar" aria-label="Transcription progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}>
+                                                <span style={{ width: progress + "%" }}></span>
+                                            </span> : null
+                                        }
+                                    </dd>
+                                </div>
                             </dl>
                         </section> : <></>
                     }

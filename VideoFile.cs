@@ -249,6 +249,42 @@ namespace Arcadeia
       }
 
       /// <summary>
+      /// Reads what a process writes line by line until it writes no more, giving each line to
+      /// whoever follows it as it comes. It's read to its end whatever comes of that, as a process
+      /// nobody reads the writing of is stopped by it once the pipe between them is full.
+      /// </summary>
+      /// <param name="reader">What the process writes.</param>
+      /// <param name="onLine">Given each line as it's read.</param>
+      /// <returns>All that was read, a line each.</returns>
+      internal static async Task<string> ReadLinesAsync(TextReader reader, Action<string> onLine)
+      {
+         var read = new StringBuilder();
+
+         try
+         {
+            while (await reader.ReadLineAsync() is string line)
+            {
+               read.Append(line).Append('\n');
+
+               try
+               {
+                  onLine(line);
+               }
+               catch
+               {
+                  // What it's followed for is no reason to stop reading it
+               }
+            }
+         }
+         catch
+         {
+            // The process may have been killed due to a timeout, closing the pipe mid-read.
+         }
+
+         return read.ToString();
+      }
+
+      /// <summary>
       /// Runs FFmpeg, or FFprobe, until it's done, its timeout is over or it's cancelled.
       /// </summary>
       /// <param name="executable">The executable to run.</param>
@@ -257,8 +293,9 @@ namespace Arcadeia
       /// <param name="output">Whether what it writes to its standard output is returned.</param>
       /// <param name="logger">The logger, if any.</param>
       /// <param name="cancellationToken">Stops it once cancelled, e.g. when the one who asked for its output went away.</param>
+      /// <param name="onError">Given each line it writes to its standard error as it's written, if any, for what it tells of how far it is.</param>
       /// <returns>Its output if asked for, or null if not, or if it failed, timed out or was cancelled.</returns>
-      public static byte[]? FFmpeg(string executable, string[] arguments, int timeout, bool output = false, ILogger? logger = null, CancellationToken cancellationToken = default)
+      public static byte[]? FFmpeg(string executable, string[] arguments, int timeout, bool output = false, ILogger? logger = null, CancellationToken cancellationToken = default, Action<string>? onError = null)
       {
          if (cancellationToken.IsCancellationRequested) return null;
 
@@ -292,7 +329,7 @@ namespace Arcadeia
             }
          });
 
-         Task<string> errorTask = process.StandardError.ReadToEndAsync();
+         Task<string> errorTask = (onError is null) ? process.StandardError.ReadToEndAsync() : ReadLinesAsync(process.StandardError, onError);
 
          // Standard output must be drained concurrently, not after WaitForExit(): once the child's
          // output exceeds the OS pipe buffer (a few tens of KB), it blocks on write() until someone
@@ -1230,7 +1267,39 @@ namespace Arcadeia
             return TranscriptOutcome.Failed;
          }
 
-         return Transcribe(FullPath, Settings.CurrentValue, Services, Logger, out transcript, out language, out segments);
+         return Transcribe(FullPath, Settings.CurrentValue, Services, Logger, out transcript, out language, out segments, ProgressOf(Services, Id));
+      }
+
+      /// <summary>
+      /// What tells the transcription queue how far the transcribing of a video is, for the
+      /// details of the video to show, whichever worker of the queue it is that transcribes it.
+      /// </summary>
+      /// <param name="services">The services the queue is one of.</param>
+      /// <param name="id">The Id of the video, which is what the queue knows it by.</param>
+      /// <returns>Null when there's no queue to tell or no Id to tell it of, and nothing is told then.</returns>
+      internal static Action<int>? ProgressOf(IServiceProvider? services, string? id)
+      {
+         if ((services is null) || string.IsNullOrEmpty(id)) return null;
+
+         ITranscriptionQueue? queue = services.GetService<ITranscriptionQueue>();
+
+         return (queue is null) ? null : percent => queue.Report(id, percent);
+      }
+
+      /// <summary>
+      /// How far whisper.cpp says it is in a line it writes when asked to print its progress, as
+      /// "whisper_print_progress_callback: progress =  35%", or null of any other line.
+      /// </summary>
+      /// <returns>The percentage, from 0 to 100.</returns>
+      internal static int? ParseTranscriptionProgress(string? line)
+      {
+         if (string.IsNullOrEmpty(line)) return null;
+
+         var match = System.Text.RegularExpressions.Regex.Match(line, @"\bprogress\s*=\s*(\d{1,3})\s*%");
+
+         if (!match.Success) return null;
+
+         return Math.Clamp(int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture), 0, 100);
       }
 
       /// <summary>
@@ -1274,8 +1343,9 @@ namespace Arcadeia
       /// <param name="transcript">The plain text of the transcript, empty when there's none.</param>
       /// <param name="language">The language whisper.cpp transcribed it in, if it said.</param>
       /// <param name="segments">The timestamped segments as JSON, or null when there are none.</param>
+      /// <param name="progress">Told how far whisper.cpp is, in percent, from when it's started and as it says so itself: nothing is told of reading the audio or of downloading the model before it.</param>
       /// <returns>What came of it.</returns>
-      internal static TranscriptOutcome Transcribe(string path, Configuration.Settings settings, IServiceProvider? services, ILogger logger, out string transcript, out string? language, out string? segments)
+      internal static TranscriptOutcome Transcribe(string path, Configuration.Settings settings, IServiceProvider? services, ILogger logger, out string transcript, out string? language, out string? segments, Action<int>? progress = null)
       {
          (transcript, language, segments) = ("", null, null);
 
@@ -1321,13 +1391,23 @@ namespace Arcadeia
                $"-l {settings.Transcription.Language ?? "auto"}",
                // Write the transcript as JSON
                "-oj",
+               // Print how far it is as it goes, every 5% of the audio or so
+               (progress is null) ? "" : "-pp",
                // Output file path, without extension
                $"-of \"{outputBase}\"",
                // Input audio file
                $"\"{audioPath}\"",
             ];
 
-            byte[]? output = FFmpeg(executable, arguments, settings.Transcription.TimeoutMilliseconds, true, logger);
+            // it's at the start from here on, the audio read and the model there
+            progress?.Invoke(0);
+
+            Action<string>? follow = (progress is null) ? null : line =>
+            {
+               if (ParseTranscriptionProgress(line) is int percent) progress(percent);
+            };
+
+            byte[]? output = FFmpeg(executable, arguments, settings.Transcription.TimeoutMilliseconds, true, logger, onError: follow);
 
             if (output is not null && output.Length > 0)
             {

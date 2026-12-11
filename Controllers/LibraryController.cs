@@ -877,7 +877,8 @@ namespace Arcadeia.Controllers
       /// Where the speech transcript of a video is at, of what's stored of it and of what the
       /// transcription queue knows of it.
       /// </summary>
-      internal static Models.TranscriptStatus TranscriptStatusOf(Models.MediaContainer stored, TranscriptionState state, TranscriptOutcome? outcome)
+      /// <param name="progress">How far the transcription is, in percent, which is told of one that's running alone.</param>
+      internal static Models.TranscriptStatus TranscriptStatusOf(Models.MediaContainer stored, TranscriptionState state, TranscriptOutcome? outcome, int? progress = null)
       {
          bool transcribed = !string.IsNullOrEmpty(stored.TranscriptSegments);
 
@@ -888,7 +889,8 @@ namespace Arcadeia.Controllers
             State: camel(state.ToString()),
             Transcribed: transcribed,
             Language: transcribed ? stored.TranscriptLanguage : null,
-            Outcome: outcome is null ? null : camel(outcome.Value.ToString()));
+            Outcome: outcome is null ? null : camel(outcome.Value.ToString()),
+            Progress: (state == TranscriptionState.Running) ? progress : null);
       }
 
       /// <summary>
@@ -928,7 +930,7 @@ namespace Arcadeia.Controllers
 
          var queue = _services.GetRequiredService<ITranscriptionQueue>();
 
-         return TranscriptStatusOf(stored, queue.State(id), queue.Outcome(id));
+         return TranscriptStatusOf(stored, queue.State(id), queue.Outcome(id), queue.Progress(id));
       }
 
       // POST: /api/library/transcript/{id}
@@ -960,7 +962,7 @@ namespace Arcadeia.Controllers
 
          queue.Demand(id);
 
-         return Accepted(TranscriptStatusOf(stored, queue.State(id), queue.Outcome(id)));
+         return Accepted(TranscriptStatusOf(stored, queue.State(id), queue.Outcome(id), queue.Progress(id)));
       }
 
       // GET: /api/library/clear/history

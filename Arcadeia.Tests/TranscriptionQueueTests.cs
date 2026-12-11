@@ -20,6 +20,7 @@
 
 using Xunit;
 using Arcadeia.Services;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Arcadeia.Tests
 {
@@ -593,6 +594,224 @@ namespace Arcadeia.Tests
             var status = Arcadeia.Controllers.LibraryController.TranscriptStatusOf(stored, TranscriptionState.Idle, null);
 
             Assert.Equal(new Models.TranscriptStatus(false, "idle", false, null, null), status);
+        }
+
+        [Fact]
+        public void TranscriptStatusOf_TellsHowFarOneRunningIs_AndOfNoOther()
+        {
+            var stored = new Models.MediaContainer { Id = "clip", Flags = [] };
+
+            Assert.Equal(35, Arcadeia.Controllers.LibraryController.TranscriptStatusOf(stored, TranscriptionState.Running, null, 35).Progress);
+            Assert.Equal(0, Arcadeia.Controllers.LibraryController.TranscriptStatusOf(stored, TranscriptionState.Running, null, 0).Progress);
+            // its audio is yet to be read
+            Assert.Null(Arcadeia.Controllers.LibraryController.TranscriptStatusOf(stored, TranscriptionState.Running, null).Progress);
+            Assert.Null(Arcadeia.Controllers.LibraryController.TranscriptStatusOf(stored, TranscriptionState.Queued, null, 35).Progress);
+            Assert.Null(Arcadeia.Controllers.LibraryController.TranscriptStatusOf(stored, TranscriptionState.Idle, TranscriptOutcome.Transcribed, 100).Progress);
+        }
+
+        // ── Progress ─────────────────────────────────────────────────────────────
+
+        [Fact]
+        public void Progress_FollowsOneRunning_FromItsStartToItsEnd()
+        {
+            var queue = new TranscriptionQueue();
+
+            queue.Demand("clip");
+
+            // one waiting for its turn is nowhere yet, whatever is told of it
+            queue.Report("clip", 50);
+            Assert.Null(queue.Progress("clip"));
+
+            Assert.True(queue.TryStart("clip", demanded: true));
+
+            // nor is one whose audio is being read
+            Assert.Null(queue.Progress("clip"));
+
+            queue.Report("clip", 0);
+            Assert.Equal(0, queue.Progress("clip"));
+
+            queue.Report("clip", 35);
+            Assert.Equal(35, queue.Progress("clip"));
+
+            queue.Complete("clip", TranscriptOutcome.Transcribed);
+
+            Assert.Null(queue.Progress("clip"));
+        }
+
+        [Fact]
+        public void Progress_OfOneEnqueuedWithTheRest_IsToldTheSame()
+        {
+            var queue = new TranscriptionQueue();
+
+            queue.Enqueue("clip");
+            Assert.True(queue.TryStart("clip"));
+
+            queue.Report("clip", 60);
+
+            Assert.Equal(60, queue.Progress("clip"));
+
+            queue.Complete("clip");
+
+            Assert.Null(queue.Progress("clip"));
+        }
+
+        [Fact]
+        public void Progress_ToldTooLate_IsNotKeptForTheNextTimeItIsTranscribed()
+        {
+            var queue = new TranscriptionQueue();
+
+            queue.Demand("clip");
+            queue.TryStart("clip", demanded: true);
+            queue.Report("clip", 80);
+            queue.Complete("clip", TranscriptOutcome.Failed);
+
+            // a line of whisper.cpp read after it was stopped
+            queue.Report("clip", 85);
+
+            queue.Demand("clip");
+
+            Assert.Null(queue.Progress("clip"));
+
+            queue.TryStart("clip", demanded: true);
+
+            Assert.Null(queue.Progress("clip"));
+        }
+
+        [Theory]
+        [InlineData(-5, 0)]
+        [InlineData(250, 100)]
+        public void Progress_IsKeptWithinAHundredPercent(int told, int expected)
+        {
+            var queue = new TranscriptionQueue();
+
+            queue.Demand("clip");
+            queue.TryStart("clip", demanded: true);
+            queue.Report("clip", told);
+
+            Assert.Equal(expected, queue.Progress("clip"));
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData("")]
+        public void Report_NoId_DoesNotThrow(string? id)
+        {
+            var queue = new TranscriptionQueue();
+
+            queue.Report(id!, 10);
+
+            Assert.Null(queue.Progress(id!));
+        }
+
+        [Fact]
+        public void Changed_IsRaised_WhenOneRunningIsFurtherThanItWas_AndNotWhenItIsToldTheSameAgain()
+        {
+            var queue = new TranscriptionQueue();
+            var raised = new List<string>();
+
+            queue.Demand("clip");
+            queue.TryStart("clip", demanded: true);
+
+            queue.Changed += raised.Add;
+
+            queue.Report("clip", 0);
+            queue.Report("clip", 0);
+            queue.Report("clip", 5);
+            queue.Report("clip", 5);
+            queue.Report("clip", 10);
+
+            Assert.Equal(["clip", "clip", "clip"], raised);
+
+            // nor of one that isn't running
+            queue.Report("other", 10);
+
+            Assert.Equal(3, raised.Count);
+        }
+
+        [Theory]
+        [InlineData("whisper_print_progress_callback: progress =   5%", 5)]
+        [InlineData("whisper_print_progress_callback: progress =  35%", 35)]
+        [InlineData("whisper_print_progress_callback: progress = 100%", 100)]
+        [InlineData("progress=7%", 7)]
+        [InlineData("whisper_print_progress_callback: progress = 250%", 100)]
+        [InlineData("whisper_full_with_state: progress callback set", null)]
+        [InlineData("[00:00:00.000 --> 00:00:04.000]   We made 35% progress = good", null)]
+        [InlineData("whisper_print_timings:     total time =  9034.12 ms", null)]
+        [InlineData("", null)]
+        [InlineData(null, null)]
+        public void ParseTranscriptionProgress_ReadsHowFarWhisperSaysItIs(string? line, int? expected)
+        {
+            Assert.Equal(expected, VideoFile.ParseTranscriptionProgress(line));
+        }
+
+        [Fact]
+        public void ProgressOf_TellsTheQueueOfTheServices_OfTheVideoOfTheId()
+        {
+            var queue = new TranscriptionQueue();
+            var services = new ServiceCollection().AddSingleton<ITranscriptionQueue>(queue).BuildServiceProvider();
+
+            queue.Demand("clip");
+            queue.TryStart("clip", demanded: true);
+
+            Action<int>? progress = VideoFile.ProgressOf(services, "clip");
+
+            Assert.NotNull(progress);
+
+            progress(45);
+
+            Assert.Equal(45, queue.Progress("clip"));
+        }
+
+        [Fact]
+        public void ProgressOf_NoQueueOrNoId_TellsNothing()
+        {
+            var queue = new TranscriptionQueue();
+            var services = new ServiceCollection().AddSingleton<ITranscriptionQueue>(queue).BuildServiceProvider();
+
+            Assert.Null(VideoFile.ProgressOf(services, null));
+            Assert.Null(VideoFile.ProgressOf(services, ""));
+            Assert.Null(VideoFile.ProgressOf(null, "clip"));
+            Assert.Null(VideoFile.ProgressOf(new ServiceCollection().BuildServiceProvider(), "clip"));
+        }
+
+        [Fact]
+        public async Task ReadLinesAsync_GivesEachLineAsItComes_AndReturnsThemAll()
+        {
+            var lines = new List<string>();
+
+            string read = await VideoFile.ReadLinesAsync(new StringReader("one\ntwo\r\nthree"), lines.Add);
+
+            Assert.Equal(["one", "two", "three"], lines);
+            Assert.Equal("one\ntwo\nthree\n", read);
+        }
+
+        [Fact]
+        public async Task ReadLinesAsync_IsReadToItsEnd_WhateverComesOfFollowingIt()
+        {
+            int given = 0;
+
+            string read = await VideoFile.ReadLinesAsync(new StringReader("one\ntwo\nthree\n"), _ =>
+            {
+                given++;
+
+                throw new InvalidOperationException("Nobody is listening.");
+            });
+
+            Assert.Equal(3, given);
+            Assert.Equal("one\ntwo\nthree\n", read);
+        }
+
+        [Fact]
+        public void FFmpeg_GivesWhatItWritesToItsStandardError_LineByLine_AndStillItsOutput()
+        {
+            if (OperatingSystem.IsWindows()) return;
+
+            var lines = new List<string>();
+
+            byte[]? output = VideoFile.FFmpeg("sh", ["-c", "\"echo out; echo 'progress =  40%' >&2; echo 'progress = 100%' >&2\""], 10000, true, null, default, lines.Add);
+
+            Assert.Equal("out\n", System.Text.Encoding.UTF8.GetString(output!));
+            Assert.Equal(["progress =  40%", "progress = 100%"], lines);
         }
     }
 }

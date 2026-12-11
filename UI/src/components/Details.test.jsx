@@ -21,7 +21,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { Details, date, web, exposure, coordinate, map, photoSections, videoSections, codec, bitrate, language, channels, transcriptLabel } from './Details';
+import { Details, date, web, exposure, coordinate, map, photoSections, videoSections, codec, bitrate, language, channels, transcriptLabel, transcriptProgress } from './Details';
 import { MediaContainer } from './MediaContainer';
 
 vi.mock('react-toastify', () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
@@ -247,7 +247,14 @@ describe('Details of the transcript of a video', () => {
         [null, null],
         [status(), 'None'],
         [status({ state: 'queued' }), 'Waiting to be transcribed'],
-        [status({ state: 'running', transcribed: true, language: 'en' }), 'Transcribing…'],
+        // its audio is read first, of which nothing is told
+        [status({ state: 'running', transcribed: true, language: 'en' }), 'Preparing…'],
+        [status({ state: 'running', progress: null }), 'Preparing…'],
+        [status({ state: 'running', progress: 0 }), 'Transcribing… 0%'],
+        [status({ state: 'running', progress: 35 }), 'Transcribing… 35%'],
+        [status({ state: 'running', progress: 100 }), 'Transcribing… 100%'],
+        // how far one before it got is nothing to one waiting
+        [status({ state: 'queued', progress: 35 }), 'Waiting to be transcribed'],
         [status({ transcribed: true, language: 'sv' }), 'Transcribed · Swedish'],
         [status({ transcribed: true }), 'Transcribed'],
         [status({ transcribed: true, language: 'en', outcome: 'transcribed' }), 'Transcribed · English'],
@@ -261,13 +268,49 @@ describe('Details of the transcript of a video', () => {
         expect(transcriptLabel(transcript)).toBe(label);
     });
 
+    it.each([
+        [null, null],
+        [status(), null],
+        [status({ state: 'running' }), null],
+        [status({ state: 'running', progress: null }), null],
+        [status({ state: 'running', progress: 0 }), 0],
+        [status({ state: 'running', progress: 35 }), 35],
+        [status({ state: 'running', progress: 34.6 }), 35],
+        [status({ state: 'running', progress: 250 }), 100],
+        [status({ state: 'running', progress: -5 }), 0],
+        [status({ state: 'running', progress: '35' }), null],
+        [status({ state: 'queued', progress: 35 }), null],
+        [status({ transcribed: true, outcome: 'transcribed', progress: 100 }), null],
+    ])('tells how far the transcript %j is as %s', (transcript, progress) => {
+        expect(transcriptProgress(transcript)).toBe(progress);
+    });
+
+    it('shows how far a transcript being made is under what is said of it, once it says', async () => {
+        const bar = (details) => find(details.render(), byClass('transcript-progress'));
+        const answers = [status({ state: 'running' }), status({ state: 'running', progress: 35 }), status({ transcribed: true, language: 'en', outcome: 'transcribed' })];
+        const details = mount(video(), () => answer(answers.shift()));
+        await settle();
+        // none while its audio is read
+        expect(bar(details)).toHaveLength(0);
+        vi.advanceTimersByTime(Details.TRANSCRIPT_INTERVAL);
+        await settle();
+        expect(bar(details)).toHaveLength(1);
+        expect(bar(details)[0].props).toMatchObject({ role: 'progressbar', 'aria-valuenow': 35, 'aria-valuemin': 0, 'aria-valuemax': 100 });
+        expect(bar(details)[0].props.children.props.style).toEqual({ width: '35%' });
+        vi.advanceTimersByTime(Details.TRANSCRIPT_INTERVAL);
+        await settle();
+        // nor once it's made
+        expect(bar(details)).toHaveLength(0);
+    });
+
     it('asks where the transcript of a video is at and shows it with a button to transcribe it', async () => {
         const details = mount(video(), () => answer(status()));
         await settle();
         expect(asked()).toEqual([['/api/library/transcript/v']]);
         const section = find(details.render(), byClass('details-transcript'))[0];
         expect(labels(section)).toEqual(['Status']);
-        expect(find(section, (e) => e.type === 'dd')[0].props.children).toBe('None');
+        // with nothing under it of how far it is, as none is being made
+        expect(find(section, (e) => e.type === 'dd')[0].props.children).toEqual(['None', null]);
         const button = find(section, byClass('transcribe'))[0];
         expect(button.props.disabled).toBe(false);
         expect(find(button, (e) => e.type === 'span')[0].props.children).toBe('Transcribe');

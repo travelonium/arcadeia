@@ -63,6 +63,8 @@ namespace Arcadeia.Services
          bool demanded = _demanded.TryRemove(id, out _);
          bool running = _running.TryRemove(id, out _);
 
+         _progress.TryRemove(id, out _);
+
          if (demanded || running) Notify(id);
       }
 
@@ -94,6 +96,9 @@ namespace Arcadeia.Services
       private readonly ConcurrentDictionary<string, byte> _demanded = new();
       private readonly ConcurrentDictionary<string, byte> _running = new();
       private readonly ConcurrentDictionary<string, TranscriptOutcome> _outcomes = new();
+
+      // How far the ones being transcribed are, in percent, of those that have said.
+      private readonly ConcurrentDictionary<string, int> _progress = new();
 
       // What came of as many is kept before it's all forgotten: it's told once, to whoever asked.
       internal const int MaximumOutcomes = 1024;
@@ -128,6 +133,9 @@ namespace Arcadeia.Services
 
          if (!waiting.ContainsKey(id) || !_running.TryAdd(id, 0)) return false;
 
+         // how far the one before it got is nothing to this one
+         _progress.TryRemove(id, out _);
+
          Notify(id);
 
          return true;
@@ -156,6 +164,39 @@ namespace Arcadeia.Services
       public TranscriptOutcome? Outcome(string id)
       {
          return (!string.IsNullOrEmpty(id) && _outcomes.TryGetValue(id, out var outcome)) ? outcome : null;
+      }
+
+      public void Report(string id, int progress)
+      {
+         if (string.IsNullOrEmpty(id)) return;
+
+         // of one that's done already it comes too late, as a line read after it was stopped
+         if (!_running.ContainsKey(id)) return;
+
+         progress = Math.Clamp(progress, 0, 100);
+
+         bool changed = false;
+
+         _progress.AddOrUpdate(id,
+            _ => { changed = true; return progress; },
+            (_, current) => { changed = progress != current; return progress; });
+
+         // it finished meanwhile, and how far it was isn't kept for the next time it's transcribed
+         if (!_running.ContainsKey(id))
+         {
+            _progress.TryRemove(id, out _);
+
+            return;
+         }
+
+         if (changed) Notify(id);
+      }
+
+      public int? Progress(string id)
+      {
+         if (string.IsNullOrEmpty(id) || !_running.ContainsKey(id)) return null;
+
+         return _progress.TryGetValue(id, out var progress) ? progress : null;
       }
    }
 }

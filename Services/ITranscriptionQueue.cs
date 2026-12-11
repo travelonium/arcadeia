@@ -91,5 +91,17 @@ namespace Arcadeia.Services
       /// alone, and forgotten when it's asked for again.
       /// </summary>
       TranscriptOutcome? Outcome(string id);
+
+      /// <summary>
+      /// Tells how far the transcription of the given Id is, in percent. It's taken of one that's
+      /// running alone, and raises <see cref="Changed"/> when it's other than it was told to be.
+      /// </summary>
+      void Report(string id, int progress);
+
+      /// <summary>
+      /// How far the transcription of the given Id is, in percent, or null of one that isn't
+      /// running or that has yet to say: its audio is read first, of which nothing is told.
+      /// </summary>
+      int? Progress(string id);
    }
 }

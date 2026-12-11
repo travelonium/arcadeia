@@ -163,7 +163,8 @@ namespace Arcadeia.Models
    /// <param name="Transcribed">Whether a transcript of its speech is stored.</param>
    /// <param name="Language">The language of the transcript stored, if any.</param>
    /// <param name="Outcome">What came of the last transcription asked for, if it's known: transcribed, noSpeech, noAudio or failed.</param>
-   public sealed record TranscriptStatus(bool Available, string State, bool Transcribed, string? Language, string? Outcome);
+   /// <param name="Progress">How far the transcription running is, in percent, or null when none is or it has yet to say, as while the audio is read.</param>
+   public sealed record TranscriptStatus(bool Available, string State, bool Transcribed, string? Language, string? Outcome, int? Progress = null);
 
    public class Chapter
    {
