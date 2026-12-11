@@ -154,6 +154,7 @@ namespace Arcadeia
          {
             Duration = null;
             Resolution = new ResolutionType();
+            Location = new LocationType();
 
             return;
          }
@@ -246,6 +247,13 @@ namespace Arcadeia
          {
             Logger.LogDebug("Failed To Retrieve Resolution For: {}, Because: {}", FullPath, e.Message);
          }
+
+         /*--------------------------------------------------------------------------------
+                                           LOCATION
+         --------------------------------------------------------------------------------*/
+
+         // Where the video was recorded, of the tags of the container it's probed for anyway
+         Location = MediaMetadata.VideoLocation(fileInfo);
       }
 
       /// <summary>

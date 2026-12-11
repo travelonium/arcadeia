@@ -31,7 +31,7 @@ The public demo is shared. Use your own instance for personal or confidential me
 
 ## Local processing and external connections
 
-Thumbnail generation, FFmpeg processing and whisper.cpp speech recognition run in the application environment. Speech recognition does not require uploading your recording to a hosted transcription service.
+Thumbnail generation, FFmpeg processing and whisper.cpp speech recognition run in the application environment. Speech recognition does not require uploading your recording to a hosted transcription service. The city, region and country of where a photo or video was taken are looked up in a list of places kept on the server, so its coordinates are not sent to a geocoding service.
 
 External connections can still occur: URL imports contact the media source, missing Whisper models are downloaded from the whisper.cpp model repository on Hugging Face, and installation or upgrades retrieve images and packages. Network mounts contact configured storage servers. These are distinct from local processing; consult the relevant service's terms when using it.
 
@@ -52,6 +52,7 @@ Dependencies retain their own licenses and notices. The following are principal 
 | [FFmpeg](https://ffmpeg.org/) | Metadata, previews and playback transcoding | LGPL or GPL depending on build options and included libraries. Review the [FFmpeg legal page](https://ffmpeg.org/legal.html) and the exact binary's license/configuration. The Dockerfile uses `mwader/static-ffmpeg`. |
 | [whisper.cpp](https://github.com/ggml-org/whisper.cpp) | Local speech recognition | [MIT](https://github.com/ggml-org/whisper.cpp/blob/master/LICENSE). |
 | [OpenAI Whisper models](https://github.com/openai/whisper) | Speech recognition weights | OpenAI releases its Whisper code and model weights under [MIT](https://github.com/openai/whisper#license). Review the license of any alternative model you select. |
+| [GeoNames](https://www.geonames.org/) | Names of the places photos and videos were taken at | Data under [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/). The Docker image includes the `cities500`, `admin1CodesASCII` and `countryInfo` files of its [download server](https://download.geonames.org/export/dump/). |
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp) | URL imports | Its source and PyPI distribution use the Unlicense; dependencies and bundled release executables may have different terms. See [upstream licensing](https://github.com/yt-dlp/yt-dlp#licensing). Arcadeia installs it with dependencies through pip. |
 | [Apache Solr](https://solr.apache.org/) | Search index | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0), plus dependencies and notices. |
 | [Apache HTTP Server](https://httpd.apache.org/) | Reverse proxy | [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0), plus dependencies and notices. |

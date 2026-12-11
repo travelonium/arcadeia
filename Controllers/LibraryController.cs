@@ -177,6 +177,11 @@ namespace Arcadeia.Controllers
          modified.Fingerprint = stored.Fingerprint;
          modified.Sharpness = stored.Sharpness;
          modified.Url = stored.Url;
+         modified.Location = stored.Location;
+         modified.Located = stored.Located;
+         modified.City = stored.City;
+         modified.Region = stored.Region;
+         modified.Country = stored.Country;
       }
 
       // PATCH: /api/library/{path}
@@ -847,6 +852,20 @@ namespace Arcadeia.Controllers
                metadata.Video ??= new Models.VideoMetadata();
                metadata.Video.Subtitles.AddRange(subtitles);
             }
+         }
+
+         // The place the location is named after, of the location just read, which is that of the
+         // files that have yet to be read for it by a scan too
+         var places = _services.GetService<IPlaceService>();
+
+         if ((metadata.Photo is { Latitude: double latitude, Longitude: double longitude }) && (places?.Find(latitude, longitude) is MediaPlace place))
+         {
+            (metadata.Photo.City, metadata.Photo.Region, metadata.Photo.Country) = place;
+         }
+
+         if ((metadata.Video is { Latitude: double videoLatitude, Longitude: double videoLongitude }) && (places?.Find(videoLatitude, videoLongitude) is MediaPlace videoPlace))
+         {
+            (metadata.Video.City, metadata.Video.Region, metadata.Video.Country) = videoPlace;
          }
 
          return metadata;

@@ -182,6 +182,9 @@ namespace Arcadeia
          services.AddSingleton<IScannerService, ScannerService>();
          services.AddHostedService(provider => provider.GetRequiredService<IScannerService>());
 
+         // Instantiate the Place Service naming the locations of the photos and the videos
+         services.AddSingleton<IPlaceService, PlaceService>();
+
          // Instantiate the Transcription Queue used by the Transcription Service
          services.AddSingleton<ITranscriptionQueue, TranscriptionQueue>();
 

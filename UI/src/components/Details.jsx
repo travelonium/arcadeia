@@ -79,14 +79,18 @@ function camera(make, model) {
 
 /**
  * The section of the location a photo or a video was taken at, of which the coordinates are
- * linked to a map.
+ * linked to a map. The city, the region and the country are the ones of the place nearest to it
+ * the server names it after, of which any may be missing.
  */
-function locationSection({ latitude, longitude, altitude, direction }) {
+function locationSection({ latitude, longitude, altitude, direction, city, region, country }) {
     const located = (latitude != null) && (longitude != null);
     return {
         title: "Location",
         coordinates: located ? { latitude, longitude } : null,
         rows: [
+            ["City", (located && city) ? city : null],
+            ["Region", (located && region) ? region : null],
+            ["Country", (located && country) ? country : null],
             ["Coordinates", located ? `${coordinate(latitude, "N", "S")}, ${coordinate(longitude, "E", "W")}` : null],
             ["Altitude", (located && (altitude != null)) ? `${Math.round(altitude)} m` : null],
             ["Direction", (located && (direction != null)) ? `${Math.round(direction)}°` : null],

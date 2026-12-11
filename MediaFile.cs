@@ -124,6 +124,28 @@ namespace Arcadeia
       public string? Url { get; set; }
 
       /// <summary>
+      /// Gets or sets where the file was taken, which is none of a file that doesn't say.
+      /// </summary>
+      /// <value>
+      /// The location of the latitude and the longitude the file was taken at.
+      /// </value>
+      public LocationType Location { get; set; } = new();
+
+      /// <summary>
+      /// Gets or sets whether the file says where it was taken. It's null as long as the file
+      /// hasn't been read for it, for the ones that don't not to be read again on every scan.
+      /// </summary>
+      public bool? Located { get; set; }
+
+      /// <summary>
+      /// Gets or sets the city, the region and the country the location is named after, see
+      /// MediaPlaces, of which any may be missing.
+      /// </summary>
+      public string? City { get; set; }
+      public string? Region { get; set; }
+      public string? Country { get; set; }
+
+      /// <summary>
       /// Gets a tailored MediaContainer model describing a media file.
       /// </summary>
       public override Models.MediaContainer Model
@@ -142,6 +164,11 @@ namespace Arcadeia
             model.Fingerprint = Fingerprint;
             model.Sharpness = Sharpness;
             model.Url = Url;
+            model.Location = Location.Valid ? Location.ToString() : null;
+            model.Located = Located;
+            model.City = City;
+            model.Region = Region;
+            model.Country = Country;
 
             return model;
          }
@@ -159,6 +186,11 @@ namespace Arcadeia
             Fingerprint = value.Fingerprint;
             Sharpness = value.Sharpness;
             Url = value.Url;
+            Location = new(value.Location);
+            Located = value.Located;
+            City = value.City;
+            Region = value.Region;
+            Country = value.Country;
 
             if (string.IsNullOrEmpty(Id)) throw new ArgumentNullException(nameof(Id), "The Id cannot be null or empty.");
 
@@ -253,11 +285,17 @@ namespace Arcadeia
             }
          }
 
+         // Whether the file has been read for where it was taken along with its information, for
+         // it not to be read again for it below.
+         bool located = false;
+
          if ((Created || Modified) && (Checksum != Original?.Checksum))
          {
             try
             {
                GetFileInfo(FullPath, Size);
+
+               located = true;
             }
             catch (Exception e)
             {
@@ -366,6 +404,25 @@ namespace Arcadeia
          {
             Logger.LogWarning("Failed To Measure The Sharpness Of: {}, Because: {}", FullPath, e.Message);
          }
+
+         // Where the file was taken, which it has been read for along with its information above
+         // when that could be read, and is left to be named.
+         try
+         {
+            if (located)
+            {
+               NameLocation();
+            }
+            else if (Settings.CurrentValue.Scanner.ForceReadMissingLocations)
+            {
+               // The files indexed before they were read for it, the same as the backfills above.
+               Locate();
+            }
+         }
+         catch (Exception e)
+         {
+            Logger.LogWarning("Failed To Locate: {}, Because: {}", FullPath, e.Message);
+         }
       }
 
       #endregion // Constructors
@@ -459,6 +516,63 @@ namespace Arcadeia
       public virtual bool DetectSubtitles(bool force = false)
       {
          return false;
+      }
+
+      /// <summary>
+      /// Finds out where the media file was taken and names the place, by which the files of a
+      /// city or a country are found. The file is read for it the way it is for the rest of its
+      /// information, see GetFileInfo, unless it has been already: one that was located without
+      /// the places being there to name it by is named of the location kept of it.
+      /// </summary>
+      /// <returns>Whether the file says where it was taken.</returns>
+      public bool Locate()
+      {
+         if (Located is null)
+         {
+            try
+            {
+               if (string.IsNullOrEmpty(FullPath)) throw new InvalidOperationException("The FullPath cannot be null or empty.");
+
+               GetFileInfo(FullPath, Size);
+            }
+            catch (Exception e)
+            {
+               // Taken for a file that doesn't say, so it isn't tried again on every scan.
+               Logger.LogDebug("Failed To Read The Location Of: {}, Because: {}", FullPath, e.Message);
+
+               Location = new LocationType();
+            }
+
+            NameLocation();
+         }
+         else if ((Located == true) && (Country is null))
+         {
+            NameLocation();
+         }
+
+         return Located == true;
+      }
+
+      /// <summary>
+      /// Names where the media file was taken after the place nearest to it, see MediaPlaces,
+      /// which leaves it without a name when there are no places to go by, and keeps that the
+      /// file has been read for it.
+      /// </summary>
+      protected void NameLocation()
+      {
+         Located = Location.Valid;
+
+         City = Region = Country = null;
+
+         if (!Location.Valid) return;
+
+         var place = Services.GetService<IPlaceService>()?.Find(Location.Latitude!.Value, Location.Longitude!.Value);
+
+         if (place == null) return;
+
+         City = place.City;
+         Region = place.Region;
+         Country = place.Country;
       }
 
       /// <summary>

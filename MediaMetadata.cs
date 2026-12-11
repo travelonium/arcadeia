@@ -140,16 +140,12 @@ namespace Arcadeia
 
          // The location
 
-         metadata.Latitude = Coordinate(exif.GetValue(ExifTag.GPSLatitude)?.Value, Text(exif.GetValue(ExifTag.GPSLatitudeRef)?.Value), "N", "S", 90);
-         metadata.Longitude = Coordinate(exif.GetValue(ExifTag.GPSLongitude)?.Value, Text(exif.GetValue(ExifTag.GPSLongitudeRef)?.Value), "E", "W", 180);
+         var location = PhotoLocation(exif);
 
-         // A location is a pair of coordinates, and one alone is taken for none
-         if (!metadata.Latitude.HasValue || !metadata.Longitude.HasValue)
+         if (location.Valid)
          {
-            metadata.Latitude = metadata.Longitude = null;
-         }
-         else
-         {
+            (metadata.Latitude, metadata.Longitude) = (location.Latitude, location.Longitude);
+
             var altitude = Number(exif.GetValue(ExifTag.GPSAltitude)?.Value);
             if (altitude.HasValue) metadata.Altitude = (exif.GetValue(ExifTag.GPSAltitudeRef)?.Value == 1) ? -altitude : altitude;
 
@@ -610,7 +606,7 @@ namespace Arcadeia
          metadata.Model = Tag(tags, "com.apple.quicktime.model") ?? Tag(tags, "com.android.model") ?? Tag(tags, "model");
          metadata.Software = Tag(tags, "com.apple.quicktime.software") ?? Tag(tags, "com.android.version");
 
-         var location = Location(Tag(tags, "com.apple.quicktime.location.ISO6709") ?? Tag(tags, "location") ?? Tag(tags, "location-eng"));
+         var location = TagLocation(tags);
 
          if (location != null)
          {
@@ -865,6 +861,43 @@ namespace Arcadeia
 
       [GeneratedRegex(@"^([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)?")]
       private static partial Regex Iso6709();
+
+      /// <summary>
+      /// Where a photo was taken by its EXIF profile, in degrees, the south and the west being
+      /// negative. A location is a pair of coordinates, and one alone is taken for none.
+      /// </summary>
+      internal static LocationType PhotoLocation(IExifProfile? exif)
+      {
+         if (exif == null) return new LocationType();
+
+         var latitude = Coordinate(exif.GetValue(ExifTag.GPSLatitude)?.Value, Text(exif.GetValue(ExifTag.GPSLatitudeRef)?.Value), "N", "S", 90);
+         var longitude = Coordinate(exif.GetValue(ExifTag.GPSLongitude)?.Value, Text(exif.GetValue(ExifTag.GPSLongitudeRef)?.Value), "E", "W", 180);
+
+         return new LocationType(latitude, longitude);
+      }
+
+      /// <summary>
+      /// Where a video was recorded by the tags of its container, of the one of an iPhone or of
+      /// the one of an Android phone.
+      /// </summary>
+      private static (double Latitude, double Longitude, double? Altitude)? TagLocation(JsonElement? tags)
+      {
+         return Location(Tag(tags, "com.apple.quicktime.location.ISO6709") ?? Tag(tags, "location") ?? Tag(tags, "location-eng"));
+      }
+
+      /// <summary>
+      /// Where a video was recorded by what ffprobe says of it, which has the tags of its container
+      /// when it was asked to show the format.
+      /// </summary>
+      /// <param name="root">What ffprobe has written, as JSON.</param>
+      internal static LocationType VideoLocation(JsonElement root)
+      {
+         if (root.ValueKind != JsonValueKind.Object) return new LocationType();
+
+         var location = TagLocation(Tags(Property(root, "format")));
+
+         return (location != null) ? new LocationType(location.Value.Latitude, location.Value.Longitude) : new LocationType();
+      }
 
       /// <summary>
       /// A location of the ISO 6709 it's written in by phones, such as +59.3293+018.0686+012.345/,

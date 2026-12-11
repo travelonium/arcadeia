@@ -117,6 +117,16 @@ namespace Arcadeia.Solr
                   }
                }
             }
+         },
+         {
+            // A point of the earth by its latitude and its longitude, which the schema Solr starts
+            // a core with has already and is only added to one that doesn't
+            "location", new Dictionary<string, object>
+            {
+               { "name", "location" },
+               { "class", "solr.LatLonPointSpatialField" },
+               { "docValues", true },
+            }
          }
       };
 
@@ -415,6 +425,56 @@ namespace Arcadeia.Solr
                { "stored", true },
             }
          },
+         {  "location", new Dictionary<string, object>
+            {
+               // Where a photo or a video was taken, of its latitude and its longitude in degrees
+               // with a comma between, by which the files around a point can be asked for.
+               { "name", "location" },
+               { "type", "location" },
+               { "multiValued", false },
+               { "indexed", true },
+               { "stored", true },
+            }
+         },
+         {  "located", new Dictionary<string, object>
+            {
+               // Whether a file says where it was taken, which it has yet to be read for when
+               // there's neither, for the ones that don't not to be read again on every scan.
+               { "name", "located" },
+               { "type", "boolean" },
+               { "multiValued", false },
+               { "indexed", true },
+               { "stored", true },
+            }
+         },
+         {  "city", new Dictionary<string, object>
+            {
+               // The place the location is named after, see MediaPlaces.
+               { "name", "city" },
+               { "type", "string" },
+               { "multiValued", false },
+               { "indexed", true },
+               { "stored", true },
+            }
+         },
+         {  "region", new Dictionary<string, object>
+            {
+               { "name", "region" },
+               { "type", "string" },
+               { "multiValued", false },
+               { "indexed", true },
+               { "stored", true },
+            }
+         },
+         {  "country", new Dictionary<string, object>
+            {
+               { "name", "country" },
+               { "type", "string" },
+               { "multiValued", false },
+               { "indexed", true },
+               { "stored", true },
+            }
+         },
          // TODO(embedding): once an embedding model is chosen and Solr is upgraded to 9.x+, add a
          // "knn_vector" field type (class: solr.DenseVectorField, vectorDimension: <N>, similarityFunction:
          // "cosine") and a corresponding "embedding" field here for multimodal similarity search.
@@ -462,6 +522,27 @@ namespace Arcadeia.Solr
             {
                { "source", "url" },
                { "dest", "url_ngram" },
+            }
+         },
+         {
+            "city_ngram", new Dictionary<string, object>
+            {
+               { "source", "city" },
+               { "dest", "city_ngram" },
+            }
+         },
+         {
+            "region_ngram", new Dictionary<string, object>
+            {
+               { "source", "region" },
+               { "dest", "region_ngram" },
+            }
+         },
+         {
+            "country_ngram", new Dictionary<string, object>
+            {
+               { "source", "country" },
+               { "dest", "country_ngram" },
             }
          },
       };

@@ -60,6 +60,11 @@ namespace Arcadeia.Models
       public double? Altitude { get; set; }
       public double? Direction { get; set; }
 
+      // The place the location is named after, see MediaPlaces
+      public string? City { get; set; }
+      public string? Region { get; set; }
+      public string? Country { get; set; }
+
       // The offset of the time the photo was taken at from UTC, such as +02:00
       public string? TimeZone { get; set; }
 
@@ -103,6 +108,11 @@ namespace Arcadeia.Models
       public double? Latitude { get; set; }
       public double? Longitude { get; set; }
       public double? Altitude { get; set; }
+
+      // The place the location is named after, see MediaPlaces
+      public string? City { get; set; }
+      public string? Region { get; set; }
+      public string? Country { get; set; }
 
       public List<VideoStream> Video { get; set; } = [];
       public List<AudioStream> Audio { get; set; } = [];

@@ -280,6 +280,28 @@ namespace Arcadeia.Tests
             Assert.Null(MediaMetadata.Location(value));
         }
 
+        [Theory]
+        [InlineData("""{ "format": { "tags": { "com.apple.quicktime.location.ISO6709": "-33.8568+151.2153+012.500/" } } }""", -33.8568, 151.2153)]
+        [InlineData("""{ "format": { "tags": { "LOCATION": "+59.3293+018.0686/" } } }""", 59.3293, 18.0686)]
+        public void VideoLocation_ReadsTheTagsOfTheContainer(string json, double latitude, double longitude)
+        {
+            using var probed = System.Text.Json.JsonDocument.Parse(json);
+
+            Assert.Equal(new LocationType(latitude, longitude), MediaMetadata.VideoLocation(probed.RootElement));
+        }
+
+        [Theory]
+        [InlineData("""{ "format": { "tags": { "encoder": "Lavf61.7.100" } } }""")]
+        [InlineData("""{ "format": { } }""")]
+        [InlineData("""{ }""")]
+        [InlineData("""[]""")]
+        public void VideoLocation_OfAVideoThatDoesNotSay_IsNothing(string json)
+        {
+            using var probed = System.Text.Json.JsonDocument.Parse(json);
+
+            Assert.False(MediaMetadata.VideoLocation(probed.RootElement).Valid);
+        }
+
         [Fact]
         public void Date_TakesNoneOfTheEpoch()
         {

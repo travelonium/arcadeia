@@ -130,6 +130,38 @@ namespace Arcadeia.Tests
             Assert.True(metadata?.Flash);
         }
 
+        [Fact]
+        public void PhotoLocation_ReadsWhereAPhotoWasTakenOfItsProfile()
+        {
+            var profile = new ExifProfile();
+
+            profile.SetValue(ExifTag.GPSLatitude, Degrees(33, 51, 24.48));
+            profile.SetValue(ExifTag.GPSLatitudeRef, "S");
+            profile.SetValue(ExifTag.GPSLongitude, Degrees(151, 12, 55.08));
+            profile.SetValue(ExifTag.GPSLongitudeRef, "E");
+
+            var location = MediaMetadata.PhotoLocation(profile);
+
+            Assert.True(location.Valid);
+            Assert.Equal(-33.8568, location.Latitude!.Value, 5);
+            Assert.Equal(151.2153, location.Longitude!.Value, 5);
+        }
+
+        [Fact]
+        public void PhotoLocation_OfAProfileThatDoesNotSayOrOfNone_IsNone()
+        {
+            Assert.Equal(new LocationType(), MediaMetadata.PhotoLocation(null));
+            Assert.Equal(new LocationType(), MediaMetadata.PhotoLocation(new ExifProfile()));
+
+            // One alone of the two it takes is none
+            var half = new ExifProfile();
+
+            half.SetValue(ExifTag.GPSLatitude, Degrees(33, 51, 24.48));
+            half.SetValue(ExifTag.GPSLatitudeRef, "S");
+
+            Assert.False(MediaMetadata.PhotoLocation(half).Valid);
+        }
+
         [Theory]
         [InlineData("N", "E", 59.329444, 18.068611)]
         [InlineData("S", "W", -59.329444, -18.068611)]

@@ -51,6 +51,8 @@ namespace Arcadeia.Configuration
       [Required(ErrorMessage = "The 'Scanner' configuration is required.")]
       public required ScannerSettings Scanner { get; set; }
 
+      public PlacesSettings Places { get; set; } = new();
+
       [Required(ErrorMessage = "The 'Mounts' configuration is required.")]
       public required List<MountSettings> Mounts { get; set; } = [];
 
@@ -214,6 +216,7 @@ namespace Arcadeia.Configuration
       public bool ForceGenerateMissingThumbnails { get; set; }
       public bool ForceDetectMissingSubtitles { get; set; }
       public bool ForceGenerateMissingFingerprints { get; set; }
+      public bool ForceReadMissingLocations { get; set; }
 
       [Required(ErrorMessage = "The 'PeriodicScanIntervalMilliseconds' is required for scanner settings.")]
       [Range(0, uint.MaxValue, ErrorMessage = "TimeoutMilliseconds must be an integer.")]
@@ -222,6 +225,15 @@ namespace Arcadeia.Configuration
       [Required(ErrorMessage = "The 'ParallelScannerTasks' is required for scanner settings.")]
       [Range(1, int.MaxValue, ErrorMessage = "TimeoutMilliseconds must be a positive integer.")]
       public int ParallelScannerTasks { get; set; }
+   }
+
+   public class PlacesSettings
+   {
+      /// <summary>
+      /// The directory of the files of GeoNames the locations of the photos and the videos are
+      /// named after, see MediaPlaces. No location is named without them.
+      /// </summary>
+      public string? Path { get; set; } = "/usr/share/geonames";
    }
 
    public class MountSettings

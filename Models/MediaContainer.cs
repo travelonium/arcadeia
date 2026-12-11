@@ -115,6 +115,21 @@ namespace Arcadeia.Models
       [SolrField("url")]
       public string? Url { get; set; }
 
+      [SolrField("location")]
+      public string? Location { get; set; }
+
+      [SolrField("located")]
+      public bool? Located { get; set; }
+
+      [SolrField("city")]
+      public string? City { get; set; }
+
+      [SolrField("region")]
+      public string? Region { get; set; }
+
+      [SolrField("country")]
+      public string? Country { get; set; }
+
       [SolrField("flags")]
       public string[]? Flags { get; set; }
 

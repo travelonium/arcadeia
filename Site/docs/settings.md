@@ -34,6 +34,7 @@ Open **Settings** from the application navigation and select a tab from the side
 | **Startup Cleanup** | Turn ON to remove orphaned thumbnail records at scanner startup. **Start Now** queues one cleanup. It neither rebuilds previews nor deletes original files. | OFF; `Scanner.StartupCleanup` |
 | **Force Generate Missing Thumbnails** | Enable backfilling of empty thumbnail slots when files are processed. Existing previews are kept even if dimensions have changed. | OFF; `Scanner.ForceGenerateMissingThumbnails` |
 | **Force Detect Missing Subtitles** | Check older indexed videos that have not had embedded subtitle detection. Already checked videos are skipped. | OFF; `Scanner.ForceDetectMissingSubtitles` |
+| **Force Read Missing Locations** | Read where older indexed photos and videos were taken, and name the [city, region and country](#locations) they are found by. Files that have been read for it are skipped, whether they say where they were taken or not; new and changed files are always read. | OFF; `Scanner.ForceReadMissingLocations` |
 | **Force Generate Missing Fingerprints** | Give older indexed photos and videos the fingerprint the [**Similar** view](/docs/duplicates.html#find-similar-photos-and-videos) finds the ones that look alike by, and measure how sharp the older photos are, which tells the blurred shots among them. The photos are read for it; the videos go by their thumbnails, so a video that has not all of its thumbnails yet is tried again on the next scan. Files that have them are skipped; new and changed files are always given them. | OFF; `Scanner.ForceGenerateMissingFingerprints` |
 | **Periodic Scan Interval** | Move the slider from OFF to a whole-hour interval, up to 168 hours. OFF disables periodic jobs, while startup and manual scans remain available. | 1 hour; stored as `Scanner.PeriodicScanIntervalMilliseconds` |
 | **Parallel Scanner Tasks** | Choose simultaneous scanning tasks, from 1 up to the displayed logical processor count. Increase cautiously for large archives. | 4 in configuration; `Scanner.ParallelScannerTasks` |
@@ -133,7 +134,7 @@ The application loads `appsettings.json`, then `appsettings.{Environment}.json`;
 
 The settings API merges nested objects into the writable environment file and replaces arrays in that file. File providers combine configuration by key, including numbered array elements: shortening an override array does not necessarily remove entries inherited from the base file. Check the effective settings after changing lists. Empty arrays in the settings response can appear as empty objects because of the configuration serialization.
 
-The API permits these top-level sections: `Thumbnails`, `Streaming`, `SupportedExtensions`, `FFmpeg`, `Transcription`, `YtDlp`, `Solr`, `Scanner`, `Mounts`, `Security` and `Logging`. `Session`, `AllowedHosts` and `KnownProxies` require file or environment configuration. The writable file must already exist and be writable by the application. Back it up before making changes.
+The API permits these top-level sections: `Thumbnails`, `Streaming`, `SupportedExtensions`, `FFmpeg`, `Transcription`, `YtDlp`, `Solr`, `Scanner`, `Mounts`, `Security` and `Logging`. `Session`, `Places`, `AllowedHosts` and `KnownProxies` require file or environment configuration. The writable file must already exist and be writable by the application. Back it up before making changes.
 
 ### When changes take effect
 
@@ -165,6 +166,7 @@ The scanner indexes photos and videos, extracts their metadata and generates thu
 | `ForceGenerateMissingThumbnails` | `false` | Regenerate missing thumbnails when media is accessed or scanned. |
 | `ForceDetectMissingSubtitles` | `false` | Check previously indexed videos for embedded subtitle streams that have not been detected. |
 | `ForceGenerateMissingFingerprints` | `false` | Generate the fingerprints the **Similar** view goes by for previously indexed photos and videos, and measure the sharpness of the photos. |
+| `ForceReadMissingLocations` | `false` | Read where previously indexed photos and videos were taken and name the city, region and country. |
 | `PeriodicScanIntervalMilliseconds` | `3600000` | Interval between scans, in milliseconds; `0` disables periodic scans. |
 | `ParallelScannerTasks` | `4` | Number of concurrent scanning tasks. More tasks increase resource use. |
 | `Folders` | `["/Network", "/Uploads"]` | Folders scanned recursively. |
@@ -258,6 +260,20 @@ The player lists each embedded subtitle by its language and, where the video giv
 A subtitle is loaded when it is picked, not when the video opens. The first pick reads the whole video once and converts all of its text subtitles in that read, so the first one can take a while for a large video on slow storage; the others then show at once. Converted subtitles are kept in memory, up to 64 MB, until the application restarts or the video changes. The read is allowed 1 second for each 20 MB of the video, or `FFmpeg.TimeoutMilliseconds` if that is longer, and it carries on if the browser gives up waiting, so picking the subtitle again finds it ready.
 
 `Scanner.ForceDetectMissingSubtitles` checks older indexed videos that have not been checked yet. Speech transcription can provide captions for videos without embedded subtitle streams.
+
+## Locations
+
+A photo or video that says where it was taken, as those of phones and of cameras with GPS do, is indexed with its coordinates and with the city, region and country of the nearest place. Its details show them above the coordinates, and searching for any of them, such as `Sydney` or `Australia`, finds the photos and videos taken there.
+
+The names come from a list of places kept on the server, the cities, towns and villages of more than 500 people of [GeoNames](https://www.geonames.org/), so no coordinates are sent anywhere to look them up. A location is named after the nearest place within 50 km. Farther than that from any, up to 200 km, it is given the region and country alone, and beyond that no name, as out at sea. There is no street address. As a place is a point rather than the area it covers, the nearest one is not always the one a location is in: close to a border it can be a town on the other side, and in a large city it can be a neighbouring municipality. The names are in English where GeoNames has them so.
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `Places.Path` | `/usr/share/geonames` | Directory containing `cities500.txt`, and `admin1CodesASCII.txt` and `countryInfo.txt` for the names of the regions and countries, from the [GeoNames download server](https://download.geonames.org/export/dump/). |
+
+The Docker image includes these files. A native installation needs its own copy: unzip `cities500.zip` and put the three files in one directory. Without them the coordinates are still indexed and shown, with no names.
+
+New and changed files are read when they are scanned. `Scanner.ForceReadMissingLocations` reads the photos and videos indexed before, once each, the way a scan reads a new file, so the first pass over a large library of photos takes a while; leave it ON for one scan or update, then switch it OFF. While it is ON, a scan also names the files that were located before the places were installed.
 
 ## Thumbnails
 

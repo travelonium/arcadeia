@@ -42,6 +42,11 @@ namespace Arcadeia.Tests
             Fingerprint = "ef7f1f43c1f1f0f0",
             Sharpness = 84.25,
             Url = "https://example.com/clip",
+            Location = "59.3293,18.0686",
+            Located = true,
+            City = "Stockholm",
+            Region = "Stockholm",
+            Country = "Sweden",
             Flags = [],
         };
 
@@ -58,6 +63,20 @@ namespace Arcadeia.Tests
             Assert.Equal("ef7f1f43c1f1f0f0", modified.Fingerprint);
             Assert.Equal(84.25, modified.Sharpness);
             Assert.Equal("https://example.com/clip", modified.Url);
+        }
+
+        [Fact]
+        public void KeepStored_KeepsTheLocationAndThePlaceTheUIIsNotGiven()
+        {
+            var modified = new Models.MediaContainer { Id = "clip", Name = "renamed.mp4", Flags = ["Favorite"] };
+
+            LibraryController.KeepStored(modified, Stored());
+
+            Assert.Equal("59.3293,18.0686", modified.Location);
+            Assert.True(modified.Located);
+            Assert.Equal("Stockholm", modified.City);
+            Assert.Equal("Stockholm", modified.Region);
+            Assert.Equal("Sweden", modified.Country);
         }
 
         [Fact]

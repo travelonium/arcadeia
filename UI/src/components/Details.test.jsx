@@ -187,6 +187,20 @@ describe('Details of a photo', () => {
         expect(find(location, (e) => e.props?.['aria-label'] === 'Copy the coordinates')).toHaveLength(1);
     });
 
+    it('names the place the location is nearest to, of what is known of it', () => {
+        const place = (values) => rows(photoSections(photo(values)), 'Location');
+        expect(place({ city: 'Sydney', region: 'New South Wales', country: 'Australia' })).toEqual({
+            City: 'Sydney', Region: 'New South Wales', Country: 'Australia', Coordinates: '33.85000° S, 151.21000° E', Altitude: '28 m',
+        });
+        // far from any place, of which the region and the country are told alone
+        expect(Object.keys(place({ city: null, region: 'New South Wales', country: 'Australia' }))).toEqual(['Region', 'Country', 'Coordinates', 'Altitude']);
+        // a place is of a location, and is nothing without one
+        expect(photoSections({ city: 'Sydney', country: 'Australia' })).toEqual([]);
+        expect(rows(videoSections({ latitude: 59.3293, longitude: 18.0686, city: 'Stockholm', country: 'Sweden' }), 'Location')).toEqual({
+            City: 'Stockholm', Country: 'Sweden', Coordinates: '59.32930° N, 18.06860° E',
+        });
+    });
+
     it('links the location to the map set', () => {
         const details = new Details({ source: video({ id: 'p', type: 'Photo', name: 'harbour.jpg', duration: null }), map: 'openstreetmap' });
         details.state = { metadata: { photo: photo() }, metadataId: 'p' };

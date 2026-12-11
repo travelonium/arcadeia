@@ -816,7 +816,8 @@ export class Library extends Component {
             fl: `${FIELDS},children:[subquery],duplicates:[subquery]`,
             "q.op": "AND",
             defType: "edismax",
-            qf: "name_ngram^20 description_ngram^10 path_ngram^5 url_ngram^3 transcript^2",
+            // the city, the region and the country a photo or a video was taken in are searched too
+            qf: "name_ngram^20 description_ngram^10 path_ngram^5 url_ngram^3 transcript^2 city_ngram^8 region_ngram^4 country_ngram^4",
             // TODO: Replace qf with the following when parents filtering is properly in place fields are available
             // qf: "name_ngram^20 description_ngram^10",
             wt: "json",

@@ -47,6 +47,7 @@ export default function Scanner() {
     const [forceGenerateMissingThumbnails, setForceGenerateMissingThumbnails] = useState(null);
     const [forceDetectMissingSubtitles, setForceDetectMissingSubtitles] = useState(null);
     const [forceGenerateMissingFingerprints, setForceGenerateMissingFingerprints] = useState(null);
+    const [forceReadMissingLocations, setForceReadMissingLocations] = useState(null);
     const [periodicScanIntervalMilliseconds, setPeriodicScanIntervalMilliseconds] = useState(null);
     const [parallelScannerTasks, setParallelScannerTasks] = useState(null);
     const [starting, setStarting] = useState(null);
@@ -58,6 +59,7 @@ export default function Scanner() {
         setForceGenerateMissingThumbnails(settings?.Scanner?.ForceGenerateMissingThumbnails);
         setForceDetectMissingSubtitles(settings?.Scanner?.ForceDetectMissingSubtitles);
         setForceGenerateMissingFingerprints(settings?.Scanner?.ForceGenerateMissingFingerprints);
+        setForceReadMissingLocations(settings?.Scanner?.ForceReadMissingLocations);
         setPeriodicScanIntervalMilliseconds(settings?.Scanner?.PeriodicScanIntervalMilliseconds);
         setParallelScannerTasks(settings?.Scanner?.ParallelScannerTasks);
     }, [settings]);
@@ -121,6 +123,10 @@ export default function Scanner() {
             case 'ForceGenerateMissingFingerprints':
                 setForceGenerateMissingFingerprints(value);
                 dispatch(writeSettings({ Scanner: { ForceGenerateMissingFingerprints: value } }));
+                break;
+            case 'ForceReadMissingLocations':
+                setForceReadMissingLocations(value);
+                dispatch(writeSettings({ Scanner: { ForceReadMissingLocations: value } }));
                 break;
 
             case 'PeriodicScanIntervalMilliseconds':
@@ -292,6 +298,28 @@ export default function Scanner() {
                                     <Card.Text className="d-flex align-items-center">
                                         <i className="bi bi-question-circle text-info pe-2"></i>
                                         Give older indexed photos and videos a fingerprint during scan or update to find the ones that look alike, and measure how sharp the photos are to tell the blurred ones. Default: OFF. The photos are read for it and the videos go by their thumbnails. Those that have them are skipped; new and changed files are always given them.
+                                    </Card.Text>
+                                </Card.Body>
+                            </Card>
+                        </Row>
+
+                        <Row className="force-read-missing-locations align-items-center mb-3">
+                            <Card className="px-0">
+                                <Card.Header className="pe-2">
+                                    <Row className="align-items-center">
+                                        <Col><b>Force Read Missing Locations</b></Col>
+                                        <Col xs="auto">
+                                            <ToggleButtonGroup name="force-read-missing-locations" value={forceReadMissingLocations ? 1 : 0} onChange={(value) => onChange('ForceReadMissingLocations', value > 0)}>
+                                                <ToggleButton type="radio" size="sm" id="force-read-missing-locations-off" variant="outline-secondary" name="radio" disabled={forceReadMissingLocations == null  || readOnly} value={0}>OFF</ToggleButton>
+                                                <ToggleButton type="radio" size="sm" id="force-read-missing-locations-on" variant="outline-info" name="radio" disabled={forceReadMissingLocations == null || readOnly} value={1}>ON</ToggleButton>
+                                            </ToggleButtonGroup>
+                                        </Col>
+                                    </Row>
+                                </Card.Header>
+                                <Card.Body>
+                                    <Card.Text className="d-flex align-items-center">
+                                        <i className="bi bi-question-circle text-info pe-2"></i>
+                                        Read where older indexed photos and videos were taken during scan or update, and name the city, the region and the country to find them by. Default: OFF. Those that have been read for it are skipped; new and changed files are always read.
                                     </Card.Text>
                                 </Card.Body>
                             </Card>

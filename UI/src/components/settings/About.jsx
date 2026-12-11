@@ -24,6 +24,7 @@ import { useState, useEffect } from 'react';
 import { Container, Row, Col, ListGroup, Spinner, Badge } from 'react-bootstrap';
 
 const LICENSES = {
+    "CC-BY-4.0": "https://creativecommons.org/licenses/by/4.0/",
     "ImageMagick": "https://imagemagick.org/license/",
     "Public Domain": "https://sqlite.org/copyright.html",
     "Build-dependent": "https://ffmpeg.org/legal.html",
@@ -37,6 +38,7 @@ const THIRD_PARTY = [
             { name: "whisper.cpp", url: "https://github.com/ggml-org/whisper.cpp", license: "MIT" },
             { name: "Whisper Models", url: "https://github.com/openai/whisper", license: "MIT" },
             { name: "yt-dlp", url: "https://github.com/yt-dlp/yt-dlp", license: "Unlicense" },
+            { name: "GeoNames", url: "https://www.geonames.org", license: "CC-BY-4.0" },
             { name: "Apache Solr", url: "https://solr.apache.org", license: "Apache-2.0" },
             { name: "Apache HTTP Server", url: "https://httpd.apache.org", license: "Apache-2.0" },
         ],

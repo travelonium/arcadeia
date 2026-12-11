@@ -150,6 +150,7 @@ namespace Arcadeia
          {
             DateTaken = null;
             Resolution = new ResolutionType();
+            Location = new LocationType();
 
             return;
          }
@@ -184,6 +185,13 @@ namespace Arcadeia
                }
             }
          }
+
+         /*--------------------------------------------------------------------------------
+                                              LOCATION
+         --------------------------------------------------------------------------------*/
+
+         // Where the photo was taken, of the profile it's read for anyway
+         Location = MediaMetadata.PhotoLocation(profile);
       }
 
       /// <summary>

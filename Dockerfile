@@ -67,6 +67,20 @@ RUN set -eux; \
     curl -fsSLo /model/${WHISPER_MODEL} https://huggingface.co/ggerganov/whisper.cpp/resolve/main/${WHISPER_MODEL}; \
     rm -rf /var/lib/apt/lists/*;
 
+# The places the locations of the photos and the videos are named after, of GeoNames, which are the same
+# for every platform too.
+FROM --platform=$BUILDPLATFORM ubuntu:${DISTRO} AS places
+RUN set -eux; \
+    apt-get update; \
+    apt-get -y install --no-install-recommends curl ca-certificates unzip; \
+    mkdir /places; \
+    curl -fsSLo /tmp/cities500.zip https://download.geonames.org/export/dump/cities500.zip; \
+    unzip /tmp/cities500.zip cities500.txt -d /places; \
+    curl -fsSLo /places/admin1CodesASCII.txt https://download.geonames.org/export/dump/admin1CodesASCII.txt; \
+    curl -fsSLo /places/countryInfo.txt https://download.geonames.org/export/dump/countryInfo.txt; \
+    test -s /places/cities500.txt; \
+    rm -rf /tmp/cities500.zip /var/lib/apt/lists/*;
+
 FROM mcr.microsoft.com/dotnet/aspnet:${VERSION}-${DISTRO}
 ARG TARGETARCH
 ENV DEBIAN_FRONTEND=noninteractive
@@ -96,6 +110,7 @@ RUN set -eux; \
 COPY --link --from=ffmpeg /ffmpeg /ffprobe /usr/bin/
 COPY --link --from=whisper /whisper.cpp/build/bin/whisper-cli /usr/bin/
 COPY --link --from=model /model/ /usr/share/whisper/
+COPY --link --from=places /places/ /usr/share/geonames/
 RUN set -eux; \
     ffmpeg -version; \
     whisper-cli --version;
