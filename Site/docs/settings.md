@@ -179,6 +179,17 @@ The settings screen's scan action queues indexing; update revisits existing inde
 
 Start with a small media sample to check thumbnail generation and playback before scanning a large archive.
 
+### Scanning one folder
+
+A single folder can be scanned without scanning the whole library. Open the folder in the library and use the scan menu at the right of the toolbar, beside **New Folder**:
+
+- **Scan** finds the new and changed files of the folder and its subfolders. It does not remove the entries of files that are no longer there.
+- **Update** revisits what is already indexed of the folder and its subfolders and removes the entries of files that are gone. It also works for a folder that has itself been deleted.
+
+They are the same two jobs as **Startup Scan** and **Startup Update**, limited to the folder, and are queued separately: run both to make the folder as indexed match what is on disk.
+
+Either is queued and starts a few seconds later; its progress shows in the activity panel like that of a full scan or update. The **Force …** switches above apply to a folder scan and update as they do to full ones, which makes one folder a quick place to try them. The menu is not offered at the top of the library, where the settings screen's **Start Now** buttons cover everything, nor in search results or a read-only library. The folder has to be inside one of `Scanner.Folders` or `Scanner.WatchedFolders`.
+
 ## Network storage
 
 The `Mounts` array configures network mounts. Mounts use the container's `mount` utility and must be reachable from the Docker host and container.

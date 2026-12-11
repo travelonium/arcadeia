@@ -277,6 +277,8 @@ namespace Arcadeia.Services
          {
             _logger.LogWarning("{} Scanning Cancelled: {}", type, path);
 
+            Scanning = false;
+
             return;
          }
 
@@ -450,6 +452,95 @@ namespace Arcadeia.Services
          _logger.LogInformation("Manual Scan Queued.");
       }
 
+      /// <summary>
+      /// A folder as it's scanned or updated on its own, which is to be one of the folders that
+      /// are scanned or in one of them, whatever it's written like. It's of the very letters of
+      /// those, small and capital, as the entries of the index are found by them.
+      /// </summary>
+      /// <param name="path">The path of the folder as it was asked for.</param>
+      /// <param name="folders">The folders that are scanned.</param>
+      /// <returns>The full path of the folder without a separator at its end, or nothing when it's none of them.</returns>
+      internal static string? Folder(string? path, IEnumerable<string> folders)
+      {
+         if (string.IsNullOrWhiteSpace(path)) return null;
+
+         string fullPath;
+
+         try
+         {
+            fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+         }
+         catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+         {
+            return null;
+         }
+
+         foreach (string folder in folders)
+         {
+            if (string.IsNullOrWhiteSpace(folder)) continue;
+
+            string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+
+            // In the folder is past a separator, as /Network2 is not in /Network
+            if (fullPath.Equals(root, StringComparison.Ordinal) ||
+                fullPath.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            {
+               return fullPath;
+            }
+         }
+
+         return null;
+      }
+
+      /// <summary>
+      /// The query of the entries of a folder and of all there is in it, which are the ones whose
+      /// full path starts with that of the folder and a separator, as /Photos/2024-backup is not
+      /// in /Photos/2024. The path is taken as it is, whatever characters it has.
+      /// </summary>
+      /// <param name="folder">The full path of the folder.</param>
+      internal static string Under(string folder)
+      {
+         return "{!prefix f=fullPath}" + Path.TrimEndingDirectorySeparator(folder) + Path.DirectorySeparatorChar;
+      }
+
+      public bool QueueScan(string path)
+      {
+         string? folder = Folder(path, _settings.CurrentValue.Folders.Concat(_settings.CurrentValue.WatchedFolders));
+
+         if ((folder == null) || !Directory.Exists(folder)) return false;
+
+         // By the folder, as the scans of all the folders are, so one of them isn't queued twice
+         _taskQueue.Queue(folder, cancellationToken =>
+         {
+            string uuid = System.Guid.NewGuid().ToString();
+
+            return Task.Run(() => ScanAsync(uuid, folder, "Manual", _cancellationTokenSource.Token), _cancellationTokenSource.Token);
+         });
+
+         _logger.LogInformation("Manual Scan Queued: {}", folder);
+
+         return true;
+      }
+
+      public bool QueueUpdate(string path)
+      {
+         // The folder may be gone, which is when its entries are to be removed
+         string? folder = Folder(path, _settings.CurrentValue.Folders.Concat(_settings.CurrentValue.WatchedFolders));
+
+         if (folder == null) return false;
+
+         _taskQueue.Queue($"Manual Update: {folder}", cancellationToken =>
+         {
+            string uuid = System.Guid.NewGuid().ToString();
+
+            return Task.Run(() => UpdateAsync(uuid, _cancellationTokenSource.Token, folder), _cancellationTokenSource.Token);
+         });
+
+         _logger.LogInformation("Manual Update Queued: {}", folder);
+
+         return true;
+      }
+
       public void QueueUpdate()
       {
          _taskQueue.Queue("Manual Update", cancellationToken =>
@@ -474,12 +565,12 @@ namespace Arcadeia.Services
          _logger.LogInformation("Manual Cleanup Queued.");
       }
 
-      public async Task UpdateAsync(string uuid, CancellationToken cancellationToken)
+      public async Task UpdateAsync(string uuid, CancellationToken cancellationToken, string? path = null)
       {
          Updating = true;
          var watch = new Stopwatch();
 
-         _logger.LogInformation("Startup Update Started.");
+         _logger.LogInformation("{} Update Started{}", (path == null) ? "Startup" : "Folder", (path == null) ? "." : ": " + path);
 
          watch.Start();
 
@@ -487,8 +578,23 @@ namespace Arcadeia.Services
          using var scope = _services.CreateScope();
          var solrIndexService = scope.ServiceProvider.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();
 
-         // Enumerate all the media files from the MediaLibrary database
-         var documents = solrIndexService.Get(SolrQuery.All);
+         // Enumerate all the media files from the MediaLibrary database, or the ones of the folder
+         // and of all there is in it when it's a folder alone that's updated
+         SolrQueryResults<Models.MediaContainer> documents;
+
+         try
+         {
+            documents = (path == null) ? solrIndexService.Get(SolrQuery.All) : solrIndexService.Get(Under(path));
+         }
+         catch (Exception e)
+         {
+            _logger.LogError("Failed To Enumerate The Media Library Entries{}, Because: {}", (path == null) ? "" : " Of: " + path, e.Message);
+
+            // Nothing is updated without them, and the update is over
+            Updating = false;
+
+            return;
+         }
          var availableFolders = AvailableFolders.Concat(AvailableWatchedFolders).ToList();
 
          _logger.LogInformation("Calculating Documents Count...");
@@ -603,11 +709,12 @@ namespace Arcadeia.Services
          watch.Stop();
 
          // Inform the client(s) of the need to refresh
-         await _notificationService.RefreshAsync("/");
+         await _notificationService.RefreshAsync(path ?? "/");
 
          Updating = false;
          var ts = watch.Elapsed;
-         _logger.LogInformation("Startup Update {} After {} Days, {} Hours, {} Minutes, {} Seconds.",
+         _logger.LogInformation("{} Update {} After {} Days, {} Hours, {} Minutes, {} Seconds.",
+                                (path == null) ? "Startup" : "Folder",
                                 cancellationToken.IsCancellationRequested ? "Cancelled" : "Finished",
                                 ts.Days, ts.Hours, ts.Minutes, ts.Seconds);
       }

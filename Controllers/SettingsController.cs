@@ -181,14 +181,22 @@ namespace Arcadeia.Controllers
       [HttpPost]
       [Route("scanner/scan")]
       [Produces("application/json")]
-      public IActionResult Scan()
+      public IActionResult Scan([FromQuery] string? path = null)
       {
          if (settings.CurrentValue.Security.Library.ReadOnly)
          {
             return StatusCode(401, new { message = "The library is read-only." });
          }
 
-         scannerService.QueueScan();
+         if (string.IsNullOrEmpty(path))
+         {
+            scannerService.QueueScan();
+         }
+         else if (!scannerService.QueueScan(path))
+         {
+            // A folder alone, which is to be there
+            return BadRequest(new { message = "The folder isn't there or isn't in one of the folders that are scanned." });
+         }
 
          return Ok();
       }
@@ -197,14 +205,22 @@ namespace Arcadeia.Controllers
       [HttpPost]
       [Route("scanner/update")]
       [Produces("application/json")]
-      public IActionResult Update()
+      public IActionResult Update([FromQuery] string? path = null)
       {
          if (settings.CurrentValue.Security.Library.ReadOnly)
          {
             return StatusCode(401, new { message = "The library is read-only." });
          }
 
-         scannerService.QueueUpdate();
+         if (string.IsNullOrEmpty(path))
+         {
+            scannerService.QueueUpdate();
+         }
+         else if (!scannerService.QueueUpdate(path))
+         {
+            // A folder alone, whether it's still there or not
+            return BadRequest(new { message = "The folder isn't in one of the folders that are scanned." });
+         }
 
          return Ok();
       }

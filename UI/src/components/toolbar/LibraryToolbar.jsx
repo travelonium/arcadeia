@@ -19,6 +19,7 @@
  */
 
 import cx from 'classnames';
+import { toast } from 'react-toastify';
 import { useState, useEffect, useRef } from 'react';
 import { Button } from './Button';
 import { ViewDropdown } from './ViewDropdown';
@@ -41,6 +42,12 @@ const selections = [
     { key: "videos", label: "Videos", icon: "bi-film", predicate: (item) => item.type === 'Video' },
     { key: "photos", label: "Photos", icon: "bi-image", predicate: (item) => item.type === 'Photo' },
     { key: "duplicates", label: "Duplicates", icon: "bi-files", predicate: 'duplicates' },
+];
+
+// what the scanner does with the folder being shown alone, as its settings do with all of the library
+const scans = [
+    { key: "scan", label: "Scan", icon: "bi-search", title: "Find the new and the changed files of this folder and its subfolders" },
+    { key: "update", label: "Update", icon: "bi-arrow-repeat", title: "Revisit what's indexed of this folder and its subfolders and remove the entries of the files no longer there" },
 ];
 
 function Chip({ icon, label, title, active, onClick }) {
@@ -111,6 +118,7 @@ export default function LibraryToolbar({ library }) {
     const views = useSelector((state) => state.ui.view);
     const sorts = useSelector((state) => state.search.sort);
     const sensitivity = useSelector(selectSimilarSensitivity);
+    const readOnly = useSelector((state) => state.settings?.current?.Security?.Library?.ReadOnly);
     const [searchParams, setSearchParams] = useSearchParams();
 
     // the sort and the view are remembered for each folder, and once for all the search results
@@ -121,6 +129,18 @@ export default function LibraryToolbar({ library }) {
         console.error('Error decoding the URI:', error);
     }
     if (searchParams.get('query')) path = "search";
+
+    // a folder is scanned on its own, which neither the search results nor the top of the library
+    // are: all of the library is scanned from the settings. It's asked for by its name as it is,
+    // of every character escaped in its address, of which the key above leaves a # or a ? escaped
+    let folder = null;
+    if ((path !== null) && (path !== "search") && (path !== "/") && !readOnly) {
+        try {
+            folder = (location.pathname ?? '').split('/').map(decodeURIComponent).join('/').match(/(.*\/)(.*)?/)?.[1] ?? null;
+        } catch (error) {
+            console.error('Error decoding the URI:', error);
+        }
+    }
 
     const view = views[path] ?? views.default;
     const sort = sorts[path] ?? sorts;
@@ -163,6 +183,30 @@ export default function LibraryToolbar({ library }) {
         });
     }
 
+    /**
+     * Queue a scan or an update of the folder being shown, which starts a moment later and tells
+     * how far it is among the activity.
+     */
+    async function scan(action) {
+        const label = scans.find((item) => item.key === action)?.label;
+        if (!folder || !label) return;
+        try {
+            const response = await fetch(`/api/settings/scanner/${action}?path=${encodeURIComponent(folder)}`, {
+                method: "POST",
+                headers: {
+                    accept: "application/json",
+                },
+            });
+            if (!response.ok) {
+                const error = await response.json().catch(() => ({}));
+                throw new Error(error.message ?? error.detail ?? error.title ?? response.statusText);
+            }
+            toast.info(`${label} of "${folder.split("/").filter(Boolean).pop()}" queued.`);
+        } catch (error) {
+            toast.error(error.message);
+        }
+    }
+
     return (
         <div className="library-toolbar toolbar">
             <div className="chips">
@@ -197,6 +241,25 @@ export default function LibraryToolbar({ library }) {
                 }
                 </Dropdown.Menu>
             </Dropdown>
+            {
+                folder ?
+                <Dropdown className="scanner-menu d-inline" align="end" onSelect={scan}>
+                    <Dropdown.Toggle id="dropdown-scanner" className="border-0 shadow-none" variant="outline-secondary" title="Scan This Folder">
+                        <i className="icon bi bi-arrow-clockwise"></i>
+                    </Dropdown.Toggle>
+                    <Dropdown.Menu>
+                        <Dropdown.Header>This Folder</Dropdown.Header>
+                    {
+                        scans.map((item) => (
+                            <Dropdown.Item key={item.key} eventKey={item.key} active={false} title={item.title}>
+                                <span className="d-flex align-items-center"><i className={cx("bi pe-3", item.icon)}></i>{item.label}</span>
+                            </Dropdown.Item>
+                        ))
+                    }
+                    </Dropdown.Menu>
+                </Dropdown>
+                : <></>
+            }
             <Button name="new-folder" icon="bi-folder-plus" tooltip="New Folder" onClick={() => library.current?.createFolder()} />
         </div>
     );
