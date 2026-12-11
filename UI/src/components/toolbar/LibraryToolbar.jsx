@@ -236,7 +236,7 @@ export default function LibraryToolbar({ library }) {
                 </Dropdown.Menu>
             </Dropdown>
             {
-                folder ? <Button name="scan-folder" icon="bi-arrow-clockwise" tooltip="Scan This Folder" onClick={scan} /> : <></>
+                folder ? <Button name="scan-folder" icon="bi-search" tooltip="Scan This Folder" onClick={scan} /> : <></>
             }
             <Button name="new-folder" icon="bi-folder-plus" tooltip="New Folder" onClick={() => library.current?.createFolder()} />
         </div>
