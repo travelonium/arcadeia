@@ -608,6 +608,16 @@ namespace Arcadeia.Solr
          return Solr.Query(query);
       }
 
+      public SolrQueryResults<T> Get(string query, ICollection<string> fields)
+      {
+         return Solr.Query(new SolrQuery(query), new QueryOptions { Fields = fields });
+      }
+
+      public long Count(string field, string value)
+      {
+         return Solr.Query(new SolrQueryByField(field, value), new QueryOptions { Rows = 0 }).NumFound;
+      }
+
       public bool Add(T document)
       {
          return Update(document);
@@ -659,6 +669,23 @@ namespace Arcadeia.Solr
          catch (SolrNetException e)
          {
             Logger.LogError("Failed To Delete, Because: {}", e.Message);
+
+            return false;
+         }
+      }
+
+      public bool Delete(string id)
+      {
+         try
+         {
+            Solr.Delete(id);
+            Solr.Commit();
+
+            return true;
+         }
+         catch (SolrNetException e)
+         {
+            Logger.LogError("Failed To Delete: {}, Because: {}", id, e.Message);
 
             return false;
          }

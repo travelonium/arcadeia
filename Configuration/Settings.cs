@@ -211,7 +211,6 @@ namespace Arcadeia.Configuration
       public required List<string> IgnoredPatterns { get; set; }
 
       public bool StartupScan { get; set; } = false;
-      public bool StartupUpdate { get; set; } = false;
       public bool StartupCleanup { get; set; } = false;
       public bool ForceGenerateMissingThumbnails { get; set; }
       public bool ForceDetectMissingSubtitles { get; set; }

@@ -692,6 +692,35 @@ namespace Arcadeia
       }
 
       /// <summary>
+      /// Whether anything is indexed as being in this MediaContainer, which is asked of the index
+      /// alone. None of what's in it is loaded for it, as a folder that's gone can have a great
+      /// many files that each ask the same of it as they're removed.
+      /// </summary>
+      private bool HasChildren()
+      {
+         switch (GetType().ToMediaContainerType())
+         {
+            case MediaContainerType.Library:
+            case MediaContainerType.Folder:
+            case MediaContainerType.Server:
+            case MediaContainerType.Drive:
+               break;
+            default:
+               return false;
+         }
+
+         if (string.IsNullOrEmpty(Id))
+         {
+            throw new ArgumentNullException(nameof(Id), "The Id cannot be null or empty.");
+         }
+
+         using IServiceScope scope = Services.CreateScope();
+         ISolrIndexService<Models.MediaContainer> solrIndexService = scope.ServiceProvider.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();
+
+         return solrIndexService.Count("parent", Id) > 0;
+      }
+
+      /// <summary>
       /// Saves the MediaContainer and its parents to the MediaLibrary if necessary.
       /// </summary>
       /// <returns></returns>
@@ -709,7 +738,7 @@ namespace Arcadeia
             return false;
          }
 
-         if (Deleted && (!Children.Any()))
+         if (Deleted && !HasChildren())
          {
             using IServiceScope scope = Services.CreateScope();
             ISolrIndexService<Models.MediaContainer> solrIndexService = scope.ServiceProvider.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();

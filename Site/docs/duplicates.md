@@ -40,7 +40,7 @@ Arcadeia tells them apart by a fingerprint of what each file looks like:
 - **Photos** are compared by a small grayscale impression of the picture.
 - **Videos** are compared by their thumbnails through the length of the video, and only with videos of about the same length (within a second, or a hundredth of the length for long ones). A photo is never matched with a video.
 
-New and changed files get a fingerprint when they are scanned. Files that were in your library before this feature have none yet, and the view says **Nothing Fingerprinted Yet** when no file in the folder has one. To give them one, turn on **Force Generate Missing Fingerprints** in [Settings](/docs/settings.html#media-scanner-tab) and run a scan or an update. Photos are read for it. Videos use their existing thumbnails, so the videos themselves are not read.
+New and changed files get a fingerprint when they are scanned. Files that were in your library before this feature have none yet, and the view says **Nothing Fingerprinted Yet** when no file in the folder has one. To give them one, turn on **Force Generate Missing Fingerprints** in [Settings](/docs/settings.html#media-scanner-tab) and run a scan. Photos are read for it. Videos use their existing thumbnails, so the videos themselves are not read.
 
 The same scan measures how sharp each photo is, which decides the photo that is kept when you [select the copies to remove](#select-the-copies-to-remove).
 

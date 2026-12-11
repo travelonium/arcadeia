@@ -24,8 +24,8 @@ using Xunit;
 namespace Arcadeia.Tests
 {
     /// <summary>
-    /// Tests which folders can be scanned or updated on their own, and which entries of the index
-    /// are those of a folder.
+    /// Tests which folders can be scanned on their own, and which entries of the index are those
+    /// of a folder.
     /// </summary>
     public class ScannerServiceFolderTests
     {

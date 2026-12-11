@@ -160,12 +160,11 @@ namespace Arcadeia.Controllers
                }
             }
 
-            // Add Scanning, Updating and Cleaning keys to Scanner
+            // Add Scanning and Cleaning keys to Scanner
             var scanner = json["Scanner"];
             if (scanner is not null)
             {
                scanner["Scanning"] = scannerService.Scanning;
-               scanner["Updating"] = scannerService.Updating;
                scanner["Cleaning"] = scannerService.Cleaning;
             }
          }
@@ -194,31 +193,7 @@ namespace Arcadeia.Controllers
          }
          else if (!scannerService.QueueScan(path))
          {
-            // A folder alone, which is to be there
-            return BadRequest(new { message = "The folder isn't there or isn't in one of the folders that are scanned." });
-         }
-
-         return Ok();
-      }
-
-      // POST: /api/settings/scanner/update
-      [HttpPost]
-      [Route("scanner/update")]
-      [Produces("application/json")]
-      public IActionResult Update([FromQuery] string? path = null)
-      {
-         if (settings.CurrentValue.Security.Library.ReadOnly)
-         {
-            return StatusCode(401, new { message = "The library is read-only." });
-         }
-
-         if (string.IsNullOrEmpty(path))
-         {
-            scannerService.QueueUpdate();
-         }
-         else if (!scannerService.QueueUpdate(path))
-         {
-            // A folder alone, whether it's still there or not
+            // A folder alone, which is to be one that's scanned or in one
             return BadRequest(new { message = "The folder isn't in one of the folders that are scanned." });
          }
 

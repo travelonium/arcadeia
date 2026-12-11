@@ -48,6 +48,15 @@ namespace Arcadeia
 
          if (Skipped) return;
 
+         // A folder asked for by an id that's not in the index has no path, which makes it look
+         // like the root of the library: it's there, and would be saved as a folder of that name.
+         if ((id != null) && (path == null) && Created)
+         {
+            Skipped = true;
+
+            return;
+         }
+
          var fileSystemService = Services.GetRequiredService<IFileSystemService>();
 
          if (!Exists())

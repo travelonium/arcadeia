@@ -72,6 +72,10 @@ namespace Arcadeia.Tests
                     _index[doc.Id!] = doc;
                     return true;
                 });
+            solr.Setup(m => m.Count("parent", It.IsAny<string>()))
+                .Returns((string _, string id) => _index.Values.Count(doc => doc.Parent == id));
+            solr.Setup(m => m.Delete(It.IsAny<Models.MediaContainer>()))
+                .Returns((Models.MediaContainer doc) => _index.Remove(doc.Id!));
             solr.Setup(m => m.Add(It.IsAny<Models.MediaContainer>()))
                 .Returns((Models.MediaContainer doc) => { _index[doc.Id!] = doc; return true; });
             solr.Setup(m => m.Update(It.IsAny<IEnumerable<Models.MediaContainer>>()))
@@ -208,6 +212,53 @@ namespace Arcadeia.Tests
 
         private string Old => _root + "Old/";
         private string New => _root + "New/";
+
+        // ── A folder of an id that's not indexed ──────────────────────────────────
+
+        [Fact]
+        public void Load_OfAnIdThatIsNotIndexed_IsNeverSavedAsAFolder()
+        {
+            var count = _index.Count;
+
+            // As the scanner would ask for a folder that was just removed with the one it was in
+            using (var folder = Load("gone"))
+            {
+                Assert.True(folder.Skipped);
+            }
+
+            Assert.Equal(count, _index.Count);
+        }
+
+        // ── A folder that's gone from the disk ────────────────────────────────────
+
+        [Fact]
+        public void Save_OfAFolderThatIsGoneWithFilesIndexedInIt_KeepsItAndThem()
+        {
+            Directory.Delete(_root + "Older/", true);
+
+            using (var folder = Load("older"))
+            {
+                Assert.True(folder.Deleted);
+            }
+
+            // It's only removed once it's empty, and what's in it is left to be removed on its own
+            Assert.True(_index.ContainsKey("older"));
+            Assert.True(_index.ContainsKey("other"));
+        }
+
+        [Fact]
+        public void Save_OfAFolderThatIsGoneWithNothingIndexedInIt_RemovesIt()
+        {
+            Directory.Delete(_root + "Older/", true);
+            _index.Remove("other");
+
+            using (var folder = Load("older"))
+            {
+                Assert.True(folder.Deleted);
+            }
+
+            Assert.False(_index.ContainsKey("older"));
+        }
 
         // ── MediaFolder.Move ──────────────────────────────────────────────────────
 

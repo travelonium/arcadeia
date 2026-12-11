@@ -48,12 +48,6 @@ namespace Arcadeia.Services
       private readonly NotificationService _notificationService = notificationService;
       private readonly IHostApplicationLifetime _applicationLifetime = applicationLifetime;
 
-      public bool Updating
-      {
-         get;
-         set;
-      } = false;
-
       public bool Scanning
       {
          get;
@@ -182,20 +176,6 @@ namespace Arcadeia.Services
             }, null, _settings.CurrentValue.PeriodicScanIntervalMilliseconds, _settings.CurrentValue.PeriodicScanIntervalMilliseconds);
          }
 
-         // Start the startup update task if necessary.
-         if (_settings.CurrentValue.StartupUpdate)
-         {
-            // Queue the startup update task.
-            _taskQueue.Queue("Startup Update", cancellationToken =>
-            {
-               string uuid = System.Guid.NewGuid().ToString();
-
-               return Task.Run(() => UpdateAsync(uuid, _cancellationTokenSource.Token), _cancellationTokenSource.Token);
-            });
-
-            _logger.LogInformation("Startup Update Queued.");
-         }
-
          // Start the startup cleanup task if necessary.
          if (_settings.CurrentValue.StartupCleanup)
          {
@@ -266,7 +246,7 @@ namespace Arcadeia.Services
          _logger.LogInformation("Scanner Service Background Task Processor Stopped.");
       }
 
-      public async Task ScanAsync(string uuid, string path, string type, CancellationToken cancellationToken)
+      public async Task ScanAsync(string uuid, string path, string type, CancellationToken cancellationToken, string? asked = null)
       {
          Scanning = true;
          var watch = new Stopwatch();
@@ -309,10 +289,14 @@ namespace Arcadeia.Services
 
             _logger.LogDebug("Counting Files...");
 
-            int index = -1;
-            int total = files.Count;
+            // What's gone from the folder is told before any of it is scanned, so the progress is
+            // out of all there is to do, and is removed once the files that are there are scanned
+            var removals = Missing(path, type, files, asked);
 
-            _logger.LogInformation("Scanning {} Files...", total);
+            int index = -1;
+            int total = files.Count + removals.Count;
+
+            _logger.LogInformation("Scanning {} Files...", files.Count);
 
             // Use SemaphoreSlim to control concurrency for async tasks
             var semaphore = new SemaphoreSlim(_settings.CurrentValue.ParallelScannerTasks);
@@ -371,6 +355,11 @@ namespace Arcadeia.Services
 
             // Wait for all tasks to complete
             await Task.WhenAll(tasks);
+
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // Only a folder that was gone through to its end is cleared of what's gone from it
+            await RemoveAsync(removals, item => _notificationService.ShowScanProgressAsync(uuid, $"{type} Scanning", path, item, Interlocked.Increment(ref index), total), cancellationToken);
 
             _mediaLibrary.ClearCache();
 
@@ -453,8 +442,8 @@ namespace Arcadeia.Services
       }
 
       /// <summary>
-      /// A folder as it's scanned or updated on its own, which is to be one of the folders that
-      /// are scanned or in one of them, whatever it's written like. It's of the very letters of
+      /// A folder as it's scanned on its own, which is to be one of the folders that are scanned
+      /// or in one of them, whatever it's written like. It's of the very letters of
       /// those, small and capital, as the entries of the index are found by them.
       /// </summary>
       /// <param name="path">The path of the folder as it was asked for.</param>
@@ -503,54 +492,50 @@ namespace Arcadeia.Services
          return "{!prefix f=fullPath}" + Path.TrimEndingDirectorySeparator(folder) + Path.DirectorySeparatorChar;
       }
 
+      /// <summary>
+      /// The folder to scan for one that was asked for: itself when it's there, or the nearest one
+      /// above it that is and is still one to scan, as a folder that's gone is only cleared of
+      /// the index by the scan of the one it was in.
+      /// </summary>
+      /// <param name="folder">The full path of the folder, as <see cref="Folder"/> gives it.</param>
+      /// <param name="folders">The folders that are scanned.</param>
+      /// <param name="exists">Whether a folder is there.</param>
+      /// <returns>The full path of the folder to scan, or nothing when there's none.</returns>
+      internal static string? Existing(string? folder, IEnumerable<string> folders, Func<string, bool> exists)
+      {
+         var roots = folders.ToList();
+
+         while ((folder != null) && !exists(folder))
+         {
+            folder = Folder(Path.GetDirectoryName(folder), roots);
+         }
+
+         return folder;
+      }
+
       public bool QueueScan(string path)
       {
-         string? folder = Folder(path, _settings.CurrentValue.Folders.Concat(_settings.CurrentValue.WatchedFolders));
+         var folders = _settings.CurrentValue.Folders.Concat(_settings.CurrentValue.WatchedFolders).ToList();
 
-         if ((folder == null) || !Directory.Exists(folder)) return false;
+         string? asked = Folder(path, folders);
+         string? folder = Existing(asked, folders, Directory.Exists);
+
+         if ((asked == null) || (folder == null)) return false;
+
+         // The one above a folder that's gone is scanned for it, which holds none of what was asked for alone
+         string? gone = (folder == asked) ? null : asked;
 
          // By the folder, as the scans of all the folders are, so one of them isn't queued twice
-         _taskQueue.Queue(folder, cancellationToken =>
+         _taskQueue.Queue(asked, cancellationToken =>
          {
             string uuid = System.Guid.NewGuid().ToString();
 
-            return Task.Run(() => ScanAsync(uuid, folder, "Manual", _cancellationTokenSource.Token), _cancellationTokenSource.Token);
+            return Task.Run(() => ScanAsync(uuid, folder, "Manual", _cancellationTokenSource.Token, gone), _cancellationTokenSource.Token);
          });
 
          _logger.LogInformation("Manual Scan Queued: {}", folder);
 
          return true;
-      }
-
-      public bool QueueUpdate(string path)
-      {
-         // The folder may be gone, which is when its entries are to be removed
-         string? folder = Folder(path, _settings.CurrentValue.Folders.Concat(_settings.CurrentValue.WatchedFolders));
-
-         if (folder == null) return false;
-
-         _taskQueue.Queue($"Manual Update: {folder}", cancellationToken =>
-         {
-            string uuid = System.Guid.NewGuid().ToString();
-
-            return Task.Run(() => UpdateAsync(uuid, _cancellationTokenSource.Token, folder), _cancellationTokenSource.Token);
-         });
-
-         _logger.LogInformation("Manual Update Queued: {}", folder);
-
-         return true;
-      }
-
-      public void QueueUpdate()
-      {
-         _taskQueue.Queue("Manual Update", cancellationToken =>
-         {
-            string uuid = System.Guid.NewGuid().ToString();
-
-            return Task.Run(() => UpdateAsync(uuid, _cancellationTokenSource.Token), _cancellationTokenSource.Token);
-         });
-
-         _logger.LogInformation("Manual Update Queued.");
       }
 
       public void QueueCleanup()
@@ -565,158 +550,201 @@ namespace Arcadeia.Services
          _logger.LogInformation("Manual Cleanup Queued.");
       }
 
-      public async Task UpdateAsync(string uuid, CancellationToken cancellationToken, string? path = null)
+      /// <summary>
+      /// An entry of the index as a scan knows it, which is where it is and what it is alone.
+      /// </summary>
+      internal sealed record Entry(string Id, string Type, string FullPath, DateTime? DateAdded);
+
+      /// <summary>
+      /// What a scan removes of the index once it's gone through a folder.
+      /// </summary>
+      /// <param name="Duplicates">The entries of a path that has an older one, which are removed whatever the rest.</param>
+      /// <param name="Files">The entries of the files that are gone and are to be removed.</param>
+      /// <param name="Folders">The entries of the folders that are gone and are to be removed, the deepest first, as a folder is only removed once it's empty.</param>
+      /// <param name="Held">How many entries are gone and yet left as they are, there being too many of them to be sure of.</param>
+      internal sealed record Removals(IReadOnlyList<Entry> Duplicates, IReadOnlyList<Entry> Files, IReadOnlyList<Entry> Folders, int Held)
       {
-         Updating = true;
-         var watch = new Stopwatch();
+         public static readonly Removals None = new([], [], [], 0);
 
-         _logger.LogInformation("{} Update Started{}", (path == null) ? "Startup" : "Folder", (path == null) ? "." : ": " + path);
+         /// <summary>How many of the gone ones are to be removed.</summary>
+         public int Count => Files.Count + Folders.Count;
+      }
 
-         watch.Start();
+      /// <summary>
+      /// How many entries are to be gone at once before it's doubted, when they're more than half
+      /// of what's indexed of the folder.
+      /// </summary>
+      internal const int Doubted = 100;
 
-         // Consume the scoped Solr Index Service
+      /// <summary>
+      /// Tells what a scan is to remove of the index out of the entries of the folder it scans:
+      /// the duplicates of a path but the oldest, and the files and the folders that are gone.
+      /// The gone ones are held when the folder has no files at all, or when 100 or more of them
+      /// that are more than half of its entries are gone, as that's how a share that fails to
+      /// list its files looks. A scan that was asked for by hand holds none, but when it's of
+      /// the folder above one that was asked for and is gone, it holds none of that one alone.
+      /// </summary>
+      /// <param name="entries">The entries of the folder and of all there is in it.</param>
+      /// <param name="exists">Whether an entry is still there, which the disk is to be asked.</param>
+      /// <param name="found">How many files the folder was found to have.</param>
+      /// <param name="manual">Whether the scan was asked for by hand.</param>
+      /// <param name="asked">The folder that was asked for when the one above it is scanned in its place, with a separator at its end.</param>
+      internal static Removals Missing(IEnumerable<Entry> entries, Func<Entry, bool> exists, int found, bool manual, string? asked = null)
+      {
+         var duplicates = new List<Entry>();
+         var files = new List<Entry>();
+         var folders = new List<Entry>();
+         var doubted = new List<Entry>();
+         int total = 0;
+
+         foreach (var group in entries.Where(entry => !string.IsNullOrEmpty(entry.Id) && !string.IsNullOrEmpty(entry.FullPath))
+                                      .GroupBy(entry => entry.FullPath, StringComparer.Ordinal))
+         {
+            // The oldest of a path is the one that's kept
+            var ordered = group.OrderBy(entry => entry.DateAdded ?? DateTime.MaxValue).ToList();
+            var entry = ordered[0];
+
+            duplicates.AddRange(ordered.Skip(1));
+
+            bool folder = entry.Type == nameof(MediaContainerType.Folder);
+            bool file = entry.Type is nameof(MediaContainerType.Photo) or nameof(MediaContainerType.Video);
+
+            // Anything else, such as a drive or a server, isn't a scan's to remove
+            if (!folder && !file) continue;
+
+            // What was asked for by hand is removed whatever there is of it
+            bool sure = manual && ((asked == null) || entry.FullPath.StartsWith(asked, StringComparison.Ordinal));
+
+            if (!sure) total++;
+
+            if (exists(entry)) continue;
+
+            (sure ? (folder ? folders : files) : doubted).Add(entry);
+         }
+
+         bool held = (doubted.Count > 0) && ((found == 0) || ((doubted.Count >= Doubted) && (doubted.Count * 2 > total)));
+
+         if (!held)
+         {
+            files.AddRange(doubted.Where(entry => entry.Type != nameof(MediaContainerType.Folder)));
+            folders.AddRange(doubted.Where(entry => entry.Type == nameof(MediaContainerType.Folder)));
+         }
+
+         // A folder is longer than the one it's in, so the longest are the deepest
+         return new Removals(duplicates, files, [.. folders.OrderByDescending(entry => entry.FullPath.Length)], held ? doubted.Count : 0);
+      }
+
+      /// <summary>
+      /// Tells what a scan of a folder is to remove of the index, by asking the disk of each of
+      /// its entries. Nothing is removed when the entries can't be read.
+      /// </summary>
+      /// <param name="path">The folder being scanned.</param>
+      /// <param name="type">The type of the scan, of which the manual one holds nothing back.</param>
+      /// <param name="files">The files the folder was found to have.</param>
+      /// <param name="asked">The folder that was asked for when it's gone and the one above it is scanned in its place.</param>
+      private Removals Missing(string path, string type, List<string> files, string? asked)
+      {
+         try
+         {
+            using var scope = _services.CreateScope();
+            var solrIndexService = scope.ServiceProvider.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();
+
+            // Only what tells where and what they are, as they can be a great many
+            var entries = solrIndexService.Get(Under(path), ["id", "type", "fullPath", "dateAdded"])
+                                          .Where(document => !string.IsNullOrEmpty(document.Id) && !string.IsNullOrEmpty(document.Type) && !string.IsNullOrEmpty(document.FullPath))
+                                          .Select(document => new Entry(document.Id!, document.Type!, document.FullPath!, document.DateAdded))
+                                          .ToList();
+
+            // Nothing is known of what's in a mount that's away, which is not to say it's gone
+            var away = (_services.GetService<IFileSystemService>()?.Mounts ?? [])
+                       .Where(mount => !mount.Attached || !mount.Available)
+                       .Select(mount => mount.Folder)
+                       .ToList();
+
+            var found = new HashSet<string>(files, StringComparer.Ordinal);
+
+            bool Exists(Entry entry)
+            {
+               if (away.Any(folder => entry.FullPath.StartsWith(folder))) return true;
+
+               if (entry.Type == nameof(MediaContainerType.Folder)) return Directory.Exists(entry.FullPath);
+
+               // A file that was just found is there, and the disk is asked of any other
+               return found.Contains(entry.FullPath) || File.Exists(entry.FullPath);
+            }
+
+            var removals = Missing(entries, Exists, files.Count, type == "Manual", (asked == null) ? null : Path.TrimEndingDirectorySeparator(asked) + Path.DirectorySeparatorChar);
+
+            if (removals.Held > 0)
+            {
+               _logger.LogWarning("{} Of {} Media Library Entries Are Gone From: {}, Which Are Kept Until It's Scanned Manually.",
+                                  removals.Held, entries.Count, path);
+            }
+
+            return removals;
+         }
+         catch (Exception e)
+         {
+            _logger.LogWarning("Failed To Enumerate The Media Library Entries Of: {}, Because: {}", path, e.Message);
+            _logger.LogDebug("{}", e.ToString());
+
+            return Removals.None;
+         }
+      }
+
+      /// <summary>
+      /// Removes what a scan is to remove of the index. Each of the gone ones is looked at once
+      /// more as it's removed, so one that's back, in a mount that's away or being moved is kept.
+      /// They're removed one after the other, the files before the folders: the last file of a
+      /// folder that's gone takes the folder with it, and all there was in it, so the ones that
+      /// come after are asked of the index first and left alone when they're no longer in it.
+      /// </summary>
+      /// <param name="removals">What's to be removed.</param>
+      /// <param name="report">Tells the progress by the path of the entry being removed.</param>
+      private async Task RemoveAsync(Removals removals, Func<string, Task> report, CancellationToken cancellationToken)
+      {
+         if ((removals.Duplicates.Count == 0) && (removals.Count == 0)) return;
+
          using var scope = _services.CreateScope();
          var solrIndexService = scope.ServiceProvider.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();
 
-         // Enumerate all the media files from the MediaLibrary database, or the ones of the folder
-         // and of all there is in it when it's a folder alone that's updated
-         SolrQueryResults<Models.MediaContainer> documents;
-
-         try
+         foreach (var entry in removals.Duplicates)
          {
-            documents = (path == null) ? solrIndexService.Get(SolrQuery.All) : solrIndexService.Get(Under(path));
-         }
-         catch (Exception e)
-         {
-            _logger.LogError("Failed To Enumerate The Media Library Entries{}, Because: {}", (path == null) ? "" : " Of: " + path, e.Message);
-
-            // Nothing is updated without them, and the update is over
-            Updating = false;
-
-            return;
-         }
-         var availableFolders = AvailableFolders.Concat(AvailableWatchedFolders).ToList();
-
-         _logger.LogInformation("Calculating Documents Count...");
-
-         int total = documents.Count;
-         int index = -1;
-
-         _logger.LogInformation("Updating {} Media Library Entries...", total);
-
-         try
-         {
-            // Use SemaphoreSlim to control concurrency
-            var semaphore = new SemaphoreSlim(_settings.CurrentValue.ParallelScannerTasks);
-            var tasks = new List<Task>();
-
-            foreach (var document in documents)
-            {
-               cancellationToken.ThrowIfCancellationRequested();
-
-               await semaphore.WaitAsync(cancellationToken);
-
-               var task = Task.Run(async () =>
-               {
-                  try
-                  {
-                     int currentIndex = Interlocked.Increment(ref index);
-
-                     if (string.IsNullOrEmpty(document.FullPath))
-                     {
-                        _logger.LogWarning("Invalid Media Container Detected: Id: {}, FullPath: {}", document.Id, document.FullPath);
-                        return;
-                     }
-
-                     // Inform the client(s) of the current progress
-                     await _notificationService.ShowUpdateProgressAsync(uuid, "Updating Media Library", document.FullPath, currentIndex, total);
-
-                     cancellationToken.ThrowIfCancellationRequested();
-
-                     try
-                     {
-                        if (!string.IsNullOrEmpty(document.Id) && !string.IsNullOrEmpty(document.FullPath))
-                        {
-                           // Find duplicates in Solr
-                           var query = new SolrQueryByField("fullPath", document.FullPath);
-                           var orders = new[]
-                           {
-                              new SortOrder("dateAdded", Order.ASC)
-                           };
-
-                           var results = solrIndexService.Get(query, orders);
-                           if (results.Count > 1)
-                           {
-                              _logger.LogWarning("{} Duplicate Solr Entries Detected: {}: {}", results.Count, "fullPath", document.FullPath);
-
-                              for (int i = 1; i < results.Count; i++)
-                              {
-                                 var result = results[i];
-                                 if (solrIndexService.Delete(result))
-                                 {
-                                    _logger.LogInformation("Duplicate {} Removed: {}", result.Type, result.Id);
-                                 }
-                              }
-                           }
-
-                           // Ensure the path is in a watched and available folder
-                           if (availableFolders.Any(folder => document.FullPath.StartsWith(folder)))
-                           {
-                              cancellationToken.ThrowIfCancellationRequested();
-
-                              _logger.LogDebug("Processing File {} / {}: {}", currentIndex + 1, total, document.FullPath);
-
-                              // Update the current media container
-                              using var mediaContainer = _mediaLibrary.UpdateMediaContainer(id: document.Id, document.Type);
-                           }
-                        }
-                     }
-                     catch (Exception e)
-                     {
-                        _logger.LogWarning("Failed To Update: {}, Because: {}", document.FullPath, e.Message);
-                        _logger.LogDebug("{}", e.ToString());
-                     }
-                  }
-                  finally
-                  {
-                     semaphore.Release();
-                  }
-               }, CancellationToken.None);
-
-               tasks.Add(task);
-            }
-
-            // Wait for all tasks to complete
-            await Task.WhenAll(tasks);
-
             cancellationToken.ThrowIfCancellationRequested();
+
+            _logger.LogWarning("Duplicate Solr Entry Detected: {}: {}", "fullPath", entry.FullPath);
+
+            if (solrIndexService.Delete(entry.Id))
+            {
+               _logger.LogInformation("Duplicate {} Removed: {}", entry.Type, entry.Id);
+            }
          }
-         catch (OperationCanceledException)
+
+         if (removals.Count == 0) return;
+
+         _logger.LogInformation("Removing {} Media Library Entries...", removals.Count);
+
+         foreach (var entry in removals.Files.Concat(removals.Folders))
          {
-            _logger.LogInformation("Update Was Cancelled.");
+            cancellationToken.ThrowIfCancellationRequested();
 
-            // Inform the client(s) of the cancellation
-            await _notificationService.UpdateCancelledAsync(uuid, "Media Library Update Cancelled");
+            // Inform the client(s) of the current progress
+            await report(entry.FullPath);
+
+            try
+            {
+               // One that's gone from the index is not to be looked for by its id, which would make a new one of it
+               if (solrIndexService.Count("id", entry.Id) == 0) continue;
+
+               // It's removed as it's saved, if it's still found to be gone
+               using var mediaContainer = _mediaLibrary.UpdateMediaContainer(id: entry.Id, type: entry.Type);
+            }
+            catch (Exception e)
+            {
+               _logger.LogWarning("Failed To Update: {}, Because: {}", entry.FullPath, e.Message);
+               _logger.LogDebug("{}", e.ToString());
+            }
          }
-         catch (Exception e)
-         {
-            _logger.LogError("Unexpected Error While Updating: {}", e.Message);
-            _logger.LogDebug("{}", e.ToString());
-         }
-
-         _mediaLibrary.ClearCache();
-
-         watch.Stop();
-
-         // Inform the client(s) of the need to refresh
-         await _notificationService.RefreshAsync(path ?? "/");
-
-         Updating = false;
-         var ts = watch.Elapsed;
-         _logger.LogInformation("{} Update {} After {} Days, {} Hours, {} Minutes, {} Seconds.",
-                                (path == null) ? "Startup" : "Folder",
-                                cancellationToken.IsCancellationRequested ? "Cancelled" : "Finished",
-                                ts.Days, ts.Hours, ts.Minutes, ts.Seconds);
       }
 
       public async Task CleanupAsync(string uuid, CancellationToken cancellationToken)

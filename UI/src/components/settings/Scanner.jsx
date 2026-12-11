@@ -38,11 +38,9 @@ export default function Scanner() {
     const readOnly = useSelector((state) => state.settings.current?.Security?.Settings?.ReadOnly);
     const libraryReadOnly = useSelector((state) => state.settings.current?.Security?.Library?.ReadOnly);
     const scanning = useSelector((state) => state.settings.current?.Scanner?.Scanning);
-    const updating = useSelector((state) => state.settings.current?.Scanner?.Updating);
     const cleaning = useSelector((state) => state.settings.current?.Scanner?.Cleaning);
 
     const [startupScan, setStartupScan] = useState(null);
-    const [startupUpdate, setStartupUpdate] = useState(null);
     const [startupCleanup, setStartupCleanup] = useState(null);
     const [forceGenerateMissingThumbnails, setForceGenerateMissingThumbnails] = useState(null);
     const [forceDetectMissingSubtitles, setForceDetectMissingSubtitles] = useState(null);
@@ -54,7 +52,6 @@ export default function Scanner() {
 
     useEffect(() => {
         setStartupScan(settings?.Scanner?.StartupScan);
-        setStartupUpdate(settings?.Scanner?.StartupUpdate);
         setStartupCleanup(settings?.Scanner?.StartupCleanup);
         setForceGenerateMissingThumbnails(settings?.Scanner?.ForceGenerateMissingThumbnails);
         setForceDetectMissingSubtitles(settings?.Scanner?.ForceDetectMissingSubtitles);
@@ -64,7 +61,7 @@ export default function Scanner() {
         setParallelScannerTasks(settings?.Scanner?.ParallelScannerTasks);
     }, [settings]);
 
-    // Poll for the scanning/updating/cleaning status so the "Start Now" buttons
+    // Poll for the scanning/cleaning status so the "Start Now" buttons
     // reflect a task that's already running (e.g. started from another tab, or
     // still going from before this page was loaded) and re-enable once it ends.
     useEffect(() => {
@@ -98,11 +95,6 @@ export default function Scanner() {
             case 'StartupScan':
                 setStartupScan(value);
                 dispatch(writeSettings({ Scanner: { StartupScan: value } }));
-                break;
-
-            case 'StartupUpdate':
-                setStartupUpdate(value);
-                dispatch(writeSettings({ Scanner: { StartupUpdate: value } }));
                 break;
 
             case 'StartupCleanup':
@@ -177,34 +169,7 @@ export default function Scanner() {
                                 <Card.Body>
                                     <Card.Text className="d-flex align-items-center">
                                         <i className="bi bi-question-circle text-info pe-2"></i>
-                                        Find new and modified media in configured folders when the scanner starts. Default: ON. Start Now queues a scan immediately.
-                                    </Card.Text>
-                                </Card.Body>
-                            </Card>
-                        </Row>
-
-                        <Row className="startup-update align-items-center mb-3">
-                            <Card className="px-0">
-                                <Card.Header className="pe-2">
-                                    <Row className="align-items-center">
-                                        <Col><b>Startup Update</b></Col>
-                                        <Col xs="auto">
-                                            <Button className="shadow-none me-2" variant="outline-info" size="sm"
-                                                disabled={starting != null || libraryReadOnly || updating}
-                                                onClick={() => start('update', 'Update')}>
-                                                {updating ? 'Running…' : starting === 'update' ? 'Starting…' : 'Start Now'}
-                                            </Button>
-                                            <ToggleButtonGroup name="startup-update" value={startupUpdate ? 1 : 0} onChange={(value) => onChange('StartupUpdate', value > 0)}>
-                                                <ToggleButton type="radio" size="sm" id="startup-update-off" variant="outline-secondary" name="radio" value={0} disabled={startupScan == null || readOnly}>OFF</ToggleButton>
-                                                <ToggleButton type="radio" size="sm" id="startup-update-on" variant="outline-info" name="radio" value={1} disabled={startupScan == null || readOnly}>ON</ToggleButton>
-                                            </ToggleButtonGroup>
-                                        </Col>
-                                    </Row>
-                                </Card.Header>
-                                <Card.Body>
-                                    <Card.Text className="d-flex align-items-center">
-                                        <i className="bi bi-question-circle text-info pe-2"></i>
-                                        Revisit indexed media and remove entries for deleted files when the scanner starts. Default: ON. Start Now queues an update without deleting original files.
+                                        Find new and modified media in configured folders, and remove entries for deleted files, when the scanner starts. Default: ON. Start Now queues a scan immediately. Automatic scans hold back unusually large removals; Start Now does not.
                                     </Card.Text>
                                 </Card.Body>
                             </Card>
@@ -275,7 +240,7 @@ export default function Scanner() {
                                 <Card.Body>
                                     <Card.Text className="d-flex align-items-center">
                                         <i className="bi bi-question-circle text-info pe-2"></i>
-                                        Check older indexed videos for embedded text subtitles during scan or update. Default: OFF. Already checked videos are skipped; image-based subtitles are unsupported.
+                                        Check older indexed videos for embedded text subtitles during a scan. Default: OFF. Already checked videos are skipped; image-based subtitles are unsupported.
                                     </Card.Text>
                                 </Card.Body>
                             </Card>
@@ -297,7 +262,7 @@ export default function Scanner() {
                                 <Card.Body>
                                     <Card.Text className="d-flex align-items-center">
                                         <i className="bi bi-question-circle text-info pe-2"></i>
-                                        Give older indexed photos and videos a fingerprint during scan or update to find the ones that look alike, and measure how sharp the photos are to tell the blurred ones. Default: OFF. The photos are read for it and the videos go by their thumbnails. Those that have them are skipped; new and changed files are always given them.
+                                        Give older indexed photos and videos a fingerprint during a scan to find the ones that look alike, and measure how sharp the photos are to tell the blurred ones. Default: OFF. The photos are read for it and the videos go by their thumbnails. Those that have them are skipped; new and changed files are always given them.
                                     </Card.Text>
                                 </Card.Body>
                             </Card>
@@ -319,7 +284,7 @@ export default function Scanner() {
                                 <Card.Body>
                                     <Card.Text className="d-flex align-items-center">
                                         <i className="bi bi-question-circle text-info pe-2"></i>
-                                        Read where older indexed photos and videos were taken during scan or update, and name the city, the region and the country to find them by. Default: OFF. Those that have been read for it are skipped; new and changed files are always read.
+                                        Read where older indexed photos and videos were taken during a scan, and name the city, the region and the country to find them by. Default: OFF. Those that have been read for it are skipped; new and changed files are always read.
                                     </Card.Text>
                                 </Card.Body>
                             </Card>
@@ -388,7 +353,7 @@ export default function Scanner() {
                                 <Card.Body>
                                     <Card.Text className="d-flex align-items-center">
                                         <i className="bi bi-question-circle text-info pe-2"></i>
-                                        Files processed concurrently during scanning and updating. Default: 4. More tasks use more CPU, memory and disk bandwidth.
+                                        Files processed concurrently during scanning. Default: 4. More tasks use more CPU, memory and disk bandwidth.
                                     </Card.Text>
                                 </Card.Body>
                             </Card>

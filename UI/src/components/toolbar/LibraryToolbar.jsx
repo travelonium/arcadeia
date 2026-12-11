@@ -44,12 +44,6 @@ const selections = [
     { key: "duplicates", label: "Duplicates", icon: "bi-files", predicate: 'duplicates' },
 ];
 
-// what the scanner does with the folder being shown alone, as its settings do with all of the library
-const scans = [
-    { key: "scan", label: "Scan", icon: "bi-search", title: "Find the new and the changed files of this folder and its subfolders" },
-    { key: "update", label: "Update", icon: "bi-arrow-repeat", title: "Revisit what's indexed of this folder and its subfolders and remove the entries of the files no longer there" },
-];
-
 function Chip({ icon, label, title, active, onClick }) {
     return (
         <button type="button" className={cx("chip", { active })} title={title} aria-pressed={active} onClick={onClick}>
@@ -184,14 +178,14 @@ export default function LibraryToolbar({ library }) {
     }
 
     /**
-     * Queue a scan or an update of the folder being shown, which starts a moment later and tells
-     * how far it is among the activity.
+     * Queue a scan of the folder being shown and of its subfolders, which finds their new and
+     * their changed files and removes what's indexed of the ones no longer there. It starts a
+     * moment later and tells how far it is among the activity.
      */
-    async function scan(action) {
-        const label = scans.find((item) => item.key === action)?.label;
-        if (!folder || !label) return;
+    async function scan() {
+        if (!folder) return;
         try {
-            const response = await fetch(`/api/settings/scanner/${action}?path=${encodeURIComponent(folder)}`, {
+            const response = await fetch(`/api/settings/scanner/scan?path=${encodeURIComponent(folder)}`, {
                 method: "POST",
                 headers: {
                     accept: "application/json",
@@ -201,7 +195,7 @@ export default function LibraryToolbar({ library }) {
                 const error = await response.json().catch(() => ({}));
                 throw new Error(error.message ?? error.detail ?? error.title ?? response.statusText);
             }
-            toast.info(`${label} of "${folder.split("/").filter(Boolean).pop()}" queued.`);
+            toast.info(`Scan of "${folder.split("/").filter(Boolean).pop()}" queued.`);
         } catch (error) {
             toast.error(error.message);
         }
@@ -242,23 +236,7 @@ export default function LibraryToolbar({ library }) {
                 </Dropdown.Menu>
             </Dropdown>
             {
-                folder ?
-                <Dropdown className="scanner-menu d-inline" align="end" onSelect={scan}>
-                    <Dropdown.Toggle id="dropdown-scanner" className="border-0 shadow-none" variant="outline-secondary" title="Scan This Folder">
-                        <i className="icon bi bi-arrow-clockwise"></i>
-                    </Dropdown.Toggle>
-                    <Dropdown.Menu>
-                        <Dropdown.Header>This Folder</Dropdown.Header>
-                    {
-                        scans.map((item) => (
-                            <Dropdown.Item key={item.key} eventKey={item.key} active={false} title={item.title}>
-                                <span className="d-flex align-items-center"><i className={cx("bi pe-3", item.icon)}></i>{item.label}</span>
-                            </Dropdown.Item>
-                        ))
-                    }
-                    </Dropdown.Menu>
-                </Dropdown>
-                : <></>
+                folder ? <Button name="scan-folder" icon="bi-arrow-clockwise" tooltip="Scan This Folder" onClick={scan} /> : <></>
             }
             <Button name="new-folder" icon="bi-folder-plus" tooltip="New Folder" onClick={() => library.current?.createFolder()} />
         </div>

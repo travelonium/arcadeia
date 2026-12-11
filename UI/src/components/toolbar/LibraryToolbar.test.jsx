@@ -126,22 +126,14 @@ describe('the sensitivity of the files that look alike', () => {
 });
 
 describe('the scanning of the folder being shown', () => {
-    const scanner = () => container.querySelector('#dropdown-scanner');
-    const items = () => [...container.querySelectorAll('.scanner-menu .dropdown-item')];
-    const pick = (label) => act(async () => items().find((item) => item.textContent === label).click());
+    const scanner = () => container.querySelector('.button .scan-folder')?.closest('button') ?? null;
+    const scan = () => act(async () => scanner().click());
 
     function again(...parameters) {
         act(() => root.unmount());
         container.remove();
         render(...parameters);
     }
-
-    it('offers to scan and to update a folder', async () => {
-        render('');
-        await act(async () => scanner().click());
-        expect(container.querySelector('.scanner-menu .dropdown-header').textContent).toBe('This Folder');
-        expect(items().map((item) => item.textContent)).toEqual(['Scan', 'Update']);
-    });
 
     it('is of a folder alone, of a library that can be changed', () => {
         render('', { path: '/photos/Albums/' });
@@ -163,8 +155,7 @@ describe('the scanning of the folder being shown', () => {
         const fetch = vi.fn(async () => ({ ok: true, json: async () => ({}) }));
         vi.stubGlobal('fetch', fetch);
         render('', { path: '/photos/Albums%202024%20%5Braw%5D/' });
-        await act(async () => scanner().click());
-        await pick('Scan');
+        await scan();
         expect(fetch).toHaveBeenCalledTimes(1);
         const [url, options] = fetch.mock.calls[0];
         expect(url).toBe('/api/settings/scanner/scan?path=' + encodeURIComponent('/photos/Albums 2024 [raw]/'));
@@ -178,29 +169,17 @@ describe('the scanning of the folder being shown', () => {
         const folder = '/photos/Trip #2 & more? 50% + a=b;c,d@e:f/';
         // as the library links to it, with each of its names escaped
         render('', { path: folder.split('/').map(encodeURIComponent).join('/') });
-        await act(async () => scanner().click());
-        await pick('Scan');
+        await scan();
         expect(fetch.mock.calls[0][0]).toBe('/api/settings/scanner/scan?path=' + encodeURIComponent(folder));
         expect(new URL(fetch.mock.calls[0][0], 'http://localhost').searchParams.get('path')).toBe(folder);
         expect(toast.info).toHaveBeenCalledWith('Scan of "Trip #2 & more? 50% + a=b;c,d@e:f" queued.');
     });
 
-    it('queues an update of the folder', async () => {
-        const fetch = vi.fn(async () => ({ ok: true, json: async () => ({}) }));
-        vi.stubGlobal('fetch', fetch);
-        render('', { path: '/photos/Albums/' });
-        await act(async () => scanner().click());
-        await pick('Update');
-        expect(fetch.mock.calls[0][0]).toBe('/api/settings/scanner/update?path=' + encodeURIComponent('/photos/Albums/'));
-        expect(toast.info).toHaveBeenCalledWith('Update of "Albums" queued.');
-    });
-
     it('tells why a folder was not queued', async () => {
-        vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, statusText: 'Bad Request', json: async () => ({ message: "The folder isn't there or isn't in one of the folders that are scanned." }) })));
-        render('', { path: '/photos/Gone/' });
-        await act(async () => scanner().click());
-        await pick('Scan');
-        expect(toast.error).toHaveBeenCalledWith("The folder isn't there or isn't in one of the folders that are scanned.");
+        vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, statusText: 'Bad Request', json: async () => ({ message: "The folder isn't in one of the folders that are scanned." }) })));
+        render('', { path: '/elsewhere/Gone/' });
+        await scan();
+        expect(toast.error).toHaveBeenCalledWith("The folder isn't in one of the folders that are scanned.");
         expect(toast.info).not.toHaveBeenCalled();
     });
 });

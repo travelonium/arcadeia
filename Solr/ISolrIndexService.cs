@@ -31,10 +31,23 @@ namespace Arcadeia.Solr
       SolrQueryResults<T> Get(string field, string value);
       SolrQueryResults<T> Get(ISolrQuery query);
       SolrQueryResults<T> Get(string query);
+
+      /// <summary>
+      /// The documents of a query with some of their fields alone, which is for the going through
+      /// of a great many of them. They're not whole, and so are never to be added or updated.
+      /// </summary>
+      SolrQueryResults<T> Get(string query, ICollection<string> fields);
+
+      /// <summary>How many documents have a value in a field, without any of them being read.</summary>
+      long Count(string field, string value);
+
       bool Add(T document);
       bool Update(T document);
       bool Update(IEnumerable<T> documents);
       bool Delete(T document);
+
+      /// <summary>Deletes the document of an id, which is all that's to be known of it.</summary>
+      bool Delete(string id);
       bool Clear();
       bool ClearHistory();
 

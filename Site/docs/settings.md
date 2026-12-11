@@ -29,8 +29,7 @@ Open **Settings** from the application navigation and select a tab from the side
 
 | UI control | How to use it | Default / configuration |
 | --- | --- | --- |
-| **Startup Scan** | Turn ON to find new or modified media whenever the scanner starts. **Start Now** queues a scan immediately without changing this switch. | ON; `Scanner.StartupScan` |
-| **Startup Update** | Turn ON to revisit indexed files and remove entries for deleted media when the scanner starts. **Start Now** queues one update. Original media is not deleted. | ON; `Scanner.StartupUpdate` |
+| **Startup Scan** | Turn ON to find new or modified media, and remove the entries of media deleted from disk, whenever the scanner starts. **Start Now** queues a scan immediately without changing this switch. Original media is never deleted by a scan. | ON; `Scanner.StartupScan` |
 | **Startup Cleanup** | Turn ON to remove orphaned thumbnail records at scanner startup. **Start Now** queues one cleanup. It neither rebuilds previews nor deletes original files. | OFF; `Scanner.StartupCleanup` |
 | **Force Generate Missing Thumbnails** | Enable backfilling of empty thumbnail slots when files are processed. Existing previews are kept even if dimensions have changed. | OFF; `Scanner.ForceGenerateMissingThumbnails` |
 | **Force Detect Missing Subtitles** | Check older indexed videos that have not had embedded subtitle detection. Already checked videos are skipped. | OFF; `Scanner.ForceDetectMissingSubtitles` |
@@ -160,8 +159,7 @@ The scanner indexes photos and videos, extracts their metadata and generates thu
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
-| `StartupScan` | `true` | Find new or modified media at startup. |
-| `StartupUpdate` | `true` | Revisit indexed media and remove entries for files that have been deleted. |
+| `StartupScan` | `true` | Find new or modified media at startup and remove entries for files that have been deleted. |
 | `StartupCleanup` | `false` | Remove orphaned thumbnail records whose media IDs are absent from Solr at scanner startup. |
 | `ForceGenerateMissingThumbnails` | `false` | Regenerate missing thumbnails when media is accessed or scanned. |
 | `ForceDetectMissingSubtitles` | `false` | Check previously indexed videos for embedded subtitle streams that have not been detected. |
@@ -175,20 +173,32 @@ The scanner indexes photos and videos, extracts their metadata and generates thu
 
 `Folders` and `WatchedFolders` contain application-visible paths, not host paths. Unavailable directories are skipped with a warning. Watchers include subdirectories; file events can be unreliable on network shares, so periodic scans remain useful. The default ignored patterns exclude hidden paths containing a `/.` component and paths beginning with a dot. Use JSON escaping for backslashes in regular expressions.
 
-The settings screen's scan action queues indexing; update revisits existing index entries; cleanup removes orphaned thumbnail rows. Cleanup does not delete original media or rebuild previews. Library read-only mode rejects these manual actions; it is not a general switch that disables every background service.
+The settings screen's scan action queues indexing; cleanup removes orphaned thumbnail rows. Cleanup does not delete original media or rebuild previews. Library read-only mode rejects these manual actions; it is not a general switch that disables every background service.
 
 Start with a small media sample to check thumbnail generation and playback before scanning a large archive.
 
+### What a scan removes
+
+Every scan, whether at startup, periodic or manual, does two things to the folder it covers: it indexes the new and changed files, then removes the index entries of files and folders that are no longer on disk, together with duplicate entries for the same path. The original media is never touched, but an entry that is removed takes what only the index holds with it: favorites, view counts, descriptions, transcripts and thumbnails.
+
+To keep a share that is mounted but fails to list its files from looking like a mass deletion, startup and periodic scans hold removals back, and log a warning, in two cases:
+
+- the folder has no files at all on disk while the index still has entries for it;
+- 100 or more entries are gone and they are more than half of what is indexed of the folder.
+
+A manual scan holds nothing back. If the files really were deleted, run **Start Now** or scan the folder from the library toolbar to remove their entries. Entries under a network mount that is not attached are always kept, as are the entries of a scan that was cancelled or could not read the whole folder.
+
+The two cases are judged over the whole folder being scanned. A share that lists nothing but sits beside others under one scanned folder is only held when its entries are more than half of that folder's, so give each share its own entry in `Scanner.Folders` if you rely on this.
+
+Entries are removed one at a time, at roughly the speed files are scanned. A removal that fails, for instance because the search index is unreachable, leaves its entry in place and is tried again by the next scan.
+
+There used to be a separate **Startup Update** job and `Scanner.StartupUpdate` setting for removing deleted files. Scans now do it, so the setting is ignored if it is still in a configuration file. With **Startup Scan** OFF nothing is removed at startup; the next periodic or manual scan does it.
+
 ### Scanning one folder
 
-A single folder can be scanned without scanning the whole library. Open the folder in the library and use the scan menu at the right of the toolbar, beside **New Folder**:
+A single folder can be scanned without scanning the whole library. Open the folder in the library and use **Scan This Folder** at the right of the toolbar, beside **New Folder**. It does what a full scan does, limited to the folder and its subfolders, and as a manual scan it holds no removals back.
 
-- **Scan** finds the new and changed files of the folder and its subfolders. It does not remove the entries of files that are no longer there.
-- **Update** revisits what is already indexed of the folder and its subfolders and removes the entries of files that are gone. It also works for a folder that has itself been deleted.
-
-They are the same two jobs as **Startup Scan** and **Startup Update**, limited to the folder, and are queued separately: run both to make the folder as indexed match what is on disk.
-
-Either is queued and starts a few seconds later; its progress shows in the activity panel like that of a full scan or update. The **Force …** switches above apply to a folder scan and update as they do to full ones, which makes one folder a quick place to try them. The menu is not offered at the top of the library, where the settings screen's **Start Now** buttons cover everything, nor in search results or a read-only library. The folder has to be inside one of `Scanner.Folders` or `Scanner.WatchedFolders`.
+The scan is queued and starts a few seconds later; its progress shows in the activity panel like that of a full scan. The **Force …** switches above apply to a folder scan as they do to a full one, which makes one folder a quick place to try them. If the folder itself has been deleted from disk, the nearest folder above it that still exists is scanned instead, which removes its entries; anything else gone from that folder is held back as in an automatic scan. The button is not offered at the top of the library, where the settings screen's **Start Now** covers everything, nor in search results or a read-only library. The folder has to be inside one of `Scanner.Folders` or `Scanner.WatchedFolders`.
 
 ## Network storage
 
@@ -284,7 +294,7 @@ The names come from a list of places kept on the server, the cities, towns and v
 
 The Docker image includes these files. A native installation needs its own copy: unzip `cities500.zip` and put the three files in one directory. Without them the coordinates are still indexed and shown, with no names.
 
-New and changed files are read when they are scanned. `Scanner.ForceReadMissingLocations` reads the photos and videos indexed before, once each, the way a scan reads a new file, so the first pass over a large library of photos takes a while; leave it ON for one scan or update, then switch it OFF. While it is ON, a scan also names the files that were located before the places were installed.
+New and changed files are read when they are scanned. `Scanner.ForceReadMissingLocations` reads the photos and videos indexed before, once each, the way a scan reads a new file, so the first pass over a large library of photos takes a while; leave it ON for one scan, then switch it OFF. While it is ON, a scan also names the files that were located before the places were installed.
 
 ## Thumbnails
 
@@ -417,6 +427,6 @@ The settings response also includes computed values. They are status information
 - `System.FFmpeg.HardwareAcceleration` and `System.FFmpeg.Codecs`: capabilities discovered from FFmpeg. These are cached; restart after replacing FFmpeg to refresh them.
 - `System.Transcription.Models`: model filenames currently present in the configured model directory, refreshed when settings are requested.
 - `Mounts[].Available` and `Mounts[].Error`: mount status.
-- `Scanner.Scanning`, `Scanner.Updating` and `Scanner.Cleaning`: current job status.
+- `Scanner.Scanning` and `Scanner.Cleaning`: current job status.
 
 The top-level `System` object is rejected by the settings POST whitelist. Submit configuration values rather than copying the entire GET response back unchanged.

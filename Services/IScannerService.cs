@@ -22,41 +22,31 @@ namespace Arcadeia.Services
 {
    public interface IScannerService: IHostedService
    {
-      bool Updating { get; }
-
       bool Scanning { get; }
 
       bool Cleaning { get; }
 
       public Task RestartAsync(CancellationToken cancellationToken);
 
-      public Task ScanAsync(string uuid, string path, string type, CancellationToken cancellationToken);
-
-      /// <param name="path">The folder to update the entries of alone, or nothing for all of the library.</param>
-      public Task UpdateAsync(string uuid, CancellationToken cancellationToken, string? path = null);
+      /// <param name="asked">The folder that was asked for when it's gone and the one above it is scanned in its place, which is the only one a manual scan then holds nothing back of.</param>
+      public Task ScanAsync(string uuid, string path, string type, CancellationToken cancellationToken, string? asked = null);
 
       public Task CleanupAsync(string uuid, CancellationToken cancellationToken);
 
-      /// <summary>Queues an immediate scan of every available folder, the same as StartupScan.</summary>
+      /// <summary>
+      /// Queues an immediate scan of every available folder, the same as StartupScan. It finds
+      /// their new and their changed files and removes the entries of the ones no longer there.
+      /// </summary>
       public void QueueScan();
 
       /// <summary>
-      /// Queues an immediate scan of one folder and all there is in it, which finds its new and
-      /// its changed files. The entries of the ones no longer there are left to an update of it.
+      /// Queues an immediate scan of one folder and all there is in it. A folder that's gone is
+      /// scanned by the nearest one above it that's there, which removes its entries and holds
+      /// back the rest of what's gone as an automatic scan does.
       /// </summary>
-      /// <param name="path">The full path of the folder, which is to be there and in one of the folders that are scanned.</param>
+      /// <param name="path">The full path of the folder, which is to be in one of the folders that are scanned.</param>
       /// <returns>Whether it was queued, which it isn't of a folder that isn't one to scan.</returns>
       public bool QueueScan(string path);
-
-      /// <summary>Queues an immediate library update, the same as StartupUpdate.</summary>
-      public void QueueUpdate();
-
-      /// <summary>
-      /// Queues an immediate update of the entries of one folder and of all there is in it.
-      /// </summary>
-      /// <param name="path">The full path of the folder, which is to be in one of the folders that are scanned, whether it's still there or not.</param>
-      /// <returns>Whether it was queued, which it isn't of a folder that isn't one to update.</returns>
-      public bool QueueUpdate(string path);
 
       /// <summary>Queues an immediate thumbnails database cleanup, the same as StartupCleanup.</summary>
       public void QueueCleanup();
