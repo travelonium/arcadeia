@@ -23,7 +23,6 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
-    <meta name="theme-color" content="#000000">
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
@@ -36,8 +35,12 @@
     <link rel="icon" href="/favicon.ico" sizes="48x48">
     <link rel="icon" href="/favicon.svg" sizes="any" type="image/svg+xml">
     <link rel="manifest" href="/manifest.webmanifest">
-    <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
-    <meta name="theme-color" content="#2d2d2d" media="(prefers-color-scheme: dark)">
+    <!--
+      the color of the page in each theme, which a browser that tints its own bars by it takes
+      the first of that applies
+    -->
+    <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#0d0f14" media="(prefers-color-scheme: dark)">
     <title>ARCADEIA</title>
   </head>
   <body class="d-flex flex-column align-content-stretch h-100">
