@@ -32,7 +32,9 @@ namespace Arcadeia
       // This makes parallel scanning possible as otherwise concurrency issues with updating the
       // Solr index leads to duplicate entries. The cache should be cleared once the scanning is over.
       private readonly Dictionary<string, string> _cache = [];
-      private readonly PathLocks _locks = new();
+      private readonly PathLocks _locks;
+      private readonly Func<LibraryFolders> _folders;
+      private readonly bool _default;
 
       #region Constructors
 
@@ -43,10 +45,16 @@ namespace Arcadeia
                           IServiceProvider services,
                           IOptionsMonitor<Settings> settings,
                           IThumbnailsDatabase thumbnailsDatabase,
-                          string? id = null, string? path = null,
-                          IProgress<float>? progress = null
-      ) : base(logger, services, settings, thumbnailsDatabase, null, id, path, progress)
+                          Solr.ISolrIndexService<Models.MediaContainer> index,
+                          PathLocks locks,
+                          Func<LibraryFolders> folders,
+                          bool isDefault = true
+      ) : base(index, logger, services, settings, thumbnailsDatabase, null, null, null, null)
       {
+         _locks = locks;
+         _folders = folders;
+         _default = isDefault;
+
          if (Created)
          {
             DateCreated = DateTime.UtcNow;
@@ -58,6 +66,38 @@ namespace Arcadeia
       #endregion // Constructors
 
       #region Public Methods
+
+      Solr.ISolrIndexService<Models.MediaContainer> IMediaLibrary.Index => Index;
+
+      public string Core => Index.Core;
+
+      public LibraryFolders Folders => _folders();
+
+      public bool Contains(string? path) => Folders.Contains(path);
+
+      public bool IsWritable(string? path, bool privileged)
+      {
+         var folders = Folders;
+
+         return folders.Contains(path) && (privileged || folders.IsHome(path));
+      }
+
+      public Models.MediaContainer? Find(string? id)
+      {
+         if (string.IsNullOrEmpty(id)) return null;
+
+         var document = Index.Get("id", id).FirstOrDefault();
+
+         if (document is null) return null;
+
+         // What the index of a user holds is theirs, but for what's left in it of a folder that's
+         // no longer assigned to them. The default library is as it ever was.
+         if (!_default && !Contains(document.FullPath)) return null;
+
+         return document;
+      }
+
+      public string Key(string id) => TranscriptionKey.Of(Core, id);
 
       public string? GenerateUniqueId(string? path, out bool reused)
       {
@@ -86,7 +126,7 @@ namespace Arcadeia
 
       public void ClearCache()
       {
-         _cache.Clear();
+         lock (_lock) _cache.Clear();
 
          Logger.LogInformation("Media Library Cache Cleared!");
       }

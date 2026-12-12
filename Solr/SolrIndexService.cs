@@ -30,7 +30,8 @@ namespace Arcadeia.Solr
    public class SolrIndexService<T, TSolrOperations>(ISolrOperations<T> solr,
                                                      IHttpClientFactory factory,
                                                      IOptionsMonitor<Settings> settings,
-                                                     ILogger<SolrIndexService<T, TSolrOperations>> logger) : ISolrIndexService<T>
+                                                     ILogger<SolrIndexService<T, TSolrOperations>> logger,
+                                                     SolrCore core) : ISolrIndexService<T>
                                                      where TSolrOperations : ISolrOperations<T>
                                                      where T : Models.MediaContainer
    {
@@ -253,6 +254,17 @@ namespace Arcadeia.Solr
             "checksum", new Dictionary<string, object>
             {
                { "name", "checksum" },
+               { "type", "string" },
+               { "multiValued", false },
+               { "indexed", true },
+               { "stored", true },
+            }
+         },
+         {
+            "thumbnailsId", new Dictionary<string, object>
+            {
+               // What the thumbnails of a file are stored by when it isn't its id, see MediaFile.
+               { "name", "thumbnailsId" },
                { "type", "string" },
                { "multiValued", false },
                { "indexed", true },
@@ -553,42 +565,10 @@ namespace Arcadeia.Solr
       /// <summary>
       /// Returns the Solr server URL.
       /// </summary>
-      public string URL
-      {
-         get
-         {
-            var server = "http://solr:8983";
-            var url = Settings.CurrentValue.Solr.URL;
+      public string URL => core.Url;
 
-            if (!string.IsNullOrEmpty(url))
-            {
-               string? runningInContainer = Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER");
-
-               // Check if it starts with "http://" or "https://"
-               if (url.StartsWith("http://") || url.StartsWith("https://")) return url;
-
-               // Check if the DOTNET_RUNNING_IN_CONTAINER environment variable is set and is true
-               if (string.IsNullOrEmpty(runningInContainer) || !runningInContainer.Equals("true", StringComparison.OrdinalIgnoreCase))
-               {
-                  server = "http://localhost";
-               }
-
-               // Check if it starts with "/solr/"
-               if (url.StartsWith("/solr/")) return $"{server}" + url;
-
-               // Check if it starts with "solr/"
-               if (url.StartsWith("solr/")) return $"{server}/" + url;
-
-               // Check if it starts with "/"
-               if (url.StartsWith('/')) return $"{server}/solr" + url;
-
-               // Must be the core name
-               return $"{server}/solr/" + url;
-            }
-
-            throw new ArgumentException("The Solr URL is either null or empty.");
-         }
-      }
+      /// <summary>The name of the core this is the index of.</summary>
+      public string Core => core.Name;
 
       public SolrQueryResults<T> Get(string field, string value)
       {
@@ -688,6 +668,26 @@ namespace Arcadeia.Solr
          catch (SolrNetException e)
          {
             Logger.LogError("Failed To Delete: {}, Because: {}", id, e.Message);
+
+            return false;
+         }
+      }
+
+      public bool DeleteUnder(string folder)
+      {
+         try
+         {
+            var path = Path.TrimEndingDirectorySeparator(folder) + Path.DirectorySeparatorChar;
+
+            // The folder itself, and all there is in it by the start of its path
+            Solr.Delete(new SolrQueryByField("fullPath", path) || new SolrQuery("{!prefix f=fullPath}" + path));
+            Solr.Commit();
+
+            return true;
+         }
+         catch (SolrNetException e)
+         {
+            Logger.LogError("Failed To Delete What's Under: {}, Because: {}", folder, e.Message);
 
             return false;
          }

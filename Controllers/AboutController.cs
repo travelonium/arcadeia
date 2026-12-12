@@ -94,6 +94,7 @@ namespace Arcadeia.Controllers
       [HttpPost]
       [Route("updates/{name}")]
       [Produces("application/json")]
+      [Microsoft.AspNetCore.Authorization.Authorize(Policy = Security.Access.Admin)]
       public IActionResult Update(string name)
       {
          if (settings.CurrentValue.Security.Settings.ReadOnly)
@@ -151,7 +152,7 @@ namespace Arcadeia.Controllers
          try
          {
             // asked for in here as it throws with the Solr settings in disorder, which is no reason to fail
-            var solr = HttpContext.RequestServices.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();
+            var solr = HttpContext.RequestServices.GetRequiredService<IMediaLibraryProvider>().Default.Index;
 
             return await solr.Version();
          }

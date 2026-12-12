@@ -88,16 +88,16 @@ namespace Arcadeia.Tests
                     return true;
                 });
 
-            var scopedServices = new Mock<IServiceProvider>();
-            scopedServices.Setup(m => m.GetService(typeof(ISolrIndexService<Models.MediaContainer>))).Returns(solr.Object);
-            var scope = new Mock<IServiceScope>();
-            scope.Setup(m => m.ServiceProvider).Returns(scopedServices.Object);
-            var scopeFactory = new Mock<IServiceScopeFactory>();
-            scopeFactory.Setup(m => m.CreateScope()).Returns(scope.Object);
+            // The containers are stored in the index of their library
+            _mediaLibrary.Setup(m => m.Index).Returns(solr.Object);
 
-            _services.Setup(m => m.GetService(typeof(IServiceScopeFactory))).Returns(scopeFactory.Object);
             _services.Setup(m => m.GetService(typeof(IFileSystemService))).Returns(Mock.Of<IFileSystemService>(m => m.Mounts == new List<FileSystemMount>()));
 
+            // The library is of the one folder, all of which may be changed
+            var folders = new LibraryFolders(null, null, null, [_root.TrimEnd('/')], []);
+            _mediaLibrary.Setup(m => m.Folders).Returns(folders);
+            _mediaLibrary.Setup(m => m.Contains(It.IsAny<string?>())).Returns((string? path) => folders.Contains(path));
+            _mediaLibrary.Setup(m => m.IsWritable(It.IsAny<string?>(), It.IsAny<bool>())).Returns((string? path, bool _) => folders.Contains(path));
             _mediaLibrary.Setup(m => m.Id).Returns("library");
             _mediaLibrary.Setup(m => m.Type).Returns("Library");
             _mediaLibrary.Setup(m => m.LockPaths(It.IsAny<string[]>())).Returns((string[] paths) => _locks.Lock(paths));
@@ -109,6 +109,7 @@ namespace Arcadeia.Tests
             {
                 Library = new SecurityLibrarySettings { ReadOnly = false },
                 Settings = new SecuritySettingsSettings { ReadOnly = false },
+                Authentication = new SecurityAuthenticationSettings { Enabled = false },
             };
             _settings.Setup(m => m.CurrentValue).Returns(settings);
 
@@ -142,6 +143,7 @@ namespace Arcadeia.Tests
             Id = doc.Id, Name = doc.Name, Type = doc.Type, Parent = doc.Parent, ParentType = doc.ParentType,
             Parents = doc.Parents?.ToArray(), Path = doc.Path, FullPath = doc.FullPath, Flags = doc.Flags?.ToArray(),
             Size = doc.Size, DateCreated = doc.DateCreated, DateModified = doc.DateModified, Checksum = doc.Checksum,
+            ThumbnailsId = doc.ThumbnailsId,
         };
 
         private Models.MediaContainer IndexFolders(string path)
@@ -201,7 +203,7 @@ namespace Arcadeia.Tests
 
         private LibraryController CreateController() =>
             new(_services.Object, _mediaLibrary.Object, _settings.Object, Mock.Of<IThumbnailsDatabase>(),
-                new NotificationService(Mock.Of<IHubContext<SignalRHub>>()), NullLogger<MediaContainer>.Instance);
+                new NotificationService(Mock.Of<IHubContext<SignalRHub>>(), Options.Create(_settings.Object.CurrentValue)), NullLogger<MediaContainer>.Instance);
 
         private IActionResult Rename(string id, string name)
         {
@@ -778,6 +780,140 @@ namespace Arcadeia.Tests
 
             Assert.False(clip.GenerateSharpness(force: true));
             Assert.Null(clip.Sharpness);
+        }
+
+        // The rows of a thumbnails database, which are created, shared and deleted as it's asked.
+        private static (IThumbnailsDatabase Database, HashSet<string> Rows) Rows(params string[] ids)
+        {
+            var rows = new HashSet<string>(ids);
+            var database = new Mock<IThumbnailsDatabase>();
+
+            database.Setup(m => m.Exists(It.IsAny<string>())).Returns((string id) => rows.Contains(id));
+            database.Setup(m => m.Create(It.IsAny<string>())).Callback((string id) => rows.Add(id));
+            database.Setup(m => m.Share(It.IsAny<string>(), It.IsAny<string>())).Returns((string from, string to) => rows.Contains(from) && (rows.Add(to) || true));
+            database.Setup(m => m.DeleteThumbnails(It.IsAny<string>())).Returns((string id) => rows.Remove(id) ? 1 : 0);
+            database.Setup(m => m.GetNullColumns(It.IsAny<string>())).Returns([]);
+
+            return (database.Object, rows);
+        }
+
+        // The libraries there are, of which this is the one, and whether that's all of them.
+        private void Libraries(bool complete = true)
+        {
+            Mock.Get(_mediaLibrary.Object.Index).Setup(m => m.Count("thumbnailsId", It.IsAny<string>()))
+                .Returns((string _, string key) => _index.Values.Count(doc => doc.ThumbnailsId == key));
+
+            _services.Setup(m => m.GetService(typeof(IMediaLibraryProvider)))
+                .Returns(Mock.Of<IMediaLibraryProvider>(m => m.All == new List<IMediaLibrary> { _mediaLibrary.Object } && m.Complete == complete));
+        }
+
+        [Fact]
+        public void Thumbnails_StoredByTheId_AreMovedToWhatTheFileHolds_OnceTheIndexIsTold()
+        {
+            _index["clip"].Checksum = "abc";
+            var (database, rows) = Rows("clip");
+            Libraries();
+
+            using (var clip = Load<VideoFile>(id: "clip", thumbnails: database))
+            {
+                Assert.Equal("abc-0", clip.ThumbnailsId);
+
+                // Both are there until the index has been told of where they are now
+                Assert.Contains("clip", rows);
+                Assert.Contains("abc-0", rows);
+
+                Assert.True(clip.Save());
+            }
+
+            Assert.Equal("abc-0", _index["clip"].ThumbnailsId);
+            Assert.Equal(["abc-0"], rows);
+        }
+
+        [Fact]
+        public void Thumbnails_StoredByTheId_AreKept_WhenTheIndexCouldNotBeTold()
+        {
+            _index["clip"].Checksum = "abc";
+            var (database, rows) = Rows("clip");
+            Libraries();
+            _failUpdates = true;
+
+            using (var clip = Load<VideoFile>(id: "clip", thumbnails: database))
+            {
+                Assert.False(clip.Save());
+            }
+
+            Assert.Null(_index["clip"].ThumbnailsId);
+            Assert.Contains("clip", rows);
+        }
+
+        [Fact]
+        public void Thumbnails_StoredByTheId_AreKept_WhenTheFileIsSavedAsItWasStored()
+        {
+            _index["clip"].Checksum = "abc";
+            var (database, rows) = Rows("clip");
+            Libraries();
+
+            using (var clip = Load<VideoFile>(id: "clip", thumbnails: database))
+            {
+                // As a client that has the file as it was stored changes it, e.g. to flag it
+                var modified = Clone(_index["clip"]);
+                modified.Flags = ["Favorite"];
+                clip.Model = modified;
+
+                Assert.True(clip.Save());
+            }
+
+            // The index still has them by the id, which is where they are
+            Assert.Null(_index["clip"].ThumbnailsId);
+            Assert.Contains("clip", rows);
+        }
+
+        [Fact]
+        public void Thumbnails_OfAFileAnotherHasToo_AreKept_UntilTheLastOfThemIsDeleted()
+        {
+            foreach (var id in new[] { "clip", "other" })
+            {
+                _index[id].Checksum = "abc";
+                _index[id].ThumbnailsId = "abc-0";
+            }
+
+            var (database, rows) = Rows("abc-0");
+            Libraries();
+
+            using (var clip = Load<VideoFile>(id: "clip", thumbnails: database))
+            {
+                clip.Delete(permanent: true);
+                clip.Save();
+            }
+
+            Assert.False(_index.ContainsKey("clip"));
+            Assert.Contains("abc-0", rows);
+
+            using (var other = Load<VideoFile>(id: "other", thumbnails: database))
+            {
+                other.Delete(permanent: true);
+                other.Save();
+            }
+
+            Assert.Empty(rows);
+        }
+
+        [Fact]
+        public void Thumbnails_SharedByWhatAFileHolds_AreKept_WhenNotEveryLibraryCanBeAsked()
+        {
+            _index["clip"].Checksum = "abc";
+            _index["clip"].ThumbnailsId = "abc-0";
+
+            var (database, rows) = Rows("abc-0");
+            Libraries(complete: false);
+
+            using (var clip = Load<VideoFile>(id: "clip", thumbnails: database))
+            {
+                clip.Delete(permanent: true);
+                clip.Save();
+            }
+
+            Assert.Contains("abc-0", rows);
         }
     }
 }

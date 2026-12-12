@@ -1275,7 +1275,7 @@ namespace Arcadeia
             return TranscriptOutcome.Failed;
          }
 
-         return Transcribe(FullPath, Settings.CurrentValue, Services, Logger, out transcript, out language, out segments, ProgressOf(Services, Id));
+         return Transcribe(FullPath, Settings.CurrentValue, Services, Logger, out transcript, out language, out segments, ProgressOf(Services, string.IsNullOrEmpty(Id) ? null : MediaLibrary.Key(Id)));
       }
 
       /// <summary>

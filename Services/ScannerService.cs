@@ -28,7 +28,7 @@ using SolrNet;
 namespace Arcadeia.Services
 {
    public class ScannerService(IServiceProvider services,
-                               IMediaLibrary mediaLibrary,
+                               IMediaLibraryProvider libraries,
                                ILogger<ScannerService> logger,
                                IBackgroundTaskQueue taskQueue,
                                NotificationService notificationService,
@@ -40,7 +40,7 @@ namespace Arcadeia.Services
       private readonly SemaphoreSlim _semaphore = new(1, 1);
       private readonly IServiceProvider _services = services;
       private readonly ILogger<ScannerService> _logger = logger;
-      private readonly IMediaLibrary _mediaLibrary = mediaLibrary;
+      private readonly IMediaLibraryProvider _libraries = libraries;
       private readonly IBackgroundTaskQueue _taskQueue = taskQueue;
       private CancellationTokenSource _cancellationTokenSource = new();
       private readonly Dictionary<string, FileSystemWatcher> _watchers = [];
@@ -61,14 +61,26 @@ namespace Arcadeia.Services
       } = false;
 
       /// <summary>
-      /// The lists of folders to be scanned for changes that are mounted or exist.
+      /// The folders of a library to be scanned for changes that are mounted or exist.
       /// </summary>
-      public List<string> AvailableFolders => _settings.CurrentValue.Folders.Where(Directory.Exists).ToList();
+      private static List<string> AvailableFolders(IMediaLibrary library) => [.. library.Folders.Scanned.Where(Directory.Exists)];
 
       /// <summary>
-      /// The lists of folders to be watched for changes that are mounted or exist.
+      /// The folders of a library to be watched for changes that are mounted or exist.
       /// </summary>
-      public List<string> AvailableWatchedFolders => _settings.CurrentValue.WatchedFolders.Where(Directory.Exists).ToList();
+      private static List<string> AvailableWatchedFolders(IMediaLibrary library) => [.. library.Folders.Watched.Where(Directory.Exists)];
+
+      /// <summary>All the folders of a library that are mounted or exist.</summary>
+      private static List<string> AvailableRoots(IMediaLibrary library) => [.. AvailableFolders(library).Concat(AvailableWatchedFolders(library)).Distinct(StringComparer.Ordinal)];
+
+      /// <summary>
+      /// What a job of a library is queued by, so that the same folder of two libraries is
+      /// scanned for each of them.
+      /// </summary>
+      private static string Key(IMediaLibrary library, string name) => $"{library.Core}|{name}";
+
+      /// <summary>Whether a library is still there, which it isn't once its user is deleted.</summary>
+      private bool Open(IMediaLibrary library) => ReferenceEquals(_libraries.For(library.Core), library);
 
       public List<FileSystemMount> Mounts => throw new NotImplementedException();
 
@@ -78,8 +90,104 @@ namespace Arcadeia.Services
 
          _logger.LogInformation("Starting Scanner Service...");
 
-         foreach (string folder in _settings.CurrentValue.WatchedFolders)
+         StartWatching();
+
+         InsertRoots();
+
+         // Start the startup scanning task if necessary.
+         if (_settings.CurrentValue.StartupScan)
          {
+            _logger.LogInformation("Starting Startup Scanning...");
+
+            foreach (var library in _libraries.All)
+            {
+               foreach (var folder in AvailableRoots(library))
+               {
+                  // Queue the folder startup folder scan.
+                  _taskQueue.Queue(Key(library, folder), cancellationToken =>
+                  {
+                     string uuid = System.Guid.NewGuid().ToString();
+                     return Task.Run(() => ScanAsync(uuid, library, folder, "Startup", _cancellationTokenSource.Token), _cancellationTokenSource.Token);
+                  });
+               }
+            }
+         }
+
+         // Schedule the periodic scanning task if necessary.
+         if (_settings.CurrentValue.PeriodicScanIntervalMilliseconds > 0)
+         {
+            _logger.LogInformation("Configuring Periodic Scanning...");
+
+            _periodicScanTimer = new Timer(state =>
+            {
+               foreach (var library in _libraries.All)
+               {
+                  foreach (var folder in AvailableFolders(library))
+                  {
+                     // Queue the folder periodic scan.
+                     _taskQueue.Queue(Key(library, folder), cancellationToken =>
+                     {
+                        string uuid = System.Guid.NewGuid().ToString();
+
+                        return Task.Run(() => ScanAsync(uuid, library, folder, "Periodic", _cancellationTokenSource.Token), _cancellationTokenSource.Token);
+                     });
+                  }
+               }
+            }, null, _settings.CurrentValue.PeriodicScanIntervalMilliseconds, _settings.CurrentValue.PeriodicScanIntervalMilliseconds);
+         }
+
+         // Start the startup cleanup task if necessary.
+         if (_settings.CurrentValue.StartupCleanup)
+         {
+            // Queue the startup cleanup task.
+            _taskQueue.Queue("Startup Cleanup", cancellationToken =>
+            {
+               string uuid = System.Guid.NewGuid().ToString();
+
+               return Task.Run(() => CleanupAsync(uuid, _cancellationTokenSource.Token), _cancellationTokenSource.Token);
+            });
+
+            _logger.LogInformation("Startup Cleanup Queued.");
+         }
+
+         // Start the background task processor.
+         _backgroundTaskProcessor = Task.Run(async () => await BackgroundTaskProcessorAsync(_cancellationTokenSource.Token), _cancellationTokenSource.Token);
+
+         _logger.LogInformation("Scanner Service Started.");
+
+         return Task.CompletedTask;
+      }
+
+      public async Task StopAsync(CancellationToken cancellationToken)
+      {
+         _logger.LogInformation("Stopping Scanner Service...");
+
+         _cancellationTokenSource.Cancel();
+
+         if (_backgroundTaskProcessor == null)
+         {
+            throw new Exception("Background Task Processor Not Initialized.");
+         }
+
+         await _backgroundTaskProcessor.WaitAsync(cancellationToken);
+
+         StopWatching();
+         _taskQueue.Clear();
+         _periodicScanTimer?.Dispose();
+
+         _logger.LogInformation("Scanner Service Stopped.");
+      }
+
+      /// <summary>
+      /// Watches the folders that are watched of all the libraries, each of them once however
+      /// many libraries it's in.
+      /// </summary>
+      private void StartWatching()
+      {
+         foreach (string folder in _libraries.All.SelectMany(library => library.Folders.Watched).Distinct(StringComparer.Ordinal))
+         {
+            if (_watchers.ContainsKey(folder)) continue;
+
             if (!Directory.Exists(folder))
             {
                _logger.LogWarning("Watched Folder Unavailable: {}", folder);
@@ -124,98 +232,65 @@ namespace Arcadeia.Services
                _logger.LogWarning("Failed To Watch: {}, Because: {}", folder, e.Message);
             }
          }
+      }
 
-         // Add the folders being watched or scanned to the MediaLibrary.
-         foreach (var folder in AvailableFolders.Concat(AvailableWatchedFolders).ToList())
+      private void StopWatching()
+      {
+         foreach (var watcher in _watchers.Values)
          {
             try
             {
-               // Add the folder itself to the MediaLibrary if it hasn't been added yet.
-               using MediaFolder _ = _mediaLibrary.InsertMediaFolder(folder);
+               watcher.Dispose();
             }
-            catch (Exception e)
+            catch (Exception)
             {
-               _logger.LogWarning("Failed To Insert Folder: {}, Because: {}", folder, e.Message);
-               _logger.LogDebug("{}", e.ToString());
             }
          }
-
-         // Start the startup scanning task if necessary.
-         if (_settings.CurrentValue.StartupScan)
-         {
-            _logger.LogInformation("Starting Startup Scanning...");
-
-            foreach (var folder in AvailableFolders.Concat(AvailableWatchedFolders).ToList())
-            {
-               // Queue the folder startup folder scan.
-               _taskQueue.Queue(folder, cancellationToken =>
-               {
-                  string uuid = System.Guid.NewGuid().ToString();
-                  return Task.Run(() => ScanAsync(uuid, folder, "Startup", _cancellationTokenSource.Token), _cancellationTokenSource.Token);
-               });
-            }
-         }
-
-         // Schedule the periodic scanning task if necessary.
-         if (_settings.CurrentValue.PeriodicScanIntervalMilliseconds > 0)
-         {
-            _logger.LogInformation("Configuring Periodic Scanning...");
-
-            _periodicScanTimer = new Timer(state =>
-            {
-               foreach (var folder in AvailableFolders)
-               {
-                  // Queue the folder periodic scan.
-                  _taskQueue.Queue(folder, cancellationToken =>
-                  {
-                     string uuid = System.Guid.NewGuid().ToString();
-
-                     return Task.Run(() => ScanAsync(uuid, folder, "Periodic", _cancellationTokenSource.Token), _cancellationTokenSource.Token);
-                  });
-               }
-            }, null, _settings.CurrentValue.PeriodicScanIntervalMilliseconds, _settings.CurrentValue.PeriodicScanIntervalMilliseconds);
-         }
-
-         // Start the startup cleanup task if necessary.
-         if (_settings.CurrentValue.StartupCleanup)
-         {
-            // Queue the startup cleanup task.
-            _taskQueue.Queue("Startup Cleanup", cancellationToken =>
-            {
-               string uuid = System.Guid.NewGuid().ToString();
-
-               return Task.Run(() => CleanupAsync(uuid, _cancellationTokenSource.Token), _cancellationTokenSource.Token);
-            });
-
-            _logger.LogInformation("Startup Cleanup Queued.");
-         }
-
-         // Start the background task processor.
-         _backgroundTaskProcessor = Task.Run(async () => await BackgroundTaskProcessorAsync(_cancellationTokenSource.Token), _cancellationTokenSource.Token);
-
-         _logger.LogInformation("Scanner Service Started.");
-
-         return Task.CompletedTask;
-      }
-
-      public async Task StopAsync(CancellationToken cancellationToken)
-      {
-         _logger.LogInformation("Stopping Scanner Service...");
-
-         _cancellationTokenSource.Cancel();
-
-         if (_backgroundTaskProcessor == null)
-         {
-            throw new Exception("Background Task Processor Not Initialized.");
-         }
-
-         await _backgroundTaskProcessor.WaitAsync(cancellationToken);
 
          _watchers.Clear();
-         _taskQueue.Clear();
-         _periodicScanTimer?.Dispose();
+      }
 
-         _logger.LogInformation("Scanner Service Stopped.");
+      /// <summary>
+      /// Adds the folders being watched or scanned to their libraries if they haven't been yet.
+      /// </summary>
+      private void InsertRoots()
+      {
+         foreach (var library in _libraries.All)
+         {
+            foreach (var folder in AvailableRoots(library))
+            {
+               try
+               {
+                  using MediaFolder _ = library.InsertMediaFolder(folder);
+               }
+               catch (Exception e)
+               {
+                  _logger.LogWarning("Failed To Insert Folder: {}, Because: {}", folder, e.Message);
+                  _logger.LogDebug("{}", e.ToString());
+               }
+            }
+         }
+      }
+
+      public void Refresh()
+      {
+         lock (_watchers)
+         {
+            // The folders that are no longer of any library are watched no more
+            var watched = _libraries.All.SelectMany(library => library.Folders.Watched).ToHashSet(StringComparer.Ordinal);
+
+            foreach (var folder in _watchers.Keys.Where(folder => !watched.Contains(folder)).ToList())
+            {
+               _watchers[folder].Dispose();
+               _watchers.Remove(folder);
+
+               _logger.LogInformation("Stopped Watching: {}", folder);
+            }
+
+            StartWatching();
+         }
+
+         InsertRoots();
       }
 
       private async Task BackgroundTaskProcessorAsync(CancellationToken cancellationToken)
@@ -246,8 +321,13 @@ namespace Arcadeia.Services
          _logger.LogInformation("Scanner Service Background Task Processor Stopped.");
       }
 
-      public async Task ScanAsync(string uuid, string path, string type, CancellationToken cancellationToken, string? asked = null)
+      public async Task ScanAsync(string uuid, IMediaLibrary library, string path, string type, CancellationToken cancellationToken, string? asked = null)
       {
+         // The library of a user who's been deleted since is scanned no more
+         if (!Open(library)) return;
+
+         string? owner = library.Folders.Owner;
+
          Scanning = true;
          var watch = new Stopwatch();
          var patterns = _settings.CurrentValue.IgnoredPatterns.Select(pattern => new Regex(pattern, RegexOptions.IgnoreCase)).ToList();
@@ -291,7 +371,10 @@ namespace Arcadeia.Services
 
             // What's gone from the folder is told before any of it is scanned, so the progress is
             // out of all there is to do, and is removed once the files that are there are scanned
-            var removals = Missing(path, type, files, asked);
+            // What's in the home of another user is theirs alone, whichever folder the homes are in
+            files = [.. files.Where(library.Contains)];
+
+            var removals = Missing(library, path, type, files, asked);
 
             int index = -1;
             int total = files.Count + removals.Count;
@@ -316,9 +399,11 @@ namespace Arcadeia.Services
                      int currentIndex = Interlocked.Increment(ref index);
 
                      // Inform the client(s) of the current progress
-                     await _notificationService.ShowScanProgressAsync(uuid, $"{type} Scanning", path, file, currentIndex, total);
+                     await _notificationService.ShowScanProgressAsync(owner, uuid, $"{type} Scanning", path, file, currentIndex, total);
 
                      cancellationToken.ThrowIfCancellationRequested();
+
+                     if (!Open(library)) return;
 
                      // Should the file name be ignored
                      foreach (Regex pattern in patterns)
@@ -336,7 +421,7 @@ namespace Arcadeia.Services
                         _logger.LogDebug("Processing File {} / {}: {}", currentIndex + 1, total, file);
 
                         // Add the file to the MediaLibrary
-                        using var newMediaFile = _mediaLibrary.InsertMediaFile(file);
+                        using var newMediaFile = library.InsertMediaFile(file);
                      }
                      catch (Exception e)
                      {
@@ -359,21 +444,21 @@ namespace Arcadeia.Services
             cancellationToken.ThrowIfCancellationRequested();
 
             // Only a folder that was gone through to its end is cleared of what's gone from it
-            await RemoveAsync(removals, item => _notificationService.ShowScanProgressAsync(uuid, $"{type} Scanning", path, item, Interlocked.Increment(ref index), total), cancellationToken);
+            await RemoveAsync(library, removals, item => _notificationService.ShowScanProgressAsync(owner, uuid, $"{type} Scanning", path, item, Interlocked.Increment(ref index), total), cancellationToken);
 
-            _mediaLibrary.ClearCache();
+            library.ClearCache();
 
             watch.Stop();
 
             // Inform the client(s) of the need to refresh
-            await _notificationService.RefreshAsync(path);
+            await _notificationService.RefreshAsync(owner, path);
          }
          catch (OperationCanceledException)
          {
             _logger.LogInformation("{} Scanning Was Cancelled.", type);
 
             // Inform the client(s) of the cancellation
-            await _notificationService.ScanCancelledAsync(uuid, String.Format("{0} Scanning Cancelled", type), path);
+            await _notificationService.ScanCancelledAsync(owner, uuid, String.Format("{0} Scanning Cancelled", type), path);
          }
          catch (DirectoryNotFoundException)
          {
@@ -426,19 +511,19 @@ namespace Arcadeia.Services
          }
       }
 
-      public void QueueScan()
+      public void QueueScan(IMediaLibrary library)
       {
-         foreach (var folder in AvailableFolders.Concat(AvailableWatchedFolders).ToList())
+         foreach (var folder in AvailableRoots(library))
          {
-            _taskQueue.Queue(folder, cancellationToken =>
+            _taskQueue.Queue(Key(library, folder), cancellationToken =>
             {
                string uuid = System.Guid.NewGuid().ToString();
 
-               return Task.Run(() => ScanAsync(uuid, folder, "Manual", _cancellationTokenSource.Token), _cancellationTokenSource.Token);
+               return Task.Run(() => ScanAsync(uuid, library, folder, "Manual", _cancellationTokenSource.Token), _cancellationTokenSource.Token);
             });
          }
 
-         _logger.LogInformation("Manual Scan Queued.");
+         _logger.LogInformation("Manual Scan Queued: {}", library.Core);
       }
 
       /// <summary>
@@ -451,34 +536,7 @@ namespace Arcadeia.Services
       /// <returns>The full path of the folder without a separator at its end, or nothing when it's none of them.</returns>
       internal static string? Folder(string? path, IEnumerable<string> folders)
       {
-         if (string.IsNullOrWhiteSpace(path)) return null;
-
-         string fullPath;
-
-         try
-         {
-            fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
-         }
-         catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
-         {
-            return null;
-         }
-
-         foreach (string folder in folders)
-         {
-            if (string.IsNullOrWhiteSpace(folder)) continue;
-
-            string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
-
-            // In the folder is past a separator, as /Network2 is not in /Network
-            if (fullPath.Equals(root, StringComparison.Ordinal) ||
-                fullPath.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
-            {
-               return fullPath;
-            }
-         }
-
-         return null;
+         return LibraryPaths.Resolve(path, folders);
       }
 
       /// <summary>
@@ -513,11 +571,12 @@ namespace Arcadeia.Services
          return folder;
       }
 
-      public bool QueueScan(string path)
+      public bool QueueScan(IMediaLibrary library, string path)
       {
-         var folders = _settings.CurrentValue.Folders.Concat(_settings.CurrentValue.WatchedFolders).ToList();
+         var folders = library.Folders.All;
 
-         string? asked = Folder(path, folders);
+         // Never the home of another user, whichever folder of the library the homes are in
+         string? asked = library.Contains(path) ? Folder(path, folders) : null;
          string? folder = Existing(asked, folders, Directory.Exists);
 
          if ((asked == null) || (folder == null)) return false;
@@ -526,11 +585,11 @@ namespace Arcadeia.Services
          string? gone = (folder == asked) ? null : asked;
 
          // By the folder, as the scans of all the folders are, so one of them isn't queued twice
-         _taskQueue.Queue(asked, cancellationToken =>
+         _taskQueue.Queue(Key(library, asked), cancellationToken =>
          {
             string uuid = System.Guid.NewGuid().ToString();
 
-            return Task.Run(() => ScanAsync(uuid, folder, "Manual", _cancellationTokenSource.Token, gone), _cancellationTokenSource.Token);
+            return Task.Run(() => ScanAsync(uuid, library, folder, "Manual", _cancellationTokenSource.Token, gone), _cancellationTokenSource.Token);
          });
 
          _logger.LogInformation("Manual Scan Queued: {}", folder);
@@ -642,12 +701,11 @@ namespace Arcadeia.Services
       /// <param name="type">The type of the scan, of which the manual one holds nothing back.</param>
       /// <param name="files">The files the folder was found to have.</param>
       /// <param name="asked">The folder that was asked for when it's gone and the one above it is scanned in its place.</param>
-      private Removals Missing(string path, string type, List<string> files, string? asked)
+      private Removals Missing(IMediaLibrary library, string path, string type, List<string> files, string? asked)
       {
          try
          {
-            using var scope = _services.CreateScope();
-            var solrIndexService = scope.ServiceProvider.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();
+            var solrIndexService = library.Index;
 
             // Only what tells where and what they are, as they can be a great many
             var entries = solrIndexService.Get(Under(path), ["id", "type", "fullPath", "dateAdded"])
@@ -701,12 +759,11 @@ namespace Arcadeia.Services
       /// </summary>
       /// <param name="removals">What's to be removed.</param>
       /// <param name="report">Tells the progress by the path of the entry being removed.</param>
-      private async Task RemoveAsync(Removals removals, Func<string, Task> report, CancellationToken cancellationToken)
+      private async Task RemoveAsync(IMediaLibrary library, Removals removals, Func<string, Task> report, CancellationToken cancellationToken)
       {
          if ((removals.Duplicates.Count == 0) && (removals.Count == 0)) return;
 
-         using var scope = _services.CreateScope();
-         var solrIndexService = scope.ServiceProvider.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();
+         var solrIndexService = library.Index;
 
          foreach (var entry in removals.Duplicates)
          {
@@ -737,7 +794,7 @@ namespace Arcadeia.Services
                if (solrIndexService.Count("id", entry.Id) == 0) continue;
 
                // It's removed as it's saved, if it's still found to be gone
-               using var mediaContainer = _mediaLibrary.UpdateMediaContainer(id: entry.Id, type: entry.Type);
+               using var mediaContainer = library.UpdateMediaContainer(id: entry.Id, type: entry.Type);
             }
             catch (Exception e)
             {
@@ -757,18 +814,36 @@ namespace Arcadeia.Services
 
          watch.Start();
 
-         // Consume the scoped Solr Index Service
-         using var scope = _services.CreateScope();
-         var solrIndexService = scope.ServiceProvider.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();
-         var thumbnailsDatabase = scope.ServiceProvider.GetRequiredService<IThumbnailsDatabase>();
+         var thumbnailsDatabase = _services.GetRequiredService<IThumbnailsDatabase>();
 
          try
          {
             _logger.LogInformation("Retrieving All Media Containers From Solr...");
 
-            // Get all media containers from Solr
-            var documents = solrIndexService.Get(SolrQuery.All);
-            var solrIds = new HashSet<string>(documents.Select(d => d.Id).Where(id => !string.IsNullOrEmpty(id))!);
+            // The thumbnails are shared by the libraries of all the users, so one is an orphan
+            // only when none of them has it. Should any of them fail to tell what it has, the
+            // exception ends the cleanup here, before anything is removed.
+            var solrIds = new HashSet<string>(StringComparer.Ordinal);
+
+            if (!_libraries.Complete)
+            {
+               throw new InvalidOperationException("The libraries of some of the users aren't open, and the thumbnails of their files can't be told from those of none.");
+            }
+
+            foreach (var library in _libraries.All)
+            {
+               cancellationToken.ThrowIfCancellationRequested();
+
+               var documents = library.Index.Get("*:*", ["id", "thumbnailsId"]);
+
+               if (documents.Count < documents.NumFound)
+               {
+                  throw new InvalidOperationException($"Only {documents.Count} of the {documents.NumFound} entries of {library.Core} were read.");
+               }
+
+               // The thumbnails of a file are stored by its key when it has one and by its id otherwise.
+               solrIds.UnionWith(documents.Select(d => d.ThumbnailsId ?? d.Id).Where(id => !string.IsNullOrEmpty(id))!);
+            }
 
             _logger.LogInformation("Found {} Media Containers in Solr.", solrIds.Count);
 
@@ -860,14 +935,14 @@ namespace Arcadeia.Services
          }
          catch (Exception e)
          {
-            _logger.LogError("Unexpected Error While Cleaning Up: {}", e.Message);
+            _logger.LogError("Thumbnails Database Cleanup Aborted With Nothing More Removed, Because: {}", e.Message);
             _logger.LogDebug("{}", e.ToString());
          }
 
          watch.Stop();
 
          // Inform the client(s) of the need to refresh
-         await _notificationService.RefreshAsync("/");
+         await _notificationService.RefreshAllAsync("/");
 
          Cleaning = false;
          var ts = watch.Elapsed;
@@ -876,14 +951,30 @@ namespace Arcadeia.Services
                                 ts.Days, ts.Hours, ts.Minutes, ts.Seconds);
       }
 
-      private void AddFile(string file)
+      /// <summary>
+      /// Queues what's to be done about a path that has changed for every library it's in, as a
+      /// folder may be of several users.
+      /// </summary>
+      private void QueueChange(string path, Action<IMediaLibrary, string> change)
       {
-         using MediaFile? _ = _mediaLibrary.InsertMediaFile(file);
+         foreach (var library in _libraries.All.Where(library => library.Contains(path)))
+         {
+            _taskQueue.Queue(Key(library, path), cancellationToken =>
+            {
+               var linkedCancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(_cancellationTokenSource.Token, cancellationToken);
+               return Task.Run(() => { if (Open(library)) change(library, path); }, linkedCancellationTokenSource.Token);
+            });
+         }
       }
 
-      private void UpdateFile(string file)
+      private static void AddFile(IMediaLibrary library, string file)
       {
-         using MediaContainer? _ = _mediaLibrary.UpdateMediaContainer(path: file);
+         using MediaFile? _ = library.InsertMediaFile(file);
+      }
+
+      private static void UpdateFile(IMediaLibrary library, string file)
+      {
+         using MediaContainer? _ = library.UpdateMediaContainer(path: file);
       }
 
       private void OnError(object source, ErrorEventArgs e)
@@ -898,11 +989,7 @@ namespace Arcadeia.Services
          Debug.WriteLine($"File {e.ChangeType}: {e.FullPath}");
 
          // Queue the add operation.
-         _taskQueue.Queue(e.FullPath, cancellationToken =>
-         {
-            var linkedCancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(_cancellationTokenSource.Token, cancellationToken);
-            return Task.Run(() => AddFile(e.FullPath), linkedCancellationTokenSource.Token);
-         });
+         QueueChange(e.FullPath, AddFile);
       }
 
       private void OnChanged(object source, FileSystemEventArgs e)
@@ -911,11 +998,7 @@ namespace Arcadeia.Services
          Debug.WriteLine($"File {e.ChangeType}: {e.FullPath}");
 
          // Queue the add operation.
-         _taskQueue.Queue(e.FullPath, cancellationToken =>
-         {
-            var linkedCancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(_cancellationTokenSource.Token, cancellationToken);
-            return Task.Run(() => UpdateFile(e.FullPath), linkedCancellationTokenSource.Token);
-         });
+         QueueChange(e.FullPath, UpdateFile);
       }
 
       private void OnRenamed(object source, RenamedEventArgs e)
@@ -924,18 +1007,10 @@ namespace Arcadeia.Services
          Debug.WriteLine($"File Renamed: {e.OldFullPath} -> {e.FullPath}");
 
          // Queue the delete operation.
-         _taskQueue.Queue(e.OldFullPath, cancellationToken =>
-         {
-            var linkedCancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(_cancellationTokenSource.Token, cancellationToken);
-            return Task.Run(() => UpdateFile(e.OldFullPath), linkedCancellationTokenSource.Token);
-         });
+         QueueChange(e.OldFullPath, UpdateFile);
 
          // Queue the add operation.
-         _taskQueue.Queue(e.FullPath, cancellationToken =>
-         {
-            var linkedCancellationTokenSource = CancellationTokenSource.CreateLinkedTokenSource(_cancellationTokenSource.Token, cancellationToken);
-            return Task.Run(() => AddFile(e.FullPath), linkedCancellationTokenSource.Token);
-         });
+         QueueChange(e.FullPath, AddFile);
       }
    }
 }

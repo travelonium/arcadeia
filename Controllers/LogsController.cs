@@ -27,6 +27,7 @@ namespace Arcadeia.Controllers
 {
    [ApiController]
    [Route("api/[controller]")]
+   [Microsoft.AspNetCore.Authorization.Authorize(Policy = Security.Access.Admin)]
    public partial class LogsController(IConfiguration configuration, ILogger<LogsController> logger, StreamingLoggerProvider provider) : Controller
    {
       private readonly StreamingLoggerProvider provider = provider;

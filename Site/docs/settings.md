@@ -113,6 +113,21 @@ Each category has a severity dropdown. Selecting a level saves immediately. Leve
 
 **Recent Logs** displays messages streamed from the application, with timestamp, category and severity. The list follows new entries while at the bottom; scrolling back lets you read older displayed messages. It is not an archive or a separate download of the complete deployment logs. Review messages for media paths and credentials before sharing them. Use Debug temporarily, then restore the usual level. Console formatter settings are configured outside this screen.
 
+### Users tab
+
+Shown to admins when authentication is enabled. It lists every account with its role, its home folder and the additional folders assigned to it.
+
+- **Add User** creates an account with a username, a password and a role. The user gets an empty library of their own and a home folder named after them under `Users.HomeRoot`.
+- **Edit** changes the role, assigns or removes additional folders (full paths, one per line) and disables the account. An assigned folder is scanned into that user's library; a removed one is taken out of their library and left on disk. Disabling signs the user out at once and keeps their library.
+- **Reset Password** sets a new password and signs the user out everywhere.
+- **Delete** removes the account and its library (favorites, views, history). The files in the home folder stay on disk. Your own account, the last admin and the account that holds the original library cannot be deleted; the latter can be disabled.
+
+See [Users](#users) for how libraries, folders and roles work.
+
+### Account tab
+
+Shown to every signed-in user: the username and role, **Change Password**, **Sign Out**, the folders that make up the library and **Scan Now**, which queues a scan of them.
+
 ### About tab
 
 **About** is read-only information:
@@ -378,17 +393,50 @@ Downloads can fail when a source restricts access or changes its site. Import on
 
 ## Solr
 
-`Solr.URL` defaults to `/solr/Library`. The application resolves this to the bundled Solr service in Docker, and the browser accesses it through the proxy. Solr stores the searchable media index; it does not store your original video files. An absolute `http://` or `https://` URL selects an external endpoint. A relative `/solr/` path is resolved against `http://solr:8983` inside Docker or `http://localhost` outside Docker. Ensure that browser/proxy routing also reaches the intended core; changing the application URL alone does not configure the proxy.
+`Solr.URL` defaults to `/solr/Library`. The application resolves this to the bundled Solr service in Docker. Solr stores the searchable media index; it does not store your original video files. An absolute `http://` or `https://` URL selects an external endpoint. A relative `/solr/` path is resolved against `http://solr:8983` inside Docker or `http://localhost:8983` outside Docker. The core named in it is the default library: the only one on a public instance, and that of the first admin otherwise.
+
+The browser no longer reaches Solr directly. It searches through `/api/solr/select`, which is limited to the library of whoever asks, accepts only the search parameters the interface uses and never writes. The bundled web server refuses `/solr`. Scripts that used `/solr/<core>/select` or `/update` on the public address have to run against Solr from inside the Docker network instead.
+
+`Solr.ConfigSet` (default `arcadeia`) names the configset the library of a new user is created from. The bundled Solr service prepares it on startup.
+
+## Users
+
+Authentication is on by default (`Security.Authentication.Enabled`). The first visit to an instance without accounts shows a one-time screen that creates the first admin. Complete it before exposing the instance: until then anyone who can reach it can create that account. Further accounts are created by admins in the **Users** tab; there is no self-registration.
+
+On an existing installation the first admin takes over the library as it is, with its favorites, views, transcripts and thumbnails. Nothing is rescanned.
+
+| | Admin | User |
+| --- | --- | --- |
+| Browse, play and search their own library | Yes | Yes |
+| Favorites, views and history of their own | Yes | Yes |
+| Upload, rename, move and delete | Anywhere in their library | In their home folder only |
+| Scan their own folders | Yes | Yes |
+| Change server settings, mounts and logging; update components; run cleanup | Yes | No |
+| Manage users | Yes | No |
+
+**Libraries.** Every user has a search index (a Solr core) of their own, so favorites, views, history and edits are never shared. A user never sees a file of another user's library by path, by id or through search.
+
+**Folders.** `Users.HomeRoot` (default `/Homes`, the `homes` volume in Docker) holds one home folder per user, `<HomeRoot>/<username>`, which is theirs alone and is never part of anyone else's library. An admin can assign additional folders to a user; these are read-only to a non-admin. The account with the original library also has `Scanner.Folders` and `Scanner.WatchedFolders`. A folder assigned to several users is scanned, and transcribed where transcription is on, once for each of them.
+
+**Thumbnails.** The thumbnails database is shared. Thumbnails are stored by the content of a file (its checksum and size), so a file that several users have, or that sits in several places, has its thumbnails generated and stored once. Thumbnails created before this are moved to that scheme the next time a scan reaches their file; nothing is regenerated. They are removed only when no library has the file any more.
+
+**Sessions.** Signing in sets an `HttpOnly`, `SameSite=Strict` cookie that lasts `Security.Authentication.ExpirationDays` (default `30`) when **Keep me signed in** is ticked, and the browser session otherwise. Disabling or deleting a user, changing their role or resetting their password ends their sessions immediately. Accounts are kept in `Users.sqlite` and the keys that protect the cookies in `keys/`, both in the application's `data` directory; keep that directory on a volume or users are lost when the container is recreated.
+
+### Public instances
+
+Set `Security.Authentication.Enabled` to `false` to run without accounts, as a demo does. There is then no sign-in, one library for everyone, and `Security.Library.ReadOnly` and `Security.Settings.ReadOnly` alone decide what a visitor may change. The setting is read at startup from the configuration file or environment (`Security__Authentication__Enabled=false`) and cannot be changed through the settings API.
 
 ## Session
 
-`Session.IdleTimeoutSeconds` defaults to `600` seconds. Accessing a session resets its idle timer. Browser sessions are not user authentication.
+`Session.IdleTimeoutSeconds` defaults to `600` seconds. Accessing a session resets its idle timer. Browser sessions are not user authentication; see [Users](#users) for that.
 
 ## Security
 
 `Security.Library.ReadOnly` disables library modifications through the application API. `Security.Settings.ReadOnly` disables edits through the settings API. Both default to `false`. Setting settings read-only prevents changing it back through that API; edit the configuration file or environment to unlock it.
 
-These settings do not add authentication or protect every exposed service. Follow the [deployment guidance](/docs/index.html#deployment-status) and restrict access to your instance as a whole.
+With authentication enabled, only admins can change settings whatever these flags say, and non-admins are not shown mounts, executable paths or logging. Passwords in mount options are masked for everyone and are kept as they are when a masked value is saved back. `Security.Authentication` is described under [Users](#users).
+
+Authentication protects the application and its search endpoint. Other services you publish yourself are not covered. Follow the [deployment guidance](/docs/index.html#deployment-status) and restrict access to your instance as a whole.
 
 
 ## Logging

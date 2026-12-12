@@ -22,7 +22,7 @@ import { precacheAndRoute, cleanupOutdatedCaches } from 'workbox-precaching';
 
 async function isApiReachable() {
     try {
-        const response = await fetch('/api/settings', {
+        const response = await fetch('/api/auth/status', {
             method: 'GET',
             headers: { accept: 'application/json' },
         });

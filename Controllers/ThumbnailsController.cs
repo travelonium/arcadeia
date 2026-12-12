@@ -49,7 +49,7 @@ namespace Arcadeia.Controllers
       private readonly IThumbnailsDatabase _thumbnailsDatabase = thumbnailsDatabase;
       private readonly CancellationToken _cancellationToken = applicationLifetime.ApplicationStopping;
 
-      // GET: /api/thumbnails/{id}/{index}.jpg
+      // GET: /api/thumbnails/{key}/{index}.jpg, the key being what the thumbnails are stored by
       [Route("{id}/{label}.jpg")]
       public async Task<IActionResult> Index(string id, string label)
       {
@@ -68,7 +68,7 @@ namespace Arcadeia.Controllers
 
          if (thumbnail.Length > 0)
          {
-            Response.Headers.CacheControl = "max-age=86400";
+            Response.Headers.CacheControl = "private, max-age=86400";
 
             return File(thumbnail, "image/jpeg");
          }
@@ -90,7 +90,13 @@ namespace Arcadeia.Controllers
             return NotFound();
          }
 
-         VideoFile videoFile = new(_logger, _services, _settings, _thumbnailsDatabase, _mediaLibrary, id: id);
+         // The id is that of the video, which is looked up in the library of whoever asks.
+         if (_mediaLibrary.Find(id) is null)
+         {
+            return NotFound();
+         }
+
+         using VideoFile videoFile = new(_logger, _services, _settings, _thumbnailsDatabase, _mediaLibrary, id: id);
 
          if ((videoFile.Type != MediaContainerType.Video.ToString()) || (videoFile.Duration <= 0))
          {
@@ -109,7 +115,10 @@ namespace Arcadeia.Controllers
             return NotFound();
          }
 
-         thumbnail = await _thumbnailsDatabase.GetThumbnailAsync(id, label, _cancellationToken);
+         // What the thumbnails of the video are stored by, which is what the sprite is asked for with.
+         string key = videoFile.ThumbnailsId ?? id;
+
+         thumbnail = await _thumbnailsDatabase.GetThumbnailAsync(key, label, _cancellationToken);
 
          if (thumbnail.Length <= 0)
          {
@@ -130,7 +139,7 @@ namespace Arcadeia.Controllers
             string to = TimeSpan.FromSeconds((counter + 0.5) * duration / count).ToString(@"hh\:mm\:ss");
 
             content.AppendLine(string.Format("{0}.000 --> {1}.000", from, to));
-            content.AppendLine(string.Format("{0}.jpg#xywh={1},{2},{3},{4}", label, x, y, width, height) + Environment.NewLine);
+            content.AppendLine(string.Format("/api/thumbnails/{0}/{1}.jpg#xywh={2},{3},{4},{5}", Uri.EscapeDataString(key), label, x, y, width, height) + Environment.NewLine);
 
             from = to;
          }

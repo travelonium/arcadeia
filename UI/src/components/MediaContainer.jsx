@@ -254,7 +254,7 @@ export class MediaContainer extends Component {
         let width = extract(0, this.state.current, 'width');
         let height = extract(0, this.state.current, 'height');
         if (!height || !width || (this.state.current.type !== "Photo")) return <div></div>;
-        let src = "/api/thumbnails/" + this.props.source.id + "/large.jpg";
+        let src = "/api/thumbnails/" + (this.props.source.thumbnailsId ?? this.props.source.id) + "/large.jpg";
         return (
             <Popover {...props} id="popover-preview" className="photo-preview" >
                 <Popover.Body>
@@ -282,14 +282,14 @@ export class MediaContainer extends Component {
         const media = (source.type === "Video") || (source.type === "Audio") || (source.type === "Photo");
         const children = (source?.children ?? [])
             .filter((item) => ((item.type === "Audio") || (item.type === "Photo") || (item.type === "Video")) && item.thumbnails > 0)
-            .map((item) => item.id)
+            .map((item) => item.thumbnailsId ?? item.id)
             .slice()
             .reverse();
         return (
             <Card className={cx((children.length > 0) ? "" : "childless")} onClick={this.onClick.bind(this)} onAuxClick={this.onAuxClick.bind(this)} >
                 <OverlayTrigger placement="auto" delay={{ show: 1000, hide: 0 }} overlay={this.preview.bind(this)}>
                     <div className="thumbnail-container">
-                        <Thumbnail key={source.id + ":" + source.thumbnails} source={source} children={children} library={this.props.library} />
+                        <Thumbnail key={source.id + ":" + source.thumbnails + ":" + (source.thumbnailsId ?? "")} source={source} children={children} library={this.props.library} />
                         <div className="properties">
                         {
                             (source.type === "Folder") ? <i className="type bi bi-folder-fill"></i> :

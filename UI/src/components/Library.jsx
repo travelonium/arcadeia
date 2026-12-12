@@ -47,7 +47,7 @@ import { Grid } from 'react-window';
 // each of a parent's nested children) would make responses enormous. "transcriptLanguage" and
 // "subtitles" are kept - they're just a short language code and a small list of stream metadata.
 const FIELDS = "id,name,type,parent,parentType,parents,description,path,fullPath,flags,views,size," +
-               "checksum,dateAdded,dateCreated,dateModified,dateTaken,dateAccessed,contentType,extension," +
+               "checksum,thumbnailsId,dateAdded,dateCreated,dateModified,dateTaken,dateAccessed,contentType,extension," +
                "thumbnails,duration,width,height,sharpness,url,transcriptLanguage,subtitles,name_ngram,description_ngram,path_ngram";
 
 import { findDuplicates, findHeirs, pickOriginal } from '../duplicates';

@@ -31,7 +31,7 @@ namespace Arcadeia.Services
    /// VideoFile.DetectSubtitles() - since they're cheap and don't need whisper at all.
    /// </summary>
    public class TranscriptionService(IServiceProvider services,
-                                     IMediaLibrary mediaLibrary,
+                                     IMediaLibraryProvider libraries,
                                      ILogger<TranscriptionService> logger,
                                      ITranscriptionQueue queue,
                                      IOptionsMonitor<Settings> settings,
@@ -39,7 +39,18 @@ namespace Arcadeia.Services
    {
       private readonly List<Task> _workers = [];
       private readonly IServiceProvider _services = services;
-      private readonly IMediaLibrary _mediaLibrary = mediaLibrary;
+      private readonly IMediaLibraryProvider _libraries = libraries;
+
+      /// <summary>
+      /// The library and the id of a video the queue knows by its key, the library being null
+      /// when it's gone with its user since.
+      /// </summary>
+      private (IMediaLibrary? Library, string Id) Resolve(string key)
+      {
+         var (core, id) = TranscriptionKey.Parse(key);
+
+         return (_libraries.For(core), id);
+      }
       private readonly ILogger<TranscriptionService> _logger = logger;
       private readonly ITranscriptionQueue _queue = queue;
       private readonly IOptionsMonitor<Settings> _settings = settings;
@@ -59,17 +70,23 @@ namespace Arcadeia.Services
       private Task? _demandedWorker;
 
       // Tells the UI of a video whose transcription has changed, so that it needn't keep asking.
-      private void OnChanged(string id)
+      private void OnChanged(string key)
       {
          var notifications = _services.GetService<NotificationService>();
 
          if (notifications is null) return;
 
+         var (library, id) = Resolve(key);
+
+         if (library is null) return;
+
+         var owner = library.Folders.Owner;
+
          _ = Task.Run(async () =>
          {
             try
             {
-               await notifications.TranscriptionChangedAsync(id);
+               await notifications.TranscriptionChangedAsync(owner, id);
             }
             catch (Exception e)
             {
@@ -169,20 +186,24 @@ namespace Arcadeia.Services
       /// came of it is stored in the video as it's stored by then rather than as it was before,
       /// which a view or a rename during the many minutes it may take would otherwise be lost to.
       /// </summary>
-      private TranscriptOutcome TranscribeDemanded(string id)
+      private TranscriptOutcome TranscribeDemanded(string key)
       {
          TranscriptOutcome outcome;
          string transcript;
          string? language, segments;
 
-         using (var container = _mediaLibrary.UpdateMediaContainer(id: id, type: "Video"))
+         var (library, id) = Resolve(key);
+
+         if (library is null) return TranscriptOutcome.Failed;
+
+         using (var container = library.UpdateMediaContainer(id: id, type: "Video"))
          {
             if (container is not VideoFile video) return TranscriptOutcome.Failed;
 
             outcome = video.Transcribe(out transcript, out language, out segments);
          }
 
-         using (var container = _mediaLibrary.UpdateMediaContainer(id: id, type: "Video"))
+         using (var container = library.UpdateMediaContainer(id: id, type: "Video"))
          {
             if (container is VideoFile video)
             {
@@ -286,7 +307,12 @@ namespace Arcadeia.Services
                {
                   _logger.LogDebug("Transcribing: {}", id);
 
-                  using var container = _mediaLibrary.UpdateMediaContainer(id: id, type: "Video");
+                  var (library, video_id) = Resolve(id);
+
+                  // the library of a user who's been deleted since
+                  if (library is null) continue;
+
+                  using var container = library.UpdateMediaContainer(id: video_id, type: "Video");
 
                   if (container is VideoFile video)
                   {
@@ -318,20 +344,20 @@ namespace Arcadeia.Services
       {
          try
          {
-            using IServiceScope scope = _services.CreateScope();
-            ISolrIndexService<Models.MediaContainer> solrIndexService = scope.ServiceProvider.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();
-
-            var documents = solrIndexService.Get("type:Video AND -transcript:*");
-
-            _logger.LogInformation("Queuing {} Video(s) Missing A Transcript...", documents.Count);
-
-            foreach (var document in documents)
+            foreach (var library in _libraries.All)
             {
-               cancellationToken.ThrowIfCancellationRequested();
+               var documents = library.Index.Get("type:Video AND -transcript:*");
 
-               if (!string.IsNullOrEmpty(document.Id))
+               _logger.LogInformation("Queuing {} Video(s) Missing A Transcript...", documents.Count);
+
+               foreach (var document in documents)
                {
-                  _queue.Enqueue(document.Id);
+                  cancellationToken.ThrowIfCancellationRequested();
+
+                  if (!string.IsNullOrEmpty(document.Id))
+                  {
+                     _queue.Enqueue(library.Key(document.Id));
+                  }
                }
             }
 

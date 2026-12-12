@@ -1,0 +1,295 @@
+/*
+ *  Copyright © 2024 Travelonium AB
+ *
+ *  This file is part of Arcadeia.
+ *
+ *  Arcadeia is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU Affero General Public License as published
+ *  by the Free Software Foundation, either version 3 of the License, or
+ *  (at your option) any later version.
+ *
+ *  Arcadeia is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ *  GNU Affero General Public License for more details.
+ *
+ *  You should have received a copy of the GNU Affero General Public License
+ *  along with Arcadeia. If not, see <https://www.gnu.org/licenses/>.
+ *
+ */
+
+using Arcadeia.Configuration;
+using Arcadeia.Hubs;
+using Arcadeia.Security;
+using Arcadeia.Services;
+using Arcadeia.Solr;
+using Arcadeia.Users;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
+
+namespace Arcadeia.Controllers
+{
+   /// <summary>
+   /// The users as the admins manage them. Each has a library of their own: a Solr core, a home
+   /// folder, and the folders an admin assigns to them.
+   /// </summary>
+   [ApiController]
+   [Route("api/[controller]")]
+   [Authorize(Policy = Access.Admin)]
+   public class UsersController(IUserStore users,
+                                IMediaLibraryProvider libraries,
+                                IScannerService scanner,
+                                HubConnections connections,
+                                IOptionsMonitor<Settings> settings,
+                                ILogger<UsersController> logger) : Controller
+   {
+      private bool Enabled => settings.CurrentValue.Security.Authentication.Enabled;
+
+      public record NewUser(string? Username, string? Password, string? Role);
+
+      public record UserChanges(string? Role, bool? Disabled, List<string>? Folders);
+
+      public record NewPassword(string? Password);
+
+      private IActionResult Disabled() => NotFound(new { message = "The authentication is disabled." });
+
+      private object Describe(User user)
+      {
+         var library = libraries.For(user.Core);
+
+         return new
+         {
+            user.Id,
+            user.Username,
+            user.Role,
+            user.Disabled,
+            user.Folders,
+            user.Created,
+            Home = libraries.HomeOf(user),
+            // The one who has the library there was before the users, which is never removed
+            Default = user.Core is null,
+            // Whether the library is there: it isn't when its core couldn't be opened
+            Available = library is not null,
+            Self = user.Id == User.Id(),
+         };
+      }
+
+      /// <summary>
+      /// The folders as they're to be assigned: each is a folder that's there, by its full path,
+      /// and none is a home or the folder the homes are in, as a home is of its user alone.
+      /// </summary>
+      private List<string>? Validate(IEnumerable<string> folders, out string? error)
+      {
+         var result = new List<string>();
+         var homes = LibraryPaths.Normalize(settings.CurrentValue.Users.HomeRoot);
+
+         foreach (var folder in folders)
+         {
+            var fullPath = Path.IsPathRooted(folder) ? LibraryPaths.Normalize(folder) : null;
+
+            if (fullPath is null)
+            {
+               error = $"{folder} isn't the full path of a folder.";
+               return null;
+            }
+
+            if (!Directory.Exists(fullPath))
+            {
+               error = $"{fullPath} isn't there.";
+               return null;
+            }
+
+            if (homes is not null && (LibraryPaths.IsWithin(fullPath, homes) || LibraryPaths.IsWithin(homes, fullPath)))
+            {
+               error = $"{fullPath} holds or is one of the home folders of the users, which are theirs alone.";
+               return null;
+            }
+
+            if (!result.Contains(fullPath)) result.Add(fullPath);
+         }
+
+         error = null;
+
+         return result;
+      }
+
+      // GET: /api/users
+      [HttpGet]
+      [Produces("application/json")]
+      public IActionResult Get()
+      {
+         if (!Enabled) return Disabled();
+
+         return Ok(users.All.Select(Describe));
+      }
+
+      // POST: /api/users
+      [HttpPost]
+      [Produces("application/json")]
+      public async Task<IActionResult> Post([FromBody] NewUser request, CancellationToken cancellationToken)
+      {
+         if (!Enabled) return Disabled();
+
+         var username = Usernames.Normalize(request.Username);
+         var role = request.Role ?? UserRoles.User;
+
+         if (!Usernames.IsValid(username)) return BadRequest(new { message = Usernames.Rule });
+         if (!Passwords.IsValid(request.Password)) return BadRequest(new { message = Passwords.Rule });
+         if (!UserRoles.IsValid(role)) return BadRequest(new { message = "There's no such role." });
+
+         var user = users.Create(username, request.Password!, role, core: SolrCores.NewName());
+
+         if (user is null) return Conflict(new { message = "The username is taken." });
+
+         try
+         {
+            await libraries.CreateAsync(user, cancellationToken);
+         }
+         catch (Exception e)
+         {
+            logger.LogError("Failed To Create The Library Of: {}, Because: {}", user.Username, e.Message);
+
+            // There's no user without a library
+            users.Delete(user.Id);
+
+            return StatusCode(StatusCodes.Status502BadGateway, new { message = "The library of the user couldn't be created.", detail = e.Message });
+         }
+
+         scanner.Refresh();
+
+         return Ok(Describe(user));
+      }
+
+      // PATCH: /api/users/{id}
+      [HttpPatch("{id}")]
+      [Produces("application/json")]
+      public IActionResult Patch(string id, [FromBody] UserChanges changes)
+      {
+         if (!Enabled) return Disabled();
+
+         var user = users.Get(id);
+
+         if (user is null) return NotFound(new { message = "There's no such user." });
+
+         bool self = user.Id == User.Id();
+         bool wasAdmin = user.IsAdmin && !user.Disabled;
+         var before = user.Folders.ToList();
+
+         if (changes.Role is not null)
+         {
+            if (!UserRoles.IsValid(changes.Role)) return BadRequest(new { message = "There's no such role." });
+
+            user.Role = changes.Role;
+         }
+
+         if (changes.Disabled is not null)
+         {
+            if (self && changes.Disabled.Value) return BadRequest(new { message = "You can't disable your own account." });
+
+            user.Disabled = changes.Disabled.Value;
+         }
+
+         // There's always an admin left to manage the rest
+         if (wasAdmin && !(user.IsAdmin && !user.Disabled) && users.Admins <= 1)
+         {
+            return BadRequest(new { message = "There would be no admin left." });
+         }
+
+         if (changes.Folders is not null)
+         {
+            var folders = Validate(changes.Folders, out var error);
+
+            if (folders is null) return BadRequest(new { message = error });
+
+            user.Folders = folders;
+         }
+
+         if (!users.Update(user)) return NotFound(new { message = "There's no such user." });
+
+         var updated = users.Get(id)!;
+
+         // What was granted on what they were no longer holds
+         if (updated.Stamp != user.Stamp) connections.Drop(id);
+
+         if (changes.Folders is not null && libraries.For(updated.Core) is IMediaLibrary library)
+         {
+            // A folder that's no longer of the library is taken out of its index, and left on the disk
+            foreach (var folder in before.Except(updated.Folders).Where(folder => !library.Contains(folder)))
+            {
+               library.Index.DeleteUnder(folder);
+
+               logger.LogInformation("Folder Taken Out Of The Library Of {}: {}", updated.Username, folder);
+            }
+
+            scanner.Refresh();
+
+            foreach (var folder in updated.Folders.Except(before))
+            {
+               scanner.QueueScan(library, folder);
+            }
+         }
+
+         return Ok(Describe(updated));
+      }
+
+      // POST: /api/users/{id}/password
+      /// <summary>Sets the password of a user, which signs them out everywhere.</summary>
+      [HttpPost("{id}/password")]
+      [Produces("application/json")]
+      public IActionResult Password(string id, [FromBody] NewPassword request)
+      {
+         if (!Enabled) return Disabled();
+
+         if (id == User.Id()) return BadRequest(new { message = "Change your own password from your account menu." });
+
+         if (!Passwords.IsValid(request.Password)) return BadRequest(new { message = Passwords.Rule });
+
+         if (users.SetPassword(id, request.Password!) is null) return NotFound(new { message = "There's no such user." });
+
+         connections.Drop(id);
+
+         return Ok();
+      }
+
+      // DELETE: /api/users/{id}
+      /// <summary>
+      /// Deletes a user and the index of their library. Their home folder and all there is in it
+      /// are left where they are.
+      /// </summary>
+      [HttpDelete("{id}")]
+      [Produces("application/json")]
+      public async Task<IActionResult> Delete(string id, CancellationToken cancellationToken)
+      {
+         if (!Enabled) return Disabled();
+
+         var user = users.Get(id);
+
+         if (user is null) return NotFound(new { message = "There's no such user." });
+
+         if (user.Id == User.Id()) return BadRequest(new { message = "You can't delete your own account." });
+
+         // The library there was before the users is never removed, and neither is who has it
+         if (user.Core is null) return BadRequest(new { message = "This account has the original library, which is never removed. It can be disabled instead." });
+
+         if (user.IsAdmin && !user.Disabled && users.Admins <= 1) return BadRequest(new { message = "There would be no admin left." });
+
+         // Signed out first, and gone from the store, so that nothing of theirs is started anew
+         users.Delete(user.Id);
+         connections.Drop(user.Id);
+
+         try
+         {
+            await libraries.RemoveAsync(user, cancellationToken);
+         }
+         catch (Exception e)
+         {
+            logger.LogError("Failed To Remove The Library Of: {}, Because: {}", user.Username, e.Message);
+         }
+
+         scanner.Refresh();
+
+         return Ok();
+      }
+   }
+}

@@ -3,6 +3,7 @@ services:
     volumes: !override
       - data:/var/lib/app/data
       - uploads:/Uploads
+      - homes:/Homes
       - type: bind
         source: ./appsettings.Production.json
         target: /var/lib/app/appsettings.Production.json

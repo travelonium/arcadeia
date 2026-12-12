@@ -62,7 +62,8 @@ namespace Arcadeia.Services
 
                process.Start();
 
-               _logger?.LogTrace("{FileName} {Arguments}", process.StartInfo.FileName, process.StartInfo.Arguments);
+               // The options hold the password of the share, which is never to be logged
+         _logger?.LogTrace("{FileName} {Arguments}", process.StartInfo.FileName, string.IsNullOrEmpty(Options) ? process.StartInfo.Arguments : $"-t {Types} -o {Security.MountOptions.Masked(Options)} {Device} {Folder}");
 
                output = process.StandardOutput.ReadToEnd();
 
@@ -138,7 +139,8 @@ namespace Arcadeia.Services
 
          process.Start();
 
-         _logger?.LogTrace("{FileName} {Arguments}", process.StartInfo.FileName, process.StartInfo.Arguments);
+         // The options hold the password of the share, which is never to be logged
+         _logger?.LogTrace("{FileName} {Arguments}", process.StartInfo.FileName, string.IsNullOrEmpty(Options) ? process.StartInfo.Arguments : $"-t {Types} -o {Security.MountOptions.Masked(Options)} {Device} {Folder}");
 
          error = process.StandardError.ReadToEnd();
          output = process.StandardOutput.ReadToEnd();
@@ -170,7 +172,8 @@ namespace Arcadeia.Services
 
          process.Start();
 
-         _logger?.LogTrace("{FileName} {Arguments}", process.StartInfo.FileName, process.StartInfo.Arguments);
+         // The options hold the password of the share, which is never to be logged
+         _logger?.LogTrace("{FileName} {Arguments}", process.StartInfo.FileName, string.IsNullOrEmpty(Options) ? process.StartInfo.Arguments : $"-t {Types} -o {Security.MountOptions.Masked(Options)} {Device} {Folder}");
 
          error = process.StandardError.ReadToEnd();
          output = process.StandardOutput.ReadToEnd();

@@ -49,6 +49,18 @@ namespace Arcadeia
       public MediaFileThumbnails? Thumbnails { get; set; }
 
       /// <summary>
+      /// What the thumbnails of the file are stored by when it isn't its id, which is what the
+      /// file holds so they're shared with whoever else has it. See <see cref="KeyOfThumbnails"/>.
+      /// </summary>
+      public string? ThumbnailsId { get; set; }
+
+      /// <summary>
+      /// Where the thumbnails of the file were stored before, which is let go of once the index
+      /// has been told where they are now.
+      /// </summary>
+      private string? _released;
+
+      /// <summary>
       /// Gets the content type (MIME type) of the file.
       /// </summary>
       public string? ContentType
@@ -160,6 +172,7 @@ namespace Arcadeia
             model.Extension = Extension;
             model.Views = Views;
             model.Checksum = Checksum;
+            model.ThumbnailsId = ThumbnailsId;
             model.DateAccessed = DateAccessed;
             model.Fingerprint = Fingerprint;
             model.Sharpness = Sharpness;
@@ -181,6 +194,7 @@ namespace Arcadeia
 
             Size = value.Size ?? 0;
             Checksum = value.Checksum;
+            ThumbnailsId = value.ThumbnailsId;
             Views = value.Views ?? 0;
             DateAccessed = value.DateAccessed;
             Fingerprint = value.Fingerprint;
@@ -194,7 +208,7 @@ namespace Arcadeia
 
             if (string.IsNullOrEmpty(Id)) throw new ArgumentNullException(nameof(Id), "The Id cannot be null or empty.");
 
-            Thumbnails = new(ThumbnailsDatabase, Id);
+            Thumbnails = new(ThumbnailsDatabase, ThumbnailsId ?? Id);
          }
       }
 
@@ -220,7 +234,7 @@ namespace Arcadeia
 
          if (string.IsNullOrEmpty(FullPath)) throw new InvalidOperationException("The FullPath cannot be null or empty.");
 
-         Thumbnails = new(ThumbnailsDatabase, Id);
+         Thumbnails = new(ThumbnailsDatabase, ThumbnailsId ?? Id);
 
          var fileSystemService = Services.GetRequiredService<IFileSystemService>();
 
@@ -236,8 +250,8 @@ namespace Arcadeia
             {
                Deleted = true;
 
-               // Delete the thumbnails belonging to the deleted file.
-               Thumbnails.DeleteAll();
+               // Delete the thumbnails belonging to the deleted file, unless another has them too.
+               ReleaseThumbnails(ThumbnailsId ?? Id);
             }
 
             return;
@@ -285,6 +299,45 @@ namespace Arcadeia
             }
          }
 
+         // The thumbnails of a file are stored by what it holds, so those of a file that several
+         // users have, or that's in several places, are generated and stored once. A file with
+         // no checksum has them stored by its id, and so do the files indexed before any of this
+         // until they're come by here.
+         bool adopted = false;
+
+         try
+         {
+            string? key = KeyOfThumbnails(Checksum, Size);
+            string wanted = key ?? Id;
+            string current = ThumbnailsId ?? Id;
+
+            if (wanted != current)
+            {
+               if ((Created || Modified) && (Checksum != Original?.Checksum))
+               {
+                  // What the file holds has changed, so its thumbnails are no longer those it had.
+                  // Those of what it holds now may be there already from another that has it.
+                  adopted = ThumbnailsDatabase.Exists(wanted);
+               }
+               else
+               {
+                  // The file is as it was and so are its thumbnails, which are copied to where
+                  // they're shared from. Where they were is left as it is until the index has
+                  // been told of the new place, see Saved().
+                  ThumbnailsDatabase.Share(current, wanted);
+               }
+
+               if (ThumbnailsDatabase.Exists(current)) _released = current;
+
+               ThumbnailsId = key;
+               Thumbnails = new(ThumbnailsDatabase, wanted);
+            }
+         }
+         catch (Exception e)
+         {
+            Logger.LogWarning("Failed To Share The Thumbnails Of: {}, Because: {}", FullPath, e.Message);
+         }
+
          // Whether the file has been read for where it was taken along with its information, for
          // it not to be read again for it below.
          bool located = false;
@@ -320,7 +373,7 @@ namespace Arcadeia
                // No embedded subtitles to fall back on - queue for whisper transcription, which is
                // CPU-heavy and runs on a separate, decoupled background worker so scanning itself
                // stays fast. See Services/TranscriptionService.cs.
-               Services.GetRequiredService<ITranscriptionQueue>().Enqueue(Id);
+               Services.GetRequiredService<ITranscriptionQueue>().Enqueue(MediaLibrary.Key(Id));
             }
          }
          else if (Settings.CurrentValue.Scanner.ForceDetectMissingSubtitles)
@@ -343,7 +396,13 @@ namespace Arcadeia
          {
             if (Thumbnails.Initialized)
             {
-               if ((Created || Modified) && (Checksum != Original?.Checksum))
+               if (adopted)
+               {
+                  // Another has the same file and its thumbnails are there already, so only
+                  // those that are missing of them are generated.
+                  GenerateThumbnails();
+               }
+               else if ((Created || Modified) && (Checksum != Original?.Checksum))
                {
                   // Try to regenerate thumbnails for the file.
                   GenerateThumbnails(force: true);
@@ -475,6 +534,69 @@ namespace Arcadeia
          }
 
          return BitConverter.ToString(hasher.GetCurrentHash()).Replace("-", "").ToLower();
+      }
+
+      /// <summary>
+      /// What the thumbnails of a file of a checksum and a size are stored by, or null of a file
+      /// that has no checksum, the thumbnails of which are stored by its id.
+      /// </summary>
+      public static string? KeyOfThumbnails(string? checksum, long size)
+      {
+         return string.IsNullOrEmpty(checksum) ? null : checksum + "-" + size;
+      }
+
+      protected override void Saved()
+      {
+         base.Saved();
+
+         var released = _released;
+
+         _released = null;
+
+         if (released is null) return;
+
+         // Only once the index is known to have the thumbnails elsewhere, and they're there. The
+         // file may have been given back what it had before it was saved, as it is when it's
+         // changed by a client that has it as it was, and those it was to let go of are then
+         // still its own.
+         string held = Original?.ThumbnailsId ?? Id!;
+
+         if (released == held || !ThumbnailsDatabase.Exists(held)) return;
+
+         ReleaseThumbnails(released);
+      }
+
+      /// <summary>
+      /// Deletes the thumbnails stored by a key unless a file of any library still has them,
+      /// other than this one as the index has it. They're kept whenever that can't be told, and
+      /// are then left for the cleanup to find.
+      /// </summary>
+      private void ReleaseThumbnails(string key)
+      {
+         try
+         {
+            // Those stored by the id of the file are its own.
+            if (key != Id)
+            {
+               if (Services.GetService(typeof(IMediaLibraryProvider)) is not IMediaLibraryProvider libraries) return;
+
+               // Some of the libraries can't be asked, and any of them may have these.
+               if (!libraries.Complete) return;
+
+               long holders = libraries.All.Sum(library => library.Index.Count("thumbnailsId", key));
+
+               // This file itself, where the index has yet to be told that it no longer has them.
+               if (Original?.ThumbnailsId == key) holders--;
+
+               if (holders > 0) return;
+            }
+
+            ThumbnailsDatabase.DeleteThumbnails(key);
+         }
+         catch (Exception e)
+         {
+            Logger.LogWarning("Failed To Release The Thumbnails Of: {}, Because: {}", FullPath, e.Message);
+         }
       }
 
       /// <summary>
@@ -650,7 +772,7 @@ namespace Arcadeia
 
                   Deleted = true;
 
-                  Thumbnails?.DeleteAll();
+                  if (!string.IsNullOrEmpty(Id)) ReleaseThumbnails(ThumbnailsId ?? Id);
 
                   return;
                }

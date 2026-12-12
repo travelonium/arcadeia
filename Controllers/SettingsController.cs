@@ -25,6 +25,8 @@ using Microsoft.Extensions.Options;
 using Arcadeia.Configuration;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Authorization;
+using Arcadeia.Security;
 
 // For more information on enabling MVC for empty projects, visit https://go.microsoft.com/fwlink/?LinkID=397860
 
@@ -70,6 +72,26 @@ namespace Arcadeia.Controllers
          "Security",
          "Logging"
       ];
+
+      /// <summary>
+      /// The settings that can be changed in here. Where the index is isn't one of them: it's
+      /// set where the instance is deployed and never by a client.
+      /// </summary>
+      private string[] Writable => [.. _whitelist.Except(["Solr"])];
+
+      /// <summary>What's left of each section for a user who isn't an admin, the rest being told to nobody else.</summary>
+      private static readonly Dictionary<string, string[]?> _unprivileged = new()
+      {
+         ["Thumbnails"] = ["Video", "Photo", "Audio"],
+         ["Streaming"] = null,
+         ["SupportedExtensions"] = null,
+         ["Transcription"] = ["Enabled", "Language"],
+         ["Scanner"] = [],
+         ["Security"] = null,
+         ["Solr"] = null,
+         ["Library"] = null,
+      };
+
       public SettingsController(IConfiguration configuration,
                                               IScannerService scannerService,
                                               ILogger<SettingsController> logger,
@@ -97,7 +119,19 @@ namespace Arcadeia.Controllers
 
          var json = (await Task.Run(() => configuration.ToJson(_whitelist))) as JsonObject;
 
+         // The users who aren't admins are told only what the UI needs of the settings. On a public
+         // instance they're told whole as ever, but for the passwords of the mounts.
+         bool privileged = !settings.CurrentValue.Security.Authentication.Enabled || User.IsInRole(Users.UserRoles.Admin);
+
          if (json is not null)
+         {
+            // The index is searched through the application alone, wherever it is
+            json["Solr"] = new JsonObject { ["URL"] = SolrController.Path };
+
+            if (!privileged) Redact(json);
+         }
+
+         if (json is not null && privileged)
          {
             json["System"] = new JsonObject
             {
@@ -121,7 +155,10 @@ namespace Arcadeia.Controllers
                   ["Models"] = JsonNode.Parse(JsonSerializer.Serialize(AvailableModels())),
                },
             };
+         }
 
+         if (json is not null)
+         {
             // Add an Available key for each mount. Note: an empty Mounts list is indistinguishable
             // from an empty object once round-tripped through IConfiguration, so a plain `as` cast
             // (rather than AsArray(), which throws on the wrong node type) is used here.
@@ -136,25 +173,8 @@ namespace Arcadeia.Controllers
                      var mount = settings.CurrentValue.Mounts.FirstOrDefault(mount => mount.Folder == item?["Folder"]?.ToString());
                      if (mount is null) continue;
 
-                     // Mask the password in Options
-                     /*
-                     if (!string.IsNullOrEmpty(mount.Options))
-                     {
-                        var options = mount.Options.Split(',');
-                        for (int i = 0; i < options.Length; i++)
-                        {
-                           if (options[i].StartsWith("password=", StringComparison.OrdinalIgnoreCase))
-                           {
-                              var parts = options[i].Split('=');
-                              if (parts.Length == 2)
-                              {
-                                 options[i] = $"password={new string('*', parts[1].Length)}";
-                              }
-                           }
-                        }
-                        item["Options"] = string.Join(",", options);
-                     }
-                     */
+                     // The passwords in the options are never told, see MountOptions
+                     item["Options"] = MountOptions.Masked(mount.Options);
 
                      var fileSystemMount = fileSystemService.Mounts.Where(x => x.Folder == mount.Folder).FirstOrDefault();
                      if (fileSystemMount is not null)
@@ -169,6 +189,17 @@ namespace Arcadeia.Controllers
                   }
                }
             }
+
+            // What of the disk the library of whoever asks is, for the UI to offer what's theirs to do
+            var folders = HttpContext.RequestServices.GetRequiredService<IMediaLibrary>().Folders;
+
+            json["Library"] = new JsonObject
+            {
+               ["Home"] = folders.Home,
+               ["Folders"] = new JsonArray([.. folders.All.Select(folder => (JsonNode)JsonValue.Create(folder))]),
+               // Whether all of it may be changed, or the home alone
+               ["Restricted"] = !User.IsPrivileged(settings.CurrentValue) && settings.CurrentValue.Security.Authentication.Enabled,
+            };
 
             // Add Scanning and Cleaning keys to Scanner
             var scanner = json["Scanner"];
@@ -197,11 +228,13 @@ namespace Arcadeia.Controllers
             return StatusCode(401, new { message = "The library is read-only." });
          }
 
+         var library = HttpContext.RequestServices.GetRequiredService<IMediaLibrary>();
+
          if (string.IsNullOrEmpty(path))
          {
-            scannerService.QueueScan();
+            scannerService.QueueScan(library);
          }
-         else if (!scannerService.QueueScan(path))
+         else if (!scannerService.QueueScan(library, path))
          {
             // A folder alone, which is to be one that's scanned or in one
             return BadRequest(new { message = "The folder isn't in one of the folders that are scanned." });
@@ -214,6 +247,7 @@ namespace Arcadeia.Controllers
       [HttpPost]
       [Route("scanner/cleanup")]
       [Produces("application/json")]
+      [Authorize(Policy = Access.Admin)]
       public IActionResult Cleanup()
       {
          if (settings.CurrentValue.Security.Library.ReadOnly)
@@ -230,6 +264,7 @@ namespace Arcadeia.Controllers
       [HttpPost]
       [Produces("application/json")]
       [Consumes("application/json")]
+      [Authorize(Policy = Access.Admin)]
       public async Task<IActionResult> Post([FromBody] JsonObject configuration)
       {
          if (settings.CurrentValue.Security.Settings.ReadOnly)
@@ -240,7 +275,14 @@ namespace Arcadeia.Controllers
          try
          {
             // Validate top-level keys against the allowed list
-            var invalidKeys = configuration.Select(x => x.Key).Except(_whitelist).ToList();
+            var invalidKeys = configuration.Select(x => x.Key).Except(Writable).ToList();
+
+            // Whether the users are to sign in is set in the settings file alone
+            if (configuration["Security"] is JsonObject security && security.ContainsKey("Authentication"))
+            {
+               invalidKeys.Add("Security:Authentication");
+            }
+
             if (invalidKeys.Count != 0)
             {
                return BadRequest(new
@@ -264,6 +306,20 @@ namespace Arcadeia.Controllers
             if (provider == null)
             {
                return StatusCode(500, new { message = "No writable JSON configuration providers are available." });
+            }
+
+            // A masked password stands for the one that's stored
+            if (configuration["Mounts"] is JsonArray mounts)
+            {
+               foreach (var item in mounts)
+               {
+                  if (item is not JsonObject mount || mount["Options"]?.GetValue<string>() is not string options) continue;
+
+                  var folder = mount["Folder"]?.ToString();
+                  var stored = settings.CurrentValue.Mounts.FirstOrDefault(x => x.Folder == folder && x.Device == mount["Device"]?.ToString());
+
+                  mount["Options"] = MountOptions.Restored(options, stored?.Options);
+               }
             }
 
             // Save the changes to the appropriate file
@@ -291,6 +347,22 @@ namespace Arcadeia.Controllers
             logger.LogError(ex, "Error Updating Settings, Because: {}", ex.Message);
 
             return StatusCode(500, new { message = "An error occurred while updating the settings.", error = ex.Message });
+         }
+      }
+
+      /// <summary>Removes from the settings what's told to the admins alone.</summary>
+      private static void Redact(JsonObject json)
+      {
+         foreach (var section in json.Select(x => x.Key).ToList())
+         {
+            if (!_unprivileged.TryGetValue(section, out var keys))
+            {
+               json.Remove(section);
+            }
+            else if (keys is not null && json[section] is JsonObject values)
+            {
+               foreach (var key in values.Select(x => x.Key).Except(keys).ToList()) values.Remove(key);
+            }
          }
       }
 

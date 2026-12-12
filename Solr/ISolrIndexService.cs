@@ -27,6 +27,12 @@ namespace Arcadeia.Solr
 {
    public interface ISolrIndexService<T>
    {
+      /// <summary>The name of the core this is the index of.</summary>
+      string Core { get; }
+
+      /// <summary>The full address of the core.</summary>
+      string URL { get; }
+
       SolrQueryResults<T> Get(ISolrQuery query, ICollection<SortOrder> orders);
       SolrQueryResults<T> Get(string field, string value);
       SolrQueryResults<T> Get(ISolrQuery query);
@@ -48,6 +54,12 @@ namespace Arcadeia.Solr
 
       /// <summary>Deletes the document of an id, which is all that's to be known of it.</summary>
       bool Delete(string id);
+
+      /// <summary>
+      /// Deletes the documents of a folder and of all there is in it, which are left where they
+      /// are on the disk. It's for a folder that's no longer of the library.
+      /// </summary>
+      bool DeleteUnder(string folder);
       bool Clear();
       bool ClearHistory();
 

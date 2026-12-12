@@ -60,6 +60,8 @@ namespace Arcadeia.Tests
             {
                 Library = new SecurityLibrarySettings { ReadOnly = readOnly },
                 Settings = new SecuritySettingsSettings { ReadOnly = false },
+                // A public instance, where the read-only setting alone tells what may be changed
+                Authentication = new SecurityAuthenticationSettings { Enabled = false },
             };
             return settings;
         }
@@ -69,11 +71,18 @@ namespace Arcadeia.Tests
             var settings = new Mock<IOptionsMonitor<Settings>>();
             settings.Setup(m => m.CurrentValue).Returns(CreateSettings(_root, readOnly));
 
+            // The library is of the one folder, all of which may be changed
+            var folders = new LibraryFolders(null, null, null, [_root], []);
+            mediaLibrary ??= new Mock<IMediaLibrary>();
+            mediaLibrary.Setup(m => m.Folders).Returns(folders);
+            mediaLibrary.Setup(m => m.Contains(It.IsAny<string?>())).Returns((string? path) => folders.Contains(path));
+            mediaLibrary.Setup(m => m.IsWritable(It.IsAny<string?>(), It.IsAny<bool>())).Returns((string? path, bool _) => folders.Contains(path));
+
             return new LibraryController(Mock.Of<IServiceProvider>(),
-                                         (mediaLibrary ?? new Mock<IMediaLibrary>()).Object,
+                                         mediaLibrary.Object,
                                          settings.Object,
                                          Mock.Of<IThumbnailsDatabase>(),
-                                         new NotificationService(Mock.Of<IHubContext<SignalRHub>>()),
+                                         new NotificationService(Mock.Of<IHubContext<SignalRHub>>(), Options.Create(settings.Object.CurrentValue)),
                                          NullLogger<MediaContainer>.Instance);
         }
 

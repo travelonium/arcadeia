@@ -36,7 +36,9 @@ export class Thumbnail extends Component {
         this.state = {
             index: -1,
             loaded: true,
-            id: this.props.source?.id,
+            // what the thumbnails are stored by, which is what the file holds when it has a
+            // checksum, so they're shared by whoever has the same file, and its id otherwise
+            id: this.props.source?.thumbnailsId ?? this.props.source?.id,
             type: this.props.source?.type,
             count: (this.props.animated === false) ? Math.min(thumbnails, 1) : thumbnails
         };

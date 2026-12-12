@@ -20,6 +20,8 @@
 
 import Card from 'react-bootstrap/Card';
 import { toast } from 'react-toastify';
+import { useSelector } from 'react-redux';
+import { selectIsAdmin } from '../../features/auth/slice';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Container, Row, Col, ListGroup, Spinner, Badge, Button } from 'react-bootstrap';
 
@@ -113,6 +115,8 @@ function Loading() {
 }
 
 export default function About() {
+    // a component is updated by an admin alone, which everyone is on a public instance
+    const admin = useSelector(selectIsAdmin);
     const [about, setAbout] = useState(null);
     const [updates, setUpdates] = useState({});
     const unmounted = useRef(false);
@@ -227,7 +231,7 @@ export default function About() {
                     {update.latest} available
                 </Badge>
                 {
-                    update.updatable && (
+                    update.updatable && admin && (
                         <Button className="shadow-none" variant="outline-info" size="sm" onClick={() => onUpdate(name)}>
                             Update
                         </Button>

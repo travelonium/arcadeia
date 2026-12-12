@@ -35,5 +35,32 @@ namespace Arcadeia
       void ClearCache(string path);
       IDisposable LockPaths(params string[] paths);
       bool IsLocked(string? path);
+
+      /// <summary>The index of the library, which is the core of its user.</summary>
+      Solr.ISolrIndexService<Models.MediaContainer> Index { get; }
+
+      /// <summary>The name of the core of the library.</summary>
+      string Core { get; }
+
+      /// <summary>The folders of the library as they are at the moment.</summary>
+      LibraryFolders Folders { get; }
+
+      /// <summary>Whether a path is in the library, see <see cref="LibraryFolders.Contains"/>.</summary>
+      bool Contains(string? path);
+
+      /// <summary>
+      /// Whether what's at a path may be changed by whoever asks: anything of the library by one
+      /// who's privileged, and what's in the home of the user by anyone else.
+      /// </summary>
+      bool IsWritable(string? path, bool privileged);
+
+      /// <summary>
+      /// What's stored of an id in this library, or null when it isn't of it. It's asked before
+      /// anything is made of an id a client gives.
+      /// </summary>
+      Models.MediaContainer? Find(string? id);
+
+      /// <summary>What the transcription queue knows a video of this library by.</summary>
+      string Key(string id);
    }
 }

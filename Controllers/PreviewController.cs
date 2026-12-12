@@ -220,8 +220,7 @@ namespace Arcadeia.Controllers
       /// </summary>
       private string? VideoPath(string id)
       {
-         using IServiceScope scope = _services.CreateScope();
-         ISolrIndexService<Models.MediaContainer> solrIndexService = scope.ServiceProvider.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();
+         var solrIndexService = _mediaLibrary.Index;
          var container = solrIndexService.Get("id", id).FirstOrDefault();
 
          if ((container?.Type != MediaContainerType.Video.ToString()) || (container.FullPath == null) || !System.IO.File.Exists(container.FullPath)) return null;

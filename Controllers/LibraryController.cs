@@ -31,6 +31,8 @@ using Arcadeia.Solr;
 
 // For more information on enabling MVC for empty projects, visit https://go.microsoft.com/fwlink/?LinkID=397860
 
+using Arcadeia.Security;
+
 namespace Arcadeia.Controllers
 {
    [ApiController]
@@ -147,17 +149,17 @@ namespace Arcadeia.Controllers
                 name.IndexOfAny(['/', '\\']) < 0;
       }
 
+      /// <summary>
+      /// Whether the caller may change what's at a path: it's to be in their library, and in
+      /// their home unless they're an admin, as the folders assigned to a user may be of others too.
+      /// </summary>
       private bool IsPathAllowed(string path)
       {
-         string fullPath = Path.GetFullPath(path);
-         return _settings.CurrentValue.Scanner.Folders.Concat(_settings.CurrentValue.Scanner.WatchedFolders).Any(folder =>
-         {
-            string folderPath = Path.GetFullPath(folder);
-            if (fullPath.Length < folderPath.Length) return false;
-            return fullPath.StartsWith(folderPath, StringComparison.OrdinalIgnoreCase) &&
-                   (fullPath.Length == folderPath.Length || fullPath[folderPath.Length] == Path.DirectorySeparatorChar);
-         });
+         return _mediaLibrary.IsWritable(path, User.IsPrivileged(_settings.CurrentValue));
       }
+
+      /// <summary>The user to tell of what's done for the caller.</summary>
+      private string? Caller => _mediaLibrary.Folders.Owner;
 
       /// <summary>
       /// Reset what the UI is not allowed to update of a file or a folder to what is stored of it. The
@@ -174,6 +176,7 @@ namespace Arcadeia.Controllers
          modified.TranscriptLanguage = stored.TranscriptLanguage;
          modified.TranscriptSegments = stored.TranscriptSegments;
          modified.Subtitles = stored.Subtitles;
+         modified.ThumbnailsId = stored.ThumbnailsId;
          modified.Fingerprint = stored.Fingerprint;
          modified.Sharpness = stored.Sharpness;
          modified.Url = stored.Url;
@@ -197,7 +200,9 @@ namespace Arcadeia.Controllers
 
          path = Platform.Separator.Path + path;
 
-         if (!IsPathAllowed(path)) {
+         // What a user makes of a file of theirs, such as a favorite, is kept in their own index,
+         // so it's allowed of anything in their library. Renaming and moving are another matter.
+         if (!_mediaLibrary.Contains(path)) {
             return Problem(title: "Bad Request", detail: "The path is invalid or inaccessible.", statusCode: 400);
          }
 
@@ -229,6 +234,12 @@ namespace Arcadeia.Controllers
             // Validate the destination of a possible rename before the container acts upon it.
             if (modified.Name != mediaContainer.Name || modified.Path != mediaContainer.Path)
             {
+               // It's the file or the folder itself that's renamed or moved, wherever the request says it is
+               if (string.IsNullOrEmpty(mediaContainer.FullPath) || !IsPathAllowed(mediaContainer.FullPath))
+               {
+                  return Problem(title: "Permission Denied", detail: "It can't be renamed or moved from where it is.", statusCode: 403);
+               }
+
                if (!IsNameValid(modified.Name) || string.IsNullOrEmpty(modified.Path) || !IsPathAllowed(Path.Combine(modified.Path, modified.Name!)))
                {
                   return Problem(title: "Bad Request", detail: "The name or path is invalid.", statusCode: 400);
@@ -435,7 +446,7 @@ namespace Arcadeia.Controllers
             // Process uploaded file...
             // FIXME: Don't rely on or trust the FileName property without validation.
 
-            Progress<float> processingProgress = new(async value => await _notificationService.ShowUploadProgressAsync(Path.Combine(path, file.FileName), fullPath, value));
+            Progress<float> processingProgress = new(async value => await _notificationService.ShowUploadProgressAsync(Caller, Path.Combine(path, file.FileName), fullPath, value));
 
             try
             {
@@ -588,8 +599,7 @@ namespace Arcadeia.Controllers
       {
          try
          {
-            using IServiceScope scope = _services.CreateScope();
-            ISolrIndexService<Models.MediaContainer> solrIndexService = scope.ServiceProvider.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();
+            var solrIndexService = _mediaLibrary.Index;
 
             // A file that was in the library already has been overwritten, which is no duplicate.
             if (solrIndexService.Get("fullPath", fullPath).Count > 0) return null;
@@ -624,8 +634,7 @@ namespace Arcadeia.Controllers
       {
          try
          {
-            using IServiceScope scope = _services.CreateScope();
-            ISolrIndexService<Models.MediaContainer> solrIndexService = scope.ServiceProvider.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();
+            var solrIndexService = _mediaLibrary.Index;
 
             // The index may be behind the disk, so only a file that's still there stands in for the URL.
             var candidates = solrIndexService.Get("url", url).Where(candidate => (candidate.FullPath != null) && System.IO.File.Exists(candidate.FullPath));
@@ -820,13 +829,8 @@ namespace Arcadeia.Controllers
       [Produces("application/json")]
       public ActionResult<Models.MediaMetadata> Metadata(string id)
       {
-         Models.MediaContainer? container;
-
-         using (IServiceScope scope = _services.CreateScope())
-         {
-            ISolrIndexService<Models.MediaContainer> solrIndexService = scope.ServiceProvider.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();
-            container = solrIndexService.Get("id", id).FirstOrDefault();
-         }
+         // Of the library of whoever asks alone
+         Models.MediaContainer? container = _mediaLibrary.Find(id);
 
          if ((container?.FullPath == null) || !System.IO.File.Exists(container.FullPath))
          {
@@ -917,13 +921,8 @@ namespace Arcadeia.Controllers
       /// </summary>
       private Models.MediaContainer? StoredVideo(string id)
       {
-         Models.MediaContainer? container;
-
-         using (IServiceScope scope = _services.CreateScope())
-         {
-            ISolrIndexService<Models.MediaContainer> solrIndexService = scope.ServiceProvider.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();
-            container = solrIndexService.Get("id", id).FirstOrDefault();
-         }
+         // Of the library of whoever asks alone
+         Models.MediaContainer? container = _mediaLibrary.Find(id);
 
          if ((container?.FullPath == null) || (container.Type != MediaContainerType.Video.ToString()) || !System.IO.File.Exists(container.FullPath))
          {
@@ -948,8 +947,9 @@ namespace Arcadeia.Controllers
          if (stored == null) return NotFound();
 
          var queue = _services.GetRequiredService<ITranscriptionQueue>();
+         var key = _mediaLibrary.Key(id);
 
-         return TranscriptStatusOf(stored, queue.State(id), queue.Outcome(id), queue.Progress(id));
+         return TranscriptStatusOf(stored, queue.State(key), queue.Outcome(key), queue.Progress(key));
       }
 
       // POST: /api/library/transcript/{id}
@@ -978,10 +978,11 @@ namespace Arcadeia.Controllers
          }
 
          var queue = _services.GetRequiredService<ITranscriptionQueue>();
+         var key = _mediaLibrary.Key(id);
 
-         queue.Demand(id);
+         queue.Demand(key);
 
-         return Accepted(TranscriptStatusOf(stored, queue.State(id), queue.Outcome(id), queue.Progress(id)));
+         return Accepted(TranscriptStatusOf(stored, queue.State(key), queue.Outcome(key), queue.Progress(key)));
       }
 
       // GET: /api/library/clear/history
@@ -995,8 +996,7 @@ namespace Arcadeia.Controllers
             return Problem(title: "Permission Denied", detail: "The library is read-only.", statusCode: 403);
          }
 
-         using IServiceScope scope = _services.CreateScope();
-         ISolrIndexService<Models.MediaContainer> solrIndexService = scope.ServiceProvider.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();
+         var solrIndexService = _mediaLibrary.Index;
          if (solrIndexService.ClearHistory())
          {
             return Ok();

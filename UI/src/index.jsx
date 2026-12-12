@@ -19,6 +19,8 @@
  */
 
 import App from './App';
+import Gate from './components/Gate';
+import { watchUnauthorized } from './features/auth/intercept';
 import React from 'react';
 import { Provider } from 'react-redux';
 import { store, persistor } from './store';
@@ -49,7 +51,8 @@ async function initServiceWorker() {
     }
 
     try {
-        const response = await fetch('/api/settings', {
+        // asked of what answers whether anyone's signed in or not
+        const response = await fetch('/api/auth/status', {
             method: "GET",
             headers: {
                 accept: "application/json",
@@ -93,13 +96,15 @@ async function unregisterExistingSW() {
 
 initServiceWorker();
 
+watchUnauthorized(store);
+
 root.render(
     <BrowserRouter basename={baseUrl}>
         <Provider store={store}>
             <PersistGate loading={null} persistor={persistor}>
-                <React.StrictMode>
+                <React.StrictMode><Gate>
                     <App />
-                </React.StrictMode>
+                </Gate></React.StrictMode>
             </PersistGate>
         </Provider>
         <ToastContainer position="bottom-center" limit={3} autoClose={4000} transition={Slide} closeButton={false} hideProgressBar newestOnTop />

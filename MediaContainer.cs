@@ -40,6 +40,14 @@ namespace Arcadeia
 
       protected readonly IProgress<float>? Progress;
 
+      private readonly Solr.ISolrIndexService<Models.MediaContainer>? _index;
+
+      /// <summary>
+      /// The index the container is stored in, which is the one of its library: each user has a
+      /// library and an index of their own.
+      /// </summary>
+      protected Solr.ISolrIndexService<Models.MediaContainer> Index => _index ?? MediaLibrary.Index;
+
       private bool _disposed;
 
       #region Fields
@@ -152,8 +160,7 @@ namespace Arcadeia
                   return result;
             }
 
-            using IServiceScope scope = Services.CreateScope();
-            ISolrIndexService<Models.MediaContainer> solrIndexService = scope.ServiceProvider.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();
+            var solrIndexService = Index;
 
             if (string.IsNullOrEmpty(Id))
             {
@@ -438,26 +445,31 @@ namespace Arcadeia
                             // Optional Named Arguments
                             string? id = null, string? path = null,
                             IProgress<float>? progress = null
+      ) : this(null, logger, services, settings, thumbnailsDatabase, mediaLibrary, id, path, progress)
+      {
+      }
+
+      /// <summary>
+      /// The constructor of a library itself, which is given its index as it's the one the rest
+      /// have theirs of.
+      /// </summary>
+      protected MediaContainer(Solr.ISolrIndexService<Models.MediaContainer>? index,
+                               ILogger<MediaContainer> logger,
+                               IServiceProvider services,
+                               IOptionsMonitor<Settings> settings,
+                               IThumbnailsDatabase thumbnailsDatabase,
+                               IMediaLibrary? mediaLibrary,
+                               string? id, string? path,
+                               IProgress<float>? progress
       )
       {
+         _index = index;
          Logger = logger;
          Services = services;
          Settings = settings;
          ThumbnailsDatabase = thumbnailsDatabase;
          MediaLibrary = mediaLibrary ?? (IMediaLibrary) this;
          Progress = progress;
-
-         // The Solr service needs to be initialized only once when the MediaLibrary is instantiated
-         // but before the Load() is called and therefore we do it here.
-         if (GetType().ToMediaContainerType() == MediaContainerType.Library)
-         {
-            // Consume the scoped Solr Index Service.
-            using IServiceScope scope = Services.CreateScope();
-            ISolrIndexService<Models.MediaContainer> solrIndexService = scope.ServiceProvider.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();
-
-            // Initialize the Solr Index Service.
-            solrIndexService.Initialize();
-         }
 
          Models.MediaContainer? model = Load(id: id, path: path);
 
@@ -714,8 +726,7 @@ namespace Arcadeia
             throw new ArgumentNullException(nameof(Id), "The Id cannot be null or empty.");
          }
 
-         using IServiceScope scope = Services.CreateScope();
-         ISolrIndexService<Models.MediaContainer> solrIndexService = scope.ServiceProvider.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();
+         var solrIndexService = Index;
 
          return solrIndexService.Count("parent", Id) > 0;
       }
@@ -740,8 +751,7 @@ namespace Arcadeia
 
          if (Deleted && !HasChildren())
          {
-            using IServiceScope scope = Services.CreateScope();
-            ISolrIndexService<Models.MediaContainer> solrIndexService = scope.ServiceProvider.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();
+            var solrIndexService = Index;
 
             result = solrIndexService.Delete(Model);
 
@@ -761,8 +771,7 @@ namespace Arcadeia
 
          if (Created)
          {
-            using IServiceScope scope = Services.CreateScope();
-            ISolrIndexService<Models.MediaContainer> solrIndexService = scope.ServiceProvider.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();
+            var solrIndexService = Index;
 
             var model = Model;
             result = solrIndexService.Add(model);
@@ -773,6 +782,8 @@ namespace Arcadeia
                Original = model;
 
                Logger.LogInformation("{} Added: {}", Type, FullPath);
+
+               Saved();
             }
 
             return result;
@@ -791,8 +802,7 @@ namespace Arcadeia
                }
             }
 
-            using IServiceScope scope = Services.CreateScope();
-            ISolrIndexService<Models.MediaContainer> solrIndexService = scope.ServiceProvider.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();
+            var solrIndexService = Index;
 
             result = solrIndexService.Update(model);
 
@@ -801,6 +811,8 @@ namespace Arcadeia
                Original = model;
 
                Logger.LogInformation("{} Updated: {}", Type, FullPath);
+
+               Saved();
             }
 
             return result;
@@ -834,6 +846,14 @@ namespace Arcadeia
       #endregion // Public Methods
 
       #region Overridable
+
+      /// <summary>
+      /// Called once the MediaContainer has been added to or updated in the index, for what is
+      /// only to be done when the index is known to have it as it is now.
+      /// </summary>
+      protected virtual void Saved()
+      {
+      }
 
       /// <summary>
       /// Checks whether or not this MediaContainer has physical existence. It shall be overridden
@@ -876,8 +896,7 @@ namespace Arcadeia
 
       protected Models.MediaContainer? Load(string? id = null, string? path = null)
       {
-         using IServiceScope scope = Services.CreateScope();
-         ISolrIndexService<Models.MediaContainer> solrIndexService = scope.ServiceProvider.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();
+         var solrIndexService = Index;
 
          string value = id ?? path ?? "Library";
          string field = (id != null) ? "id" : (path != null) ? "fullPath" : "type";

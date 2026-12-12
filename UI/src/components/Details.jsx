@@ -556,7 +556,7 @@ export class Details extends Component {
                     {
                         (source.thumbnails > 0) ?
                         <div className="details-preview">
-                            <img src={"/api/thumbnails/" + source.id + "/large.jpg"} alt={source.name + " Preview"} />
+                            <img src={"/api/thumbnails/" + (source.thumbnailsId ?? source.id) + "/large.jpg"} alt={source.name + " Preview"} />
                             {(source.duration > 0) ? <span className="property">{duration(source.duration)}</span> : <></>}
                         </div> : <></>
                     }

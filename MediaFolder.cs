@@ -153,8 +153,7 @@ namespace Arcadeia
 
          try
          {
-            using IServiceScope scope = Services.CreateScope();
-            ISolrIndexService<Models.MediaContainer> solrIndexService = scope.ServiceProvider.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();
+            var solrIndexService = Index;
 
             // Rewrite the paths of all the descendants directly in the index rather than loading
             // each of them, as that would mark them deleted while their parents still point to the

@@ -20,6 +20,8 @@
 
 import { toast } from 'react-toastify';
 import About from './settings/About';
+import Users from './settings/Users';
+import Account from './settings/Account';
 import Mounts from './settings/Mounts';
 import Logging from './settings/Logging';
 import Scanner from './settings/Scanner';
@@ -31,6 +33,7 @@ import { Container, Row, Col } from 'react-bootstrap';
 import { useDispatch, useSelector } from 'react-redux';
 import { useLocation, useNavigate } from 'react-router';
 import { readSettings } from '../features/settings/slice';
+import { selectIsAdmin, selectUser } from '../features/auth/slice';
 import React, { useState, useEffect, useCallback } from 'react';
 
 export default function Settings() {
@@ -43,15 +46,33 @@ export default function Settings() {
     const { error } = useSelector((state) => state.settings);
     const settings = useSelector((state) => state.settings.current);
 
+    // the settings of the server are an admin's alone, which everyone is on a public instance.
+    // The rest are left with what's kept in the browser, their account and what the instance is
+    const admin = useSelector(selectIsAdmin);
+    const user = useSelector(selectUser);
+    const tabs = [
+        admin && ["scanner", "bi-binoculars", "Media Scanner", Scanner],
+        admin && ["mounts", "bi-hdd-network", "Network Mounts", Mounts],
+        admin && ["transcoding", "bi-arrow-repeat", "Transcoding", Transcoding],
+        admin && ["transcription", "bi-mic", "Transcription", Transcription],
+        ["interface", "bi-window", "Interface", Interface],
+        admin && ["logging", "bi-file-earmark-text", "Logging", Logging],
+        admin && user && ["users", "bi-people", "Users", Users],
+        user && ["account", "bi-person-circle", "Account", Account],
+        ["about", "bi-info-circle", "About", About],
+    ].filter(Boolean);
+    const first = tabs[0][0];
+    const known = tabs.some(([key]) => key === getActiveKey());
+
     const [activeKey, setActiveKey] = useState(getActiveKey);
 
     // handle redirection on mount
     useEffect(() => {
-        if (location.pathname === '/settings') {
-            const scanner = encodeURI("/settings/scanner" + location.search);
-            navigate(scanner, {replace: true});
+        // to the first of the tabs there are for whoever it is, as is one who asks for a tab that isn't theirs
+        if ((location.pathname === '/settings') || !known) {
+            navigate(encodeURI(`/settings/${first}` + location.search), {replace: true});
         }
-    }, [location.pathname, location.search, navigate]);
+    }, [location.pathname, location.search, navigate, first, known]);
 
     // update the active key when the route changes
     useEffect(() => {
@@ -90,52 +111,20 @@ export default function Settings() {
                                 <h1>Settings</h1>
                             </Container>
                             <Nav variant="pills" className="flex-column">
-                                <Nav.Item>
-                                    <Nav.Link eventKey="scanner"><i className="bi bi-binoculars me-3"></i>Media Scanner</Nav.Link>
-                                </Nav.Item>
-                                <Nav.Item>
-                                    <Nav.Link eventKey="mounts"><i className="bi bi-hdd-network me-3"></i>Network Mounts</Nav.Link>
-                                </Nav.Item>
-                                <Nav.Item>
-                                    <Nav.Link eventKey="transcoding"><i className="bi bi-arrow-repeat me-3"></i>Transcoding</Nav.Link>
-                                </Nav.Item>
-                                <Nav.Item>
-                                    <Nav.Link eventKey="transcription"><i className="bi bi-mic me-3"></i>Transcription</Nav.Link>
-                                </Nav.Item>
-                                <Nav.Item>
-                                    <Nav.Link eventKey="interface"><i className="bi bi-window me-3"></i>Interface</Nav.Link>
-                                </Nav.Item>
-                                <Nav.Item>
-                                    <Nav.Link eventKey="logging"><i className="bi bi-file-earmark-text me-3"></i>Logging</Nav.Link>
-                                </Nav.Item>
-                                <Nav.Item>
-                                    <Nav.Link eventKey="about"><i className="bi bi-info-circle me-3"></i>About</Nav.Link>
-                                </Nav.Item>
+                                {tabs.map(([key, icon, title]) => (
+                                    <Nav.Item key={key}>
+                                        <Nav.Link eventKey={key}><i className={`bi ${icon} me-3`}></i>{title}</Nav.Link>
+                                    </Nav.Item>
+                                ))}
                             </Nav>
                         </Col>
                         <Col className="content" sm={9}>
                             <Tab.Content>
-                                <Tab.Pane eventKey="scanner">
-                                    {activeKey === 'scanner' && <Scanner />}
-                                </Tab.Pane>
-                                <Tab.Pane eventKey="mounts">
-                                    {activeKey === 'mounts' && <Mounts />}
-                                </Tab.Pane>
-                                <Tab.Pane eventKey="transcoding">
-                                    {activeKey === 'transcoding' && <Transcoding />}
-                                </Tab.Pane>
-                                <Tab.Pane eventKey="transcription">
-                                    {activeKey === 'transcription' && <Transcription />}
-                                </Tab.Pane>
-                                <Tab.Pane eventKey="interface">
-                                    {activeKey === 'interface' && <Interface />}
-                                </Tab.Pane>
-                                <Tab.Pane eventKey="logging">
-                                    {activeKey === 'logging' && <Logging />}
-                                </Tab.Pane>
-                                <Tab.Pane eventKey="about">
-                                    {activeKey === 'about' && <About />}
-                                </Tab.Pane>
+                                {tabs.map(([key, , , Pane]) => (
+                                    <Tab.Pane key={key} eventKey={key}>
+                                        {activeKey === key && <Pane />}
+                                    </Tab.Pane>
+                                ))}
                             </Tab.Content>
                         </Col>
                     </Row>

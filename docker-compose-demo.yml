@@ -1,8 +1,13 @@
 services:
   app:
+    environment:
+      # The demo is public: there are no users and nobody signs in. What a visitor may change
+      # is told by Security.Library.ReadOnly and Security.Settings.ReadOnly alone.
+      - Security__Authentication__Enabled=false
     volumes: !override
       - data:/var/lib/app/data
       - uploads:/Uploads
+      - homes:/Homes
       - type: bind
         source: ./appsettings.Production.json
         target: /var/lib/app/appsettings.Production.json

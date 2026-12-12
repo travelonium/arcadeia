@@ -18,50 +18,76 @@
  *
  */
 
+using Arcadeia.Configuration;
 using Arcadeia.Hubs;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.Options;
 
 namespace Arcadeia.Services
 {
-    public class NotificationService(IHubContext<SignalRHub> hubContext)
+    /// <summary>
+    /// Tells the clients what goes on. Each user is told of their own library alone, and
+    /// everyone of everything on a public instance, where there are no users.
+    /// </summary>
+    public class NotificationService(IHubContext<SignalRHub> hubContext, IOptions<Settings> settings)
     {
         private readonly IHubContext<SignalRHub> _hubContext = hubContext;
 
-        public async Task ShowUploadProgressAsync(string item, string fullPath, float progress)
+        private readonly bool _enabled = settings.Value.Security.Authentication.Enabled;
+
+        /// <summary>The clients of a user, or all of them on a public instance.</summary>
+        private IClientProxy To(string? user)
         {
-            await _hubContext.Clients.All.SendAsync("ShowUploadProgress", item, fullPath, progress);
+            if (!_enabled) return _hubContext.Clients.All;
+
+            // nobody's told of a library that's nobody's yet
+            return (user is null) ? _hubContext.Clients.Clients([]) : _hubContext.Clients.User(user);
+        }
+
+        /// <summary>The clients of the admins, who alone are told of what's of the whole instance.</summary>
+        private IClientProxy Admins => _enabled ? _hubContext.Clients.Group(SignalRHub.Admins) : _hubContext.Clients.All;
+
+        public async Task ShowUploadProgressAsync(string? user, string item, string fullPath, float progress)
+        {
+            await To(user).SendAsync("ShowUploadProgress", item, fullPath, progress);
         }
 
         public async Task ShowUpdateProgressAsync(string uuid, string title, string item, int index, int total)
         {
-            await _hubContext.Clients.All.SendAsync("ShowUpdateProgress", uuid, title, item, index, total);
+            await Admins.SendAsync("ShowUpdateProgress", uuid, title, item, index, total);
         }
 
         public async Task UpdateCancelledAsync(string uuid, string title)
         {
-            await _hubContext.Clients.All.SendAsync("UpdateCancelled", uuid, title);
+            await Admins.SendAsync("UpdateCancelled", uuid, title);
         }
 
-        public async Task ShowScanProgressAsync(string uuid, string title, string path, string item, int index, int total)
+        public async Task ShowScanProgressAsync(string? user, string uuid, string title, string path, string item, int index, int total)
         {
-            await _hubContext.Clients.All.SendAsync("ShowScanProgress", uuid, title, path, item, index, total);
+            await To(user).SendAsync("ShowScanProgress", uuid, title, path, item, index, total);
         }
 
-        public async Task ScanCancelledAsync(string uuid, string title, string path)
+        public async Task ScanCancelledAsync(string? user, string uuid, string title, string path)
         {
-            await _hubContext.Clients.All.SendAsync("ScanCancelled", uuid, title, path);
+            await To(user).SendAsync("ScanCancelled", uuid, title, path);
         }
 
         /// <summary>
         /// Tells that where the transcription of a video is at has changed, by its Id alone:
         /// whoever shows it asks for the rest.
         /// </summary>
-        public async Task TranscriptionChangedAsync(string id)
+        public async Task TranscriptionChangedAsync(string? user, string id)
         {
-            await _hubContext.Clients.All.SendAsync("TranscriptionChanged", id);
+            await To(user).SendAsync("TranscriptionChanged", id);
         }
 
-        public async Task RefreshAsync(string path)
+        public async Task RefreshAsync(string? user, string path)
+        {
+            await To(user).SendAsync("Refresh", path);
+        }
+
+        /// <summary>Tells everyone who's told of anything to show their library anew.</summary>
+        public async Task RefreshAllAsync(string path)
         {
             await _hubContext.Clients.All.SendAsync("Refresh", path);
         }

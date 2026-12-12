@@ -26,6 +26,15 @@ using Arcadeia.Hubs;
 using Arcadeia.Solr;
 using System.Net;
 using SolrNet;
+using System.Threading.RateLimiting;
+using Arcadeia.Controllers;
+using Arcadeia.Security;
+using Arcadeia.Users;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace Arcadeia
 {
@@ -116,6 +125,8 @@ namespace Arcadeia
 
          services.AddControllersWithViews();
 
+         ConfigureAuthentication(services);
+
          // Instantiate the SignalR Hub and NotificationService
          services.AddSignalR(options =>
          {
@@ -125,6 +136,7 @@ namespace Arcadeia
          }).AddMessagePackProtocol();
 
          services.AddSingleton<NotificationService>();
+         services.AddSingleton<HubConnections>();
 
          // Instantiate and configure an HTTPClient
          services.AddHttpClient();
@@ -132,44 +144,30 @@ namespace Arcadeia
          // Configure the Solr Index Service
          services.AddSolrNet<Models.MediaContainer>(provider =>
          {
-            var server = "http://solr:8983";
-            var url = provider.GetRequiredService<IOptions<SolrSettings>>().Value.URL;
-
-            if (!string.IsNullOrEmpty(url))
-            {
-               string? runningInContainer = Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER");
-
-               // Check if it starts with "http://" or "https://"
-               if (url.StartsWith("http://") || url.StartsWith("https://")) return url;
-
-               if (string.IsNullOrEmpty(runningInContainer) || !runningInContainer.Equals("true", StringComparison.OrdinalIgnoreCase))
-               {
-                  server = "http://localhost";
-               }
-
-               // Check if it starts with "/solr/"
-               if (url.StartsWith("/solr/")) return $"{server}" + url;
-
-               // Check if it starts with "solr/"
-               if (url.StartsWith("solr/")) return $"{server}/" + url;
-
-               // Check if it starts with "/"
-               if (url.StartsWith('/')) return $"{server}/solr" + url;
-
-               // Must be the core name
-               return $"{server}/solr/" + url;
-            }
-
-            throw new ArgumentException("The Solr URL is either null or empty.");
+            return SolrEndpoint.Resolve(provider.GetRequiredService<IOptions<SolrSettings>>().Value.URL);
          });
 
-         services.AddScoped<ISolrIndexService<Models.MediaContainer>, SolrIndexService<Models.MediaContainer, ISolrOperations<Models.MediaContainer>>>();
+         // The index of each core, as every user has one of their own. There's no index to be
+         // had of the container itself: it's always the one of a library.
+         services.AddSingleton<ISolrIndexFactory, SolrIndexFactory>();
+         services.AddSingleton<ISolrCores, SolrCores>();
 
          // Instantiate the ThumbnailsDatabase
          services.AddSingleton<IThumbnailsDatabase, ThumbnailsDatabase>();
 
          // Instantiate the MediaLibrary
-         services.AddSingleton<IMediaLibrary, MediaLibrary>();
+         services.AddSingleton<IMediaLibraryProvider, MediaLibraryProvider>();
+
+         // The library of whoever asks, which there's none of but in a request
+         services.AddHttpContextAccessor();
+         services.AddScoped(provider =>
+         {
+            var context = provider.GetRequiredService<IHttpContextAccessor>().HttpContext
+                          ?? throw new InvalidOperationException("There's no request to tell whose library is asked for.");
+
+            return provider.GetRequiredService<IMediaLibraryProvider>().For(context.User)
+                   ?? throw new InvalidOperationException("The library of the user is unavailable.");
+         });
 
          // Instantiate the BackgroundTaskQueue used by the Scanner
          services.AddSingleton<IBackgroundTaskQueue, BackgroundTaskQueue>();
@@ -233,6 +231,84 @@ namespace Arcadeia
          }
       }
 
+      /// <summary>
+      /// The signing in of the users and what they're allowed, see AccessHandler for how a
+      /// public instance with the authentication disabled is let through.
+      /// </summary>
+      private void ConfigureAuthentication(IServiceCollection services)
+      {
+         var data = Configuration.GetValue<string>("Thumbnails:Database:Path") ?? "data";
+         var days = Configuration.GetValue<int?>("Security:Authentication:ExpirationDays") ?? 30;
+
+         services.AddSingleton<IUserStore, UserStore>();
+
+         // The keys the cookies are protected with are kept with the data, or everyone would be
+         // signed out whenever the container is recreated.
+         services.AddDataProtection()
+                 .SetApplicationName("Arcadeia")
+                 .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(data, "keys")));
+
+         services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+                 .AddCookie(options =>
+                 {
+                    options.Cookie.Name = "Arcadeia";
+                    options.Cookie.HttpOnly = true;
+                    options.Cookie.IsEssential = true;
+                    // Never sent along with a request of another site, which is what keeps one
+                    // from acting as the user who's signed in.
+                    options.Cookie.SameSite = SameSiteMode.Strict;
+                    options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+                    options.ExpireTimeSpan = TimeSpan.FromDays(days);
+                    options.SlidingExpiration = true;
+
+                    // It's an API that's asked, which is answered with a status and never redirected
+                    options.Events.OnRedirectToLogin = context =>
+                    {
+                       context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                       return Task.CompletedTask;
+                    };
+                    options.Events.OnRedirectToAccessDenied = context =>
+                    {
+                       context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                       return Task.CompletedTask;
+                    };
+
+                    // A cookie is good only for as long as the user it was issued to is who they were
+                    options.Events.OnValidatePrincipal = async context =>
+                    {
+                       var users = context.HttpContext.RequestServices.GetRequiredService<IUserStore>();
+                       var user = context.Principal?.Id() is string id ? users.Get(id) : null;
+
+                       if (user is null || user.Disabled || user.Stamp != context.Principal?.FindFirst(Access.Stamp)?.Value)
+                       {
+                          context.RejectPrincipal();
+                          await context.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+                       }
+                    };
+                 });
+
+         services.AddSingleton<IAuthorizationHandler, AccessHandler>();
+
+         var user = new AuthorizationPolicyBuilder().AddRequirements(new AccessRequirement(admin: false)).Build();
+         var admin = new AuthorizationPolicyBuilder().AddRequirements(new AccessRequirement(admin: true)).Build();
+
+         services.AddAuthorizationBuilder()
+                 .SetDefaultPolicy(user)
+                 // Everything is for the users alone unless it says otherwise
+                 .SetFallbackPolicy(user)
+                 .AddPolicy(Access.Admin, admin);
+
+         services.AddRateLimiter(options =>
+         {
+            options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
+            // The guessing of passwords is slowed down to a few tries a minute from an address
+            options.AddPolicy(AuthController.RateLimit, context => RateLimitPartition.GetFixedWindowLimiter(
+               context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+               _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
+         });
+      }
+
       // This method gets called by the runtime. Use this method to configure the HTTP request pipeline.
       public void Configure(IApplicationBuilder app, IWebHostEnvironment env)
       {
@@ -260,6 +336,9 @@ namespace Arcadeia
          app.UseSpaStaticFiles();
 
          app.UseRouting();
+
+         app.UseRateLimiter();
+         app.UseAuthorization();
 
          app.UseSession();
          app.UseMiddleware<SessionMiddleware>();

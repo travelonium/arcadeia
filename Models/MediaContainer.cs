@@ -106,6 +106,13 @@ namespace Arcadeia.Models
       [SolrField("subtitles")]
       public string? Subtitles { get; set; }
 
+      /// <summary>
+      /// What the thumbnails of a file are stored by, which is what the file holds so they're
+      /// shared by whoever has the same file. Those of a file without one are stored by its id.
+      /// </summary>
+      [SolrField("thumbnailsId")]
+      public string? ThumbnailsId { get; set; }
+
       [SolrField("fingerprint")]
       public string? Fingerprint { get; set; }
 

@@ -33,6 +33,12 @@ namespace Arcadeia
 
       void Create(string id);
       bool Exists(string id);
+
+      /// <summary>
+      /// Copies the thumbnails of one row to another without touching the one they're copied
+      /// from, filling in only what's missing of the other when it's there already.
+      /// </summary>
+      bool Share(string from, string to);
       List<string> GetIds();
       int DeleteThumbnails(string id);
       byte[] GetThumbnail(string id, int index);

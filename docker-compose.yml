@@ -14,9 +14,16 @@ services:
     logging: *default-logging
     environment:
       - SOLR_HEAP=2g
+    # The configuration the cores of the users are created from is put in the Solr home once,
+    # next to the Library core, which is left as it is.
     command:
-      - solr-precreate
-      - Library
+      - bash
+      - -c
+      - >-
+        mkdir -p /var/solr/data/configsets &&
+        ( [ -d /var/solr/data/configsets/arcadeia ] ||
+          cp -r /opt/solr/server/solr/configsets/_default /var/solr/data/configsets/arcadeia ) &&
+        exec solr-precreate Library
     networks:
       - internal
     volumes:
@@ -56,7 +63,11 @@ services:
     networks:
       - internal
     volumes:
+      # the thumbnails, the users and the keys their sessions are protected with
+      - data:/var/lib/app/data
       - uploads:/Uploads
+      # the home folders of the users
+      - homes:/Homes
   apache:
     image: httpd:2.4.72
     restart: unless-stopped
@@ -84,5 +95,6 @@ networks:
   internal:
 volumes:
   uploads:
+  homes:
   solr:
   data:

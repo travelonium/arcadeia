@@ -29,6 +29,10 @@ dotnet test --logger "junit;LogFilePath=test-results/dotnet-junit.xml"
 | `MediaFileExtensionTests` | 19 | File extension extraction and content-type detection |
 | `ResolutionTypeTests` | 22 | Resolution parsing, comparison, equality operators, `GetHashCode` |
 | `PlatformTests` | 13 | Cross-platform behavior — executable extensions, path/root separators |
+| `SolrSelectTests` | 32 | The search proxy — allowed parameters, refused cross-core and write vectors |
+| `UserStoreTests` | 25 | Accounts — first admin created once, usernames, passwords, roles, security stamps |
+| `ThumbnailsDatabaseTests` | 8 | Thumbnail rows — atomic upsert, non-destructive sharing by content key, parameterized ids |
+| `MediaFolderRenameTests` (thumbnails) | 5 | Shared thumbnails — moved only once the index is told, kept while another file or an unopened library may have them |
 | **Total** | **128** | |
 
 ### Adding Tests
@@ -56,6 +60,8 @@ npm test
 |---|---|---|
 | `src/App.test.jsx` | 1 | App renders without crashing (jsdom, full Redux + Router setup) |
 | `src/features/ui/slice.test.js` | 11 | `queueUpload` URL deduplication logic |
+| `src/features/auth/slice.test.js` | 7 | Who is signed in, and what an admin, a user and a public instance may do |
+| `src/components/Settings.test.jsx` | 4 | The settings tabs offered to an admin, a user and a public instance |
 | **Total** | **12** | |
 
 ### Adding Tests

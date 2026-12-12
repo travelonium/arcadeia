@@ -53,6 +53,8 @@ namespace Arcadeia.Configuration
 
       public PlacesSettings Places { get; set; } = new();
 
+      public UsersSettings Users { get; set; } = new();
+
       [Required(ErrorMessage = "The 'Mounts' configuration is required.")]
       public required List<MountSettings> Mounts { get; set; } = [];
 
@@ -197,6 +199,21 @@ namespace Arcadeia.Configuration
    {
       [Required(ErrorMessage = "The 'URL' property is required for Solr settings.")]
       public required string URL { get; set; }
+
+      /// <summary>
+      /// The name of the configuration in the Solr home the cores of the users are created from.
+      /// The solr service of docker-compose.yml puts it in place.
+      /// </summary>
+      public string ConfigSet { get; set; } = "arcadeia";
+   }
+
+   public class UsersSettings
+   {
+      /// <summary>
+      /// The folder the home folders of the users are in, each named after its user. The home of
+      /// a user is their own library, which nobody else's reaches into.
+      /// </summary>
+      public string HomeRoot { get; set; } = "/Homes";
    }
 
    public class ScannerSettings
@@ -256,6 +273,22 @@ namespace Arcadeia.Configuration
 
       [Required(ErrorMessage = "The 'Settings' is required for security settings.")]
       public required SecuritySettingsSettings Settings { get; set; }
+
+      public SecurityAuthenticationSettings Authentication { get; set; } = new();
+   }
+
+   public class SecurityAuthenticationSettings
+   {
+      /// <summary>
+      /// Whether the users are to sign in. With it disabled the instance is public: there are no
+      /// users, and what anyone may change is left to the read-only settings. It's read at startup
+      /// and isn't to be changed but in the settings file.
+      /// </summary>
+      public bool Enabled { get; set; } = true;
+
+      /// <summary>How long a user who asked to be remembered stays signed in without a visit.</summary>
+      [Range(1, 3650, ErrorMessage = "ExpirationDays must be between 1 and 3650.")]
+      public int ExpirationDays { get; set; } = 30;
    }
 
    public class SecurityLibrarySettings

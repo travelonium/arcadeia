@@ -25,7 +25,6 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 const { env } = process;
 
-const solr = 'http://localhost';
 const target = env.ASPNETCORE_HTTPS_PORT
   ? `https://localhost:${env.ASPNETCORE_HTTPS_PORT}`
   : env.ASPNETCORE_URLS
@@ -101,14 +100,6 @@ export default defineConfig({
     proxy: {
       '/api': {
         target: target,
-        changeOrigin: true,
-        secure: false,
-        headers: {
-          Connection: 'Keep-Alive, Upgrade'
-        }
-      },
-      '/solr': {
-        target: solr,
         changeOrigin: true,
         secure: false,
         headers: {

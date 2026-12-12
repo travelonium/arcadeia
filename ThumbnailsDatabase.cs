@@ -106,10 +106,41 @@ namespace Arcadeia
 
       public void Create(string id)
       {
-         if (!RowExists("Thumbnails", "ID", id))
-         {
-            AddRow("Thumbnails", "ID", id);
-         }
+         // In one statement, as the row of a file is shared by whoever has the file and may be
+         // created by the scans of several of them at once.
+         using SqliteConnection connection = new(ConnectionString);
+         connection.Open();
+
+         using SqliteCommand command = new("INSERT INTO Thumbnails (ID) VALUES (@id) ON CONFLICT(ID) DO NOTHING", connection);
+         command.Parameters.Add("@id", SqliteType.Text).Value = id;
+         command.ExecuteNonQuery();
+      }
+
+      /// <summary>
+      /// Copies the thumbnails of one row to another, which is created for them unless it's
+      /// there already, in which case it's given only those it's missing. The row they're copied
+      /// from is left as it is, so nothing is lost should what follows fail.
+      /// </summary>
+      /// <returns><c>true</c> if there was a row to copy from and <c>false</c> otherwise.</returns>
+      public bool Share(string from, string to)
+      {
+         if (string.Equals(from, to, StringComparison.Ordinal)) return Exists(from);
+
+         var columns = Columns.Keys.Where(column => column != "ID").ToList();
+
+         string sql = "INSERT INTO Thumbnails (ID" + string.Concat(columns.Select(column => ", " + column)) + ") " +
+                      "SELECT @to" + string.Concat(columns.Select(column => ", " + column)) + " FROM Thumbnails WHERE ID=@from " +
+                      "ON CONFLICT(ID) DO " + (columns.Count == 0 ? "NOTHING" : "UPDATE SET " +
+                      string.Join(", ", columns.Select(column => column + " = COALESCE(Thumbnails." + column + ", excluded." + column + ")")));
+
+         using SqliteConnection connection = new(ConnectionString);
+         connection.Open();
+
+         using SqliteCommand command = new(sql, connection);
+         command.Parameters.Add("@to", SqliteType.Text).Value = to;
+         command.Parameters.Add("@from", SqliteType.Text).Value = from;
+
+         return command.ExecuteNonQuery() > 0;
       }
 
       public bool Exists(string id)
@@ -124,36 +155,25 @@ namespace Arcadeia
 
       public void SetThumbnail(string id, int index, ref byte[] data)
       {
-         if (!RowExists("Thumbnails", "ID", id))
-         {
-            AddRow("Thumbnails", "ID", id);
-         }
-
-         string column = "T" + index.ToString();
-         string sql = "UPDATE Thumbnails SET " + column + "= @" + column + " WHERE ID='" + id + "'";
-
-         using SqliteConnection connection = new(ConnectionString);
-         connection.Open();
-
-         using SqliteCommand command = new(sql, connection);
-         command.Parameters.Add("@" + column, SqliteType.Blob).Value = data;
-         command.ExecuteNonQuery();
+         SetThumbnail(id, "T" + index.ToString(), ref data);
       }
 
       public void SetThumbnail(string id, string label, ref byte[] data)
       {
-         if (!RowExists("Thumbnails", "ID", id))
-         {
-            AddRow("Thumbnails", "ID", id);
-         }
-
          string column = label.ToUpper();
-         string sql = "UPDATE Thumbnails SET " + column + "= @" + column + " WHERE ID='" + id + "'";
+
+         // The name of a column is of those of the table alone, as it's written into the statement
+         if (column == "ID" || !Columns.ContainsKey(column)) throw new ArgumentException($"The {label} is an invalid thumbnail label!");
+
+         // The row is created along with its thumbnail unless it's there, in the one statement.
+         string sql = "INSERT INTO Thumbnails (ID, " + column + ") VALUES (@id, @" + column + ") " +
+                      "ON CONFLICT(ID) DO UPDATE SET " + column + " = excluded." + column;
 
          using SqliteConnection connection = new(ConnectionString);
          connection.Open();
 
          using SqliteCommand command = new(sql, connection);
+         command.Parameters.Add("@id", SqliteType.Text).Value = id;
          command.Parameters.Add("@" + column, SqliteType.Blob).Value = data;
          command.ExecuteNonQuery();
       }
@@ -162,7 +182,7 @@ namespace Arcadeia
       {
          string column = label.ToUpper();
          byte[] thumbnail = Array.Empty<byte>();
-         string sql = "SELECT " + column + " FROM Thumbnails WHERE ID='" + id + "'";
+         string sql = "SELECT " + column + " FROM Thumbnails WHERE ID=@id";
 
          if (!Columns.ContainsKey(column)) return thumbnail;
 
@@ -171,6 +191,7 @@ namespace Arcadeia
             connection.Open();
 
             using SqliteCommand command = new(sql, connection);
+            command.Parameters.Add("@id", SqliteType.Text).Value = id;
             using var reader = command.ExecuteReader();
 
             while (reader.Read())
@@ -203,7 +224,7 @@ namespace Arcadeia
       {
          string column = label.ToUpper();
          byte[] thumbnail = Array.Empty<byte>();
-         string sql = "SELECT " + column + " FROM Thumbnails WHERE ID='" + id + "'";
+         string sql = "SELECT " + column + " FROM Thumbnails WHERE ID=@id";
 
          if (!Columns.ContainsKey(column)) return thumbnail;
 
@@ -212,6 +233,7 @@ namespace Arcadeia
             await connection.OpenAsync(cancellationToken);
 
             using SqliteCommand command = new(sql, connection);
+            command.Parameters.Add("@id", SqliteType.Text).Value = id;
             using var reader = await command.ExecuteReaderAsync(cancellationToken);
 
             while (await reader.ReadAsync(cancellationToken))
@@ -248,13 +270,14 @@ namespace Arcadeia
       public int GetThumbnailsCount(string id)
       {
          int count = 0;
-         string sql = "SELECT * FROM Thumbnails WHERE ID='" + id + "'";
+         string sql = "SELECT * FROM Thumbnails WHERE ID=@id";
 
          using (SqliteConnection connection = new(ConnectionString))
          {
             connection.Open();
 
             using SqliteCommand command = new(sql, connection);
+            command.Parameters.Add("@id", SqliteType.Text).Value = id;
             using var reader = command.ExecuteReader();
 
             while (reader.Read())
@@ -284,13 +307,14 @@ namespace Arcadeia
       public string[] GetNullColumns(string id)
       {
          var columns = new List<string>();
-         string sql = "SELECT * FROM Thumbnails WHERE ID='" + id + "'";
+         string sql = "SELECT * FROM Thumbnails WHERE ID=@id";
 
          using (SqliteConnection connection = new(ConnectionString))
          {
             connection.Open();
 
             using SqliteCommand command = new(sql, connection);
+            command.Parameters.Add("@id", SqliteType.Text).Value = id;
             using var reader = command.ExecuteReader();
 
             while (reader.Read())
@@ -494,12 +518,13 @@ namespace Arcadeia
       /// <returns><c>true</c> if the row exists and <c>false</c>< otherwise./returns>
       private bool RowExists(string table, string column, string value)
       {
-         string sql = "SELECT COUNT(*) FROM " + table + " WHERE " + column + "='" + value + "'";
+         string sql = "SELECT COUNT(*) FROM " + table + " WHERE " + column + "=@value";
 
          using SqliteConnection connection = new(ConnectionString);
          connection.Open();
 
          using SqliteCommand command = new(sql, connection);
+         command.Parameters.Add("@value", SqliteType.Text).Value = value;
          bool result = (Convert.ToInt32(command.ExecuteScalar()) > 0);
 
          return result;
@@ -619,12 +644,13 @@ namespace Arcadeia
 
       private int DeleteRow(string table, string column, string value)
       {
-         string sql = "DELETE FROM " + table + " WHERE " + column + "='" + value + "'";
+         string sql = "DELETE FROM " + table + " WHERE " + column + "=@value";
 
          using SqliteConnection connection = new(ConnectionString);
          connection.Open();
 
          using SqliteCommand command = new(sql, connection);
+         command.Parameters.Add("@value", SqliteType.Text).Value = value;
 
          return command.ExecuteNonQuery();
       }

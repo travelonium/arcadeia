@@ -1,0 +1,277 @@
+/*
+ *  Copyright © 2024 Travelonium AB
+ *
+ *  This file is part of Arcadeia.
+ *
+ *  Arcadeia is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU Affero General Public License as published
+ *  by the Free Software Foundation, either version 3 of the License, or
+ *  (at your option) any later version.
+ *
+ *  Arcadeia is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ *  GNU Affero General Public License for more details.
+ *
+ *  You should have received a copy of the GNU Affero General Public License
+ *  along with Arcadeia. If not, see <https://www.gnu.org/licenses/>.
+ *
+ */
+
+import SettingsHelp from './SettingsHelp';
+import { toast } from 'react-toastify';
+import { useCallback, useEffect, useState } from 'react';
+import { Badge, Button, Card, Col, Container, Form, Modal, Row, Spinner } from 'react-bootstrap';
+
+async function request(url, method = "GET", body = undefined) {
+    const response = await fetch(url, {
+        method,
+        headers: {
+            accept: "application/json",
+            ...((body !== undefined) && { "Content-Type": "application/json" }),
+        },
+        ...((body !== undefined) && { body: JSON.stringify(body) }),
+    });
+    if (!response.ok) {
+        let error = null;
+        try { error = await response.json(); } catch { /* an answer with nothing in it */ }
+        throw new Error(error?.message ?? error?.detail ?? error?.title ?? response.statusText ?? "The request failed.");
+    }
+    const text = await response.text();
+    return text ? JSON.parse(text) : null;
+}
+
+// the folders of a user as they're typed, one on each line
+const lines = (text) => text.split("\n").map((line) => line.trim()).filter((line) => line.length > 0);
+
+/**
+ * The dialog a user is created or changed in. A user that's created is given a name, a password
+ * and a role, and one that's there already a role, the folders they're assigned and whether
+ * they're disabled.
+ */
+function UserDialog({ user, show, onHide, onSaved }) {
+    const creating = !user;
+    // as the user is when the dialog is opened: it's made anew for each of them, see below
+    const [username, setUsername] = useState("");
+    const [password, setPassword] = useState("");
+    const [role, setRole] = useState(user?.role ?? "User");
+    const [folders, setFolders] = useState((user?.folders ?? []).join("\n"));
+    const [disabled, setDisabled] = useState(user?.disabled ?? false);
+    const [error, setError] = useState(null);
+    const [busy, setBusy] = useState(false);
+
+    const incomplete = creating && (!username.trim() || password.length < 8);
+
+    const onSubmit = async (event) => {
+        event.preventDefault();
+        if (incomplete || busy) return;
+        setBusy(true);
+        setError(null);
+        try {
+            const saved = creating
+                ? await request("/api/users", "POST", { username: username.trim(), password, role })
+                : await request(`/api/users/${user.id}`, "PATCH", { role, disabled, folders: lines(folders) });
+            onSaved?.(saved, creating);
+            onHide?.();
+        } catch (error) {
+            setError(error.message);
+            setBusy(false);
+        }
+    };
+
+    return (
+        <Modal show={show} onHide={onHide} centered>
+            <Form onSubmit={onSubmit} noValidate>
+                <Modal.Header closeButton>
+                    <Modal.Title>{creating ? "Add User" : `Edit ${user.username}`}</Modal.Title>
+                </Modal.Header>
+                <Modal.Body>
+                    {creating ? <>
+                        <Form.Group className="mb-3" controlId="user-username">
+                            <Form.Label>Username</Form.Label>
+                            <Form.Control autoComplete="off" autoFocus value={username} onChange={(event) => setUsername(event.target.value)} disabled={busy} />
+                            <Form.Text>Lowercase letters, digits, dots, dashes and underscores. It names the home folder of the user.</Form.Text>
+                        </Form.Group>
+                        <Form.Group className="mb-3" controlId="user-password">
+                            <Form.Label>Password</Form.Label>
+                            <Form.Control type="password" autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} disabled={busy} />
+                            <Form.Text>At least 8 characters.</Form.Text>
+                        </Form.Group>
+                    </> : <></>}
+                    <Form.Group className="mb-3" controlId="user-role">
+                        <Form.Label>Role</Form.Label>
+                        <Form.Select value={role} onChange={(event) => setRole(event.target.value)} disabled={busy}>
+                            <option value="User">User</option>
+                            <option value="Admin">Admin</option>
+                        </Form.Select>
+                        <Form.Text>An admin changes the settings, manages the users and may change anything in their library. A user changes only what&apos;s in their home folder.</Form.Text>
+                    </Form.Group>
+                    {!creating ? <>
+                        <Form.Group className="mb-3" controlId="user-folders">
+                            <Form.Label>Additional folders</Form.Label>
+                            <Form.Control as="textarea" rows={3} spellCheck={false} placeholder="/Network/Shared" value={folders} onChange={(event) => setFolders(event.target.value)} disabled={busy} />
+                            <Form.Text>The full path of each folder on its own line. They appear in the library of the user alongside their home folder{(role === "Admin") ? "" : " and are read-only to them"}. A folder that&apos;s removed is taken out of their library and left on the disk.</Form.Text>
+                        </Form.Group>
+                        <Form.Check type="switch" id="user-disabled" label="Disabled" checked={disabled} onChange={(event) => setDisabled(event.target.checked)} disabled={busy || user.self} />
+                        <Form.Text>A disabled user is signed out and can&apos;t sign in. Their library is kept.</Form.Text>
+                    </> : <></>}
+                    {error ? <div className="alert alert-danger py-2 mt-3 mb-0" role="alert">{error}</div> : <></>}
+                </Modal.Body>
+                <Modal.Footer>
+                    <Button variant="outline-secondary" onClick={onHide} disabled={busy}>Cancel</Button>
+                    <Button variant="primary" type="submit" disabled={incomplete || busy}>{creating ? "Add User" : "Save"}</Button>
+                </Modal.Footer>
+            </Form>
+        </Modal>
+    );
+}
+
+/** The dialog the password of another user is set in, which signs them out everywhere. */
+function ResetDialog({ user, show, onHide }) {
+    const [password, setPassword] = useState("");
+    const [error, setError] = useState(null);
+    const [busy, setBusy] = useState(false);
+
+    const onSubmit = async (event) => {
+        event.preventDefault();
+        if (password.length < 8 || busy) return;
+        setBusy(true);
+        setError(null);
+        try {
+            await request(`/api/users/${user.id}/password`, "POST", { password });
+            toast.success(`The password of ${user.username} has been reset.`);
+            onHide?.();
+        } catch (error) {
+            setError(error.message);
+            setBusy(false);
+        }
+    };
+
+    return (
+        <Modal show={show} onHide={onHide} centered>
+            <Form onSubmit={onSubmit} noValidate>
+                <Modal.Header closeButton>
+                    <Modal.Title>Reset Password{user ? ` of ${user.username}` : ""}</Modal.Title>
+                </Modal.Header>
+                <Modal.Body>
+                    <Form.Group controlId="reset-password">
+                        <Form.Label>New password</Form.Label>
+                        <Form.Control type="password" autoComplete="new-password" autoFocus value={password} onChange={(event) => setPassword(event.target.value)} disabled={busy} />
+                        <Form.Text>At least 8 characters. The user is signed out everywhere.</Form.Text>
+                    </Form.Group>
+                    {error ? <div className="alert alert-danger py-2 mt-3 mb-0" role="alert">{error}</div> : <></>}
+                </Modal.Body>
+                <Modal.Footer>
+                    <Button variant="outline-secondary" onClick={onHide} disabled={busy}>Cancel</Button>
+                    <Button variant="primary" type="submit" disabled={password.length < 8 || busy}>Reset Password</Button>
+                </Modal.Footer>
+            </Form>
+        </Modal>
+    );
+}
+
+export default function Users() {
+    const [users, setUsers] = useState(null);
+    const [editing, setEditing] = useState(null);   // a user, or true for a new one
+    const [resetting, setResetting] = useState(null);
+    const [deleting, setDeleting] = useState(null);
+    const [busy, setBusy] = useState(false);
+
+    const load = useCallback(async () => {
+        try {
+            setUsers(await request("/api/users"));
+        } catch (error) {
+            toast.error(error.message);
+            setUsers((users) => users ?? []);
+        }
+    }, []);
+
+    useEffect(() => { load(); }, [load]);
+
+    const onSaved = (saved, created) => {
+        toast.success(created ? `${saved.username} has been added.` : `${saved.username} has been updated.`);
+        load();
+    };
+
+    const onDelete = async () => {
+        if (!deleting || busy) return;
+        setBusy(true);
+        try {
+            await request(`/api/users/${deleting.id}`, "DELETE");
+            toast.success(`${deleting.username} has been deleted.`);
+            setDeleting(null);
+            await load();
+        } catch (error) {
+            toast.error(error.message);
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    return (
+        <Container className="users">
+            <Row className="align-items-center mb-2">
+                <Col className="my-1">
+                    <h2>Users</h2>
+                </Col>
+                <Col xs="auto">
+                    <Button variant="outline-info" size="sm" className="shadow-none" onClick={() => setEditing(true)}>
+                        <i className="bi bi-person-plus me-2"></i>Add User
+                    </Button>
+                </Col>
+            </Row>
+            <SettingsHelp section="users" />
+            <Row>
+                <Col>
+                    <Container>
+                        {(users === null) ? <div className="text-center py-4"><Spinner animation="border" size="sm" role="status" /></div> : <></>}
+                        {(users ?? []).map((user) => (
+                            <Row key={user.id} className="align-items-center mb-3">
+                                <Card className="px-0">
+                                    <Card.Header className="pe-2">
+                                        <Row className="align-items-center">
+                                            <Col className="text-truncate">
+                                                <b>{user.username}</b>
+                                                {user.self ? <span className="text-muted ms-2">(you)</span> : <></>}
+                                                <Badge bg={(user.role === "Admin") ? "info" : "secondary"} className="ms-2">{user.role}</Badge>
+                                                {user.disabled ? <Badge bg="warning" text="dark" className="ms-2">Disabled</Badge> : <></>}
+                                                {!user.available ? <Badge bg="danger" className="ms-2">Library unavailable</Badge> : <></>}
+                                            </Col>
+                                            <Col xs="auto">
+                                                <Button className="shadow-none me-2" variant="outline-secondary" size="sm" onClick={() => setEditing(user)}>Edit</Button>
+                                                <Button className="shadow-none me-2" variant="outline-secondary" size="sm" disabled={user.self} onClick={() => setResetting(user)}>Reset Password</Button>
+                                                <Button className="shadow-none" variant="outline-danger" size="sm" disabled={user.self || user.default} onClick={() => setDeleting(user)}>Delete</Button>
+                                            </Col>
+                                        </Row>
+                                    </Card.Header>
+                                    <Card.Body>
+                                        <Card.Text className="mb-1"><i className="bi bi-house text-info pe-2"></i><span className="text-break">{user.home}</span></Card.Text>
+                                        {user.default ? <Card.Text className="mb-1 text-muted"><i className="bi bi-collection text-info pe-2"></i>Has the original library and the folders of the Media Scanner.</Card.Text> : <></>}
+                                        {(user.folders ?? []).map((folder) => (
+                                            <Card.Text key={folder} className="mb-1"><i className="bi bi-folder text-info pe-2"></i><span className="text-break">{folder}</span></Card.Text>
+                                        ))}
+                                    </Card.Body>
+                                </Card>
+                            </Row>
+                        ))}
+                    </Container>
+                </Col>
+            </Row>
+            {/* each is made anew for whoever it's opened for, so nothing is left in it of the one before */}
+            <UserDialog key={(editing === true) ? "new" : (editing?.id ?? "none")} user={(editing === true) ? null : editing} show={editing !== null} onHide={() => setEditing(null)} onSaved={onSaved} />
+            <ResetDialog key={resetting?.id ?? "none"} user={resetting} show={resetting !== null} onHide={() => setResetting(null)} />
+            <Modal className="confirm-delete" show={deleting !== null} onHide={() => setDeleting(null)} size="sm" aria-labelledby="confirm-delete-user-title" centered>
+                <Modal.Body className="p-4">
+                    <h5 id="confirm-delete-user-title" className="mb-2">Delete {deleting?.username}?</h5>
+                    <p className="details mb-4">
+                        Their account and their library are removed, along with their favorites and history. The files in their home folder are left on the disk. This can&apos;t be undone.
+                    </p>
+                    <div className="d-flex justify-content-end gap-2">
+                        <Button variant="outline-secondary" onClick={() => setDeleting(null)} disabled={busy}>Cancel</Button>
+                        <Button variant="danger" autoFocus onClick={onDelete} disabled={busy}>Delete</Button>
+                    </div>
+                </Modal.Body>
+            </Modal>
+        </Container>
+    );
+}

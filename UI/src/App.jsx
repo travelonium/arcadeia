@@ -56,6 +56,9 @@ export class App extends Component {
 
     componentWillUnmount() {
         window.matchMedia('(prefers-color-scheme: dark)').removeEventListener('change', e => this.onSelectMode(this, e.matches ? 'dark' : 'light'));
+        // the connection is of the user who was signed in, and isn't kept for another
+        this.signalRConnection?.stop?.()?.catch?.(() => {});
+        this.signalRConnection = null;
     }
 
     onSelectMode(mode) {

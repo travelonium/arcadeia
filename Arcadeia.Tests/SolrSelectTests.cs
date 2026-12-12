@@ -1,0 +1,121 @@
+/*
+ *  Copyright © 2024 Travelonium AB
+ *
+ *  This file is part of Arcadeia.
+ *
+ *  Arcadeia is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU Affero General Public License as published
+ *  by the Free Software Foundation, either version 3 of the License, or
+ *  (at your option) any later version.
+ *
+ *  Arcadeia is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ *  GNU Affero General Public License for more details.
+ *
+ *  You should have received a copy of the GNU Affero General Public License
+ *  along with Arcadeia. If not, see <https://www.gnu.org/licenses/>.
+ *
+ */
+
+using Xunit;
+using Arcadeia.Solr;
+
+namespace Arcadeia.Tests
+{
+    public class SolrSelectTests
+    {
+        private static List<KeyValuePair<string, string>>? Build(out string? error, params (string, string)[] input)
+        {
+            return SolrSelect.Build(input.Select(x => new KeyValuePair<string, string>(x.Item1, x.Item2)), out error);
+        }
+
+        [Fact]
+        public void TheSearchOfTheLibrary_IsPassedOn()
+        {
+            var output = Build(out var error,
+                ("q", "holiday"),
+                ("fq", "-flags:Deleted"),
+                ("fq", "{!terms f=checksum}a,b,c"),
+                ("fq", "{!frange l=0 u=720 incu=false}min(def(width,0),def(height,0))"),
+                ("fl", "id,name,children:[subquery],duplicates:[subquery]"),
+                ("q.op", "AND"),
+                ("defType", "edismax"),
+                ("qf", "name_ngram^20"),
+                ("sort", "name asc"),
+                ("rows", "10000"),
+                ("start", "0"),
+                ("json.facet", "{\"checksums\":{\"type\":\"terms\",\"field\":\"checksum\"}}"),
+                ("children.q", "{!field f=parents v=$row.id}"),
+                ("children.fq", "-type:Folder"),
+                ("duplicates.q", "{!term f=checksum v=$row.checksum}"),
+                ("duplicates.fq", "-id:{!term f=id v=$row.id}"),
+                ("duplicates.rows", "0"));
+
+            Assert.Null(error);
+            Assert.NotNull(output);
+            Assert.Contains(output, x => x.Key == "children.q");
+            Assert.Equal(3, output.Count(x => x.Key == "fq"));
+        }
+
+        [Fact]
+        public void TheFormatAndTheMacros_AreForced()
+        {
+            var output = Build(out _, ("q", "*"), ("wt", "xml"), ("expandMacros", "true"), ("distrib", "true"));
+
+            Assert.NotNull(output);
+            Assert.Equal("json", Assert.Single(output, x => x.Key == "wt").Value);
+            Assert.Equal("false", Assert.Single(output, x => x.Key == "expandMacros").Value);
+            Assert.Equal("false", Assert.Single(output, x => x.Key == "distrib").Value);
+        }
+
+        [Theory]
+        [InlineData("shards")]
+        [InlineData("shards.qt")]
+        [InlineData("qt")]
+        [InlineData("stream.url")]
+        [InlineData("stream.file")]
+        [InlineData("stream.body")]
+        [InlineData("collection")]
+        [InlineData("_route_")]
+        [InlineData("useParams")]
+        [InlineData("json")]
+        [InlineData("json.params")]
+        [InlineData("json.queries")]
+        [InlineData("debug")]
+        [InlineData("tr")]
+        [InlineData("other.q")]
+        [InlineData("children.fromIndex")]
+        [InlineData("children.shards")]
+        public void WhatIsNotKnown_IsDropped(string name)
+        {
+            var output = Build(out var error, ("q", "*"), (name, "other"));
+
+            Assert.Null(error);
+            Assert.NotNull(output);
+            Assert.DoesNotContain(output, x => x.Key == name);
+        }
+
+        [Theory]
+        [InlineData("q", "{!join fromIndex=other from=id to=id}*:*")]
+        [InlineData("q", "{!join from=id to=parents}name:x")]
+        [InlineData("fq", "_query_:\"{!join FROMINDEX=other from=id to=id}*:*\"")]
+        [InlineData("fq", "{! join from=id to=id}*:*")]
+        [InlineData("fq", "{!type=join from=id to=id}*:*")]
+        [InlineData("fq", "{!v=$q}")]
+        [InlineData("fq", "{!graph from=id to=parents}id:x")]
+        [InlineData("fl", "id,other:[subquery fromIndex=other]")]
+        [InlineData("children.q", "{!join fromIndex=other from=id to=id}*:*")]
+        [InlineData("q", "${secret}")]
+        [InlineData("fq", "{!${parser} f=id}x")]
+        [InlineData("defType", "join")]
+        [InlineData("json.facet", "{\"x\":{\"type\":\"query\",\"q\":\"{!join fromIndex=other from=id to=id}*:*\"}}")]
+        public void WhatReachesElsewhere_IsRefused(string name, string value)
+        {
+            var output = Build(out var error, ("q", "*"), (name, value));
+
+            Assert.Null(output);
+            Assert.False(string.IsNullOrEmpty(error));
+        }
+    }
+}

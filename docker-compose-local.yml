@@ -1,4 +1,9 @@
 services:
+  # Solr isn't reachable through apache, so the application running locally reaches it on its own
+  # port, which is published to this machine alone
+  solr:
+    ports:
+      - "127.0.0.1:8983:8983"
   # arcadeia will be executed locally as opposed to in a container
   app: !reset null
   apache:

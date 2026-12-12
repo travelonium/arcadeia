@@ -29,6 +29,7 @@ import { flushSync } from 'react-dom';
 import { extract, withRouter } from '../utils';
 import { setTheme } from '../features/ui/slice';
 import { HistoryDropdown } from './toolbar/HistoryDropdown';
+import UserDropdown from './toolbar/UserDropdown';
 
 class NavMenu extends Component {
     static displayName = NavMenu.name;
@@ -189,6 +190,7 @@ class NavMenu extends Component {
                     <HistoryDropdown name="history" tooltip="History" limit={this.props.ui.history.items} solr={this.props.settings?.Solr?.URL} onSelect={this.onHistorySelect.bind(this)} disabled={disabled} />
                     <Flag button name="theme" true={"dark"} false={"light"} tooltip={(this.props.ui.theme === "dark") ? "Switch to Light" : "Switch to Dark"} value={this.props.ui.theme} set="bi-moon-stars" unset="bi-sun" onChange={this.onToggleTheme.bind(this)} />
                     <Button name="settings" icon="bi-gear" tooltip="Settings" onClick={() => this.props.navigate(settings)} />
+                    <UserDropdown />
                 </div>
             </header>
         );
