@@ -22,6 +22,7 @@ import Avatar from '../Avatar';
 import SettingsHelp from './SettingsHelp';
 import { nameOf } from '../../features/auth/slice';
 import { toast } from 'react-toastify';
+import { useSelector } from 'react-redux';
 import { useCallback, useEffect, useState } from 'react';
 import { Badge, Button, Card, Col, Container, Form, Modal, Row, Spinner } from 'react-bootstrap';
 
@@ -46,6 +47,9 @@ async function request(url, method = "GET", body = undefined) {
 // the folders of a user as they're typed, one on each line
 const lines = (text) => text.split("\n").map((line) => line.trim()).filter((line) => line.length > 0);
 
+// a folder as it's told from another, however it's written at its end
+const plain = (folder) => (folder ?? "").replace(/\/+$/, "");
+
 /**
  * The dialog a user is created or changed in. A user that's created is given a name, a password
  * and a role, and one that's there already a role, the folders they're assigned and whether
@@ -58,7 +62,12 @@ function UserDialog({ user, show, onHide, onSaved }) {
     const [password, setPassword] = useState("");
     const [nickname, setNickname] = useState(user?.nickname ?? "");
     const [role, setRole] = useState(user?.role ?? "User");
-    const [folders, setFolders] = useState((user?.folders ?? []).join("\n"));
+    // the folders of the network mounts are ticked, and the rest of those of the user are typed
+    const mounts = useSelector((state) => state.settings.current?.Mounts) ?? [];
+    const mounted = mounts.map((mount) => plain(mount.Folder)).filter((folder) => folder.length > 0);
+    const [ticked, setTicked] = useState((user?.folders ?? []).map(plain).filter((folder) => mounted.includes(folder)));
+    const [folders, setFolders] = useState((user?.folders ?? []).filter((folder) => !mounted.includes(plain(folder))).join("\n"));
+    const tick = (folder, value) => setTicked((ticked) => value ? [...ticked.filter((item) => item !== folder), folder] : ticked.filter((item) => item !== folder));
     const [disabled, setDisabled] = useState(user?.disabled ?? false);
     const [error, setError] = useState(null);
     const [busy, setBusy] = useState(false);
@@ -87,7 +96,7 @@ function UserDialog({ user, show, onHide, onSaved }) {
         try {
             const saved = creating
                 ? await request("/api/users", "POST", { username: username.trim(), password, role, nickname: nickname.trim() })
-                : await request(`/api/users/${user.id}`, "PATCH", { role, disabled, folders: lines(folders), nickname: nickname.trim() });
+                : await request(`/api/users/${user.id}`, "PATCH", { role, disabled, folders: [...mounted.filter((folder) => ticked.includes(folder)), ...lines(folders)], nickname: nickname.trim() });
             onSaved?.(saved, creating);
             onHide?.();
         } catch (error) {
@@ -129,10 +138,25 @@ function UserDialog({ user, show, onHide, onSaved }) {
                         <Form.Text>An admin changes the settings, manages the users and may change anything in their library. A user changes only what&apos;s in their home folder.</Form.Text>
                     </Form.Group>
                     {!creating ? <>
+                        {(mounts.length > 0) ? <Form.Group className="mb-3">
+                            <Form.Label>Network mounts</Form.Label>
+                            {mounts.map((mount) => {
+                                const folder = plain(mount.Folder);
+                                return (
+                                    <Form.Check key={folder} type="checkbox" id={"user-mount-" + folder} checked={ticked.includes(folder)} onChange={(event) => tick(folder, event.target.checked)} disabled={busy}
+                                        label={<>
+                                            <span className="text-break">{folder}</span>
+                                            <span className="text-muted ms-2 text-break">{mount.Device}</span>
+                                            {(mount.Available === false) ? <span className="text-warning ms-2">unavailable</span> : <></>}
+                                        </>} />
+                                );
+                            })}
+                            <Form.Text>The mounts that are ticked appear in the library of the user{(role === "Admin") ? "" : " and are read-only to them"}.</Form.Text>
+                        </Form.Group> : <></>}
                         <Form.Group className="mb-3" controlId="user-folders">
-                            <Form.Label>Additional folders</Form.Label>
-                            <Form.Control as="textarea" rows={3} spellCheck={false} placeholder="/Network/Shared" value={folders} onChange={(event) => setFolders(event.target.value)} disabled={busy} />
-                            <Form.Text>The full path of each folder on its own line. They appear in the library of the user alongside their home folder{(role === "Admin") ? "" : " and are read-only to them"}. A folder that&apos;s removed is taken out of their library and left on the disk.</Form.Text>
+                            <Form.Label>{(mounts.length > 0) ? "Other folders" : "Additional folders"}</Form.Label>
+                            <Form.Control as="textarea" rows={3} spellCheck={false} placeholder={(mounts.length > 0) ? "/Network/Shared/Films" : "/Network/Shared"} value={folders} onChange={(event) => setFolders(event.target.value)} disabled={busy} />
+                            <Form.Text>The full path of each folder on its own line, such as one inside a mount. They appear in the library of the user alongside their home folder{(role === "Admin") ? "" : " and are read-only to them"}. A folder that&apos;s removed is taken out of their library and left on the disk.</Form.Text>
                         </Form.Group>
                         <Form.Check type="switch" id="user-disabled" label="Disabled" checked={disabled} onChange={(event) => setDisabled(event.target.checked)} disabled={busy || user.self} />
                         <Form.Text>A disabled user is signed out and can&apos;t sign in. Their library is kept.</Form.Text>

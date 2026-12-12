@@ -96,7 +96,10 @@ namespace Arcadeia.Controllers
                return null;
             }
 
-            if (!Directory.Exists(fullPath))
+            // That of a mount may be assigned while what it's of can't be reached
+            bool mount = settings.CurrentValue.Mounts.Any(mount => LibraryPaths.Normalize(mount.Folder) == fullPath);
+
+            if (!mount && !Directory.Exists(fullPath))
             {
                error = $"{fullPath} isn't there.";
                return null;

@@ -118,7 +118,7 @@ Each category has a severity dropdown. Selecting a level saves immediately. Leve
 Shown to admins when authentication is enabled. It lists every account with its role, its home folder and the additional folders assigned to it.
 
 - **Add User** creates an account with a username, a password and a role. The user gets an empty library of their own and a home folder named after them under `Users.HomeRoot`.
-- **Edit** changes the role, assigns or removes additional folders (full paths, one per line) and disables the account. An assigned folder is scanned into that user's library; a removed one is taken out of their library and left on disk. Disabling signs the user out at once and keeps their library.
+- **Edit** changes the role, assigns or removes additional folders (a tick box for each network mount, and full paths, one per line, for any other folder) and disables the account. An assigned folder is scanned into that user's library; a removed one is taken out of their library and left on disk. Disabling signs the user out at once and keeps their library.
 - **Reset Password** sets a new password and signs the user out everywhere.
 - **Delete** removes the account and its library (favorites, views, history). The files in the home folder stay on disk. Your own account, the last admin and the account that holds the original library cannot be deleted; the latter can be disabled.
 
