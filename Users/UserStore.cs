@@ -69,6 +69,15 @@ namespace Arcadeia.Users
             """;
          command.ExecuteNonQuery();
 
+         // Added after the first of the databases were created
+         command.CommandText = "SELECT COUNT(*) FROM pragma_table_info('Users') WHERE name = 'Nickname'";
+
+         if (Convert.ToInt64(command.ExecuteScalar()) == 0)
+         {
+            command.CommandText = "ALTER TABLE Users ADD COLUMN Nickname TEXT NULL";
+            command.ExecuteNonQuery();
+         }
+
          // The pictures of the users are kept apart from them, as they're read only when asked for
          command.CommandText = """
             CREATE TABLE IF NOT EXISTS Pictures (
@@ -95,7 +104,7 @@ namespace Arcadeia.Users
          var users = new Dictionary<string, User>();
 
          using var command = connection.CreateCommand();
-         command.CommandText = "SELECT Id, Username, PasswordHash, Role, Core, Folders, Disabled, Stamp, Created FROM Users";
+         command.CommandText = "SELECT Id, Username, PasswordHash, Role, Core, Folders, Disabled, Stamp, Created, Nickname FROM Users";
 
          using var reader = command.ExecuteReader();
          while (reader.Read())
@@ -111,6 +120,7 @@ namespace Arcadeia.Users
                Disabled = reader.GetInt64(6) != 0,
                Stamp = reader.GetString(7),
                Created = DateTime.Parse(reader.GetString(8), null, System.Globalization.DateTimeStyles.RoundtripKind),
+               Nickname = reader.IsDBNull(9) ? null : reader.GetString(9),
             };
 
             users[user.Id] = user;
@@ -140,6 +150,7 @@ namespace Arcadeia.Users
          command.Parameters.AddWithValue("@disabled", user.Disabled ? 1 : 0);
          command.Parameters.AddWithValue("@stamp", user.Stamp);
          command.Parameters.AddWithValue("@created", user.Created.ToString("O"));
+         command.Parameters.AddWithValue("@nickname", (object?)user.Nickname ?? DBNull.Value);
       }
 
       private static string NewStamp() => Guid.NewGuid().ToString("N");
@@ -190,8 +201,8 @@ namespace Arcadeia.Users
             // The first user is inserted only into an empty table, in the one statement, so that
             // two setups at once can't both succeed.
             command.CommandText = """
-               INSERT INTO Users (Id, Username, PasswordHash, Role, Core, Folders, Disabled, Stamp, Created)
-               SELECT @id, @username, @hash, @role, @core, @folders, @disabled, @stamp, @created
+               INSERT INTO Users (Id, Username, PasswordHash, Role, Core, Folders, Disabled, Stamp, Created, Nickname)
+               SELECT @id, @username, @hash, @role, @core, @folders, @disabled, @stamp, @created, @nickname
                WHERE NOT EXISTS (SELECT 1 FROM Users WHERE Username = @username)
                """ + (first ? " AND NOT EXISTS (SELECT 1 FROM Users)" : "");
 
@@ -211,11 +222,17 @@ namespace Arcadeia.Users
       {
          if (!UserRoles.IsValid(user.Role)) throw new ArgumentException("There's no such role.");
 
+         var nickname = Nicknames.Normalize(user.Nickname);
+
+         if (!Nicknames.IsValid(nickname)) throw new ArgumentException(Nicknames.Rule);
+
          lock (_lock)
          {
             if (!_users.TryGetValue(user.Id, out var existing)) return false;
 
             var updated = user.Clone();
+
+            updated.Nickname = nickname;
 
             // The name of a user never changes, as their home folder is named after it
             updated.Username = existing.Username;
@@ -232,7 +249,7 @@ namespace Arcadeia.Users
             using var connection = Open();
             using var command = connection.CreateCommand();
             command.CommandText = """
-               UPDATE Users SET PasswordHash = @hash, Role = @role, Core = @core, Folders = @folders, Disabled = @disabled, Stamp = @stamp
+               UPDATE Users SET PasswordHash = @hash, Role = @role, Core = @core, Folders = @folders, Disabled = @disabled, Stamp = @stamp, Nickname = @nickname
                WHERE Id = @id
                """;
 

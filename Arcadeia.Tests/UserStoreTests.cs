@@ -271,5 +271,80 @@ namespace Arcadeia.Tests
             Assert.Null(ProfilePicture.Make(Image(ImageMagick.MagickFormat.Bmp)));
             Assert.Null(ProfilePicture.Make(Image(ImageMagick.MagickFormat.Tiff)));
         }
+
+        [Fact]
+        public void ANickname_IsSet_Kept_AndTakenAway_WithoutEndingASession()
+        {
+            var store = CreateStore();
+            var user = store.Create("alice", "correct horse", UserRoles.User)!;
+
+            Assert.Null(user.Nickname);
+
+            user.Nickname = "  Alice in Wonderland ";
+            Assert.True(store.Update(user));
+
+            var updated = store.Get(user.Id)!;
+
+            Assert.Equal("Alice in Wonderland", updated.Nickname);
+            Assert.Equal(user.Stamp, updated.Stamp);
+            Assert.Equal("alice", updated.Username);
+
+            // They're still found by the name they sign in with, and by that alone
+            Assert.NotNull(store.Find("alice"));
+            Assert.Null(store.Find("Alice in Wonderland"));
+
+            Assert.Equal("Alice in Wonderland", CreateStore().Get(user.Id)!.Nickname);
+
+            updated.Nickname = "   ";
+            Assert.True(store.Update(updated));
+            Assert.Null(store.Get(user.Id)!.Nickname);
+        }
+
+        [Fact]
+        public void ANickname_IsOfOneLine_AndNoLongerThanItMayBe()
+        {
+            Assert.True(Nicknames.IsValid(null));
+            Assert.True(Nicknames.IsValid("Ömer 🎬 O'Neil"));
+            Assert.True(Nicknames.IsValid(new string('a', Nicknames.MaximumLength)));
+            Assert.False(Nicknames.IsValid(new string('a', Nicknames.MaximumLength + 1)));
+            Assert.False(Nicknames.IsValid("two\nlines"));
+            Assert.Null(Nicknames.Normalize(" \t "));
+
+            var store = CreateStore();
+            var user = store.Create("alice", "correct horse", UserRoles.User)!;
+
+            user.Nickname = "two\nlines";
+            Assert.Throws<ArgumentException>(() => store.Update(user));
+        }
+
+        [Fact]
+        public void ADatabase_FromBeforeTheNicknames_IsGivenThem()
+        {
+            Directory.CreateDirectory(_directory);
+
+            using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={DatabasePath}"))
+            {
+                connection.Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = """
+                    CREATE TABLE Users (Id TEXT PRIMARY KEY NOT NULL, Username TEXT NOT NULL UNIQUE, PasswordHash TEXT NOT NULL, Role TEXT NOT NULL,
+                                        Core TEXT NULL, Folders TEXT NOT NULL DEFAULT '[]', Disabled INTEGER NOT NULL DEFAULT 0, Stamp TEXT NOT NULL, Created TEXT NOT NULL);
+                    INSERT INTO Users (Id, Username, PasswordHash, Role, Stamp, Created) VALUES ('1', 'old', 'x', 'Admin', 's', '2026-01-01T00:00:00.0000000Z');
+                    """;
+                command.ExecuteNonQuery();
+            }
+
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+
+            var store = CreateStore();
+            var user = store.Get("1")!;
+
+            Assert.Equal("old", user.Username);
+            Assert.Null(user.Nickname);
+
+            user.Nickname = "Old Timer";
+            Assert.True(store.Update(user));
+            Assert.Equal("Old Timer", CreateStore().Get("1")!.Nickname);
+        }
     }
 }

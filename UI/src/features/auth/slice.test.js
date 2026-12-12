@@ -19,7 +19,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import reducer, { initialState, readStatus, signIn, selectIsAdmin, selectUser } from './slice';
+import reducer, { initialState, readStatus, signIn, setNickname, nameOf, selectIsAdmin, selectUser } from './slice';
 
 const fulfilled = (thunk, payload) => ({ type: thunk.fulfilled.type, payload });
 
@@ -65,5 +65,20 @@ describe('what one may do', () => {
         expect(selectIsAdmin(of({ enabled: true, user: { role: 'Admin' } }))).toBe(true);
         expect(selectIsAdmin(of({ enabled: true, user: { role: 'User' } }))).toBe(false);
         expect(selectIsAdmin(of({ enabled: true, user: null }))).toBe(false);
+    });
+});
+
+describe('what a user is called', () => {
+    it('is by their nickname when they have one, and by their username otherwise', () => {
+        expect(nameOf({ username: 'bob', nickname: 'Bobby' })).toBe('Bobby');
+        expect(nameOf({ username: 'bob', nickname: null })).toBe('bob');
+        expect(nameOf({ username: 'bob', nickname: '' })).toBe('bob');
+        expect(nameOf(null)).toBe('');
+    });
+
+    it('is what the server has of them once it is changed', () => {
+        const before = { id: '2', username: 'bob', nickname: null, role: 'User' };
+        const state = reducer({ ...initialState, ready: true, enabled: true, user: before }, fulfilled(setNickname, { ...before, nickname: 'Bobby' }));
+        expect(nameOf(state.user)).toBe('Bobby');
     });
 });

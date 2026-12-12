@@ -87,6 +87,21 @@ export const setPicture = thunk("auth/picture", async (file) => {
     return await response.json();
 });
 
+// what the user is called is by their username when it's set to nothing
+export const setNickname = thunk("auth/nickname", async (nickname) => {
+    const response = await fetch("/api/auth/profile", {
+        method: "PATCH",
+        headers: { accept: "application/json", "Content-Type": "application/json" },
+        body: JSON.stringify({ nickname: nickname ?? "" }),
+    });
+    if (!response.ok) {
+        let error = null;
+        try { error = await response.json(); } catch { /* an answer with nothing in it */ }
+        throw new Error(error?.message ?? error?.detail ?? error?.title ?? "The request failed.");
+    }
+    return await response.json();
+});
+
 export const changePassword = thunk("auth/password", (change) => request("/api/auth/password", change));
 
 const apply = (state, action) => {
@@ -109,12 +124,17 @@ export const authSlice = createSlice({
         .addCase(setUp.fulfilled, apply)
         .addCase(signOut.fulfilled, apply)
         // the user as they are now, with the picture they have or without one
-        .addCase(setPicture.fulfilled, (state, action) => { if (state.user && action.payload) state.user = action.payload; });
+        .addCase(setPicture.fulfilled, (state, action) => { if (state.user && action.payload) state.user = action.payload; })
+        .addCase(setNickname.fulfilled, (state, action) => { if (state.user && action.payload) state.user = action.payload; });
     }
 });
 
 /** Whether the one signed in is an admin, which anyone is taken for on a public instance. */
 export const selectIsAdmin = (state) => !state.auth.enabled || (state.auth.user?.role === "Admin");
+
+// what a user is called where they're shown: by their nickname when they have one, and by the
+// username they sign in with otherwise
+export const nameOf = (user) => user?.nickname || user?.username || "";
 
 export const selectUser = (state) => state.auth.enabled ? state.auth.user : null;
 

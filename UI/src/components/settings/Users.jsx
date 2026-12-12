@@ -20,6 +20,7 @@
 
 import Avatar from '../Avatar';
 import SettingsHelp from './SettingsHelp';
+import { nameOf } from '../../features/auth/slice';
 import { toast } from 'react-toastify';
 import { useCallback, useEffect, useState } from 'react';
 import { Badge, Button, Card, Col, Container, Form, Modal, Row, Spinner } from 'react-bootstrap';
@@ -55,6 +56,7 @@ function UserDialog({ user, show, onHide, onSaved }) {
     // as the user is when the dialog is opened: it's made anew for each of them, see below
     const [username, setUsername] = useState("");
     const [password, setPassword] = useState("");
+    const [nickname, setNickname] = useState(user?.nickname ?? "");
     const [role, setRole] = useState(user?.role ?? "User");
     const [folders, setFolders] = useState((user?.folders ?? []).join("\n"));
     const [disabled, setDisabled] = useState(user?.disabled ?? false);
@@ -84,8 +86,8 @@ function UserDialog({ user, show, onHide, onSaved }) {
         setError(null);
         try {
             const saved = creating
-                ? await request("/api/users", "POST", { username: username.trim(), password, role })
-                : await request(`/api/users/${user.id}`, "PATCH", { role, disabled, folders: lines(folders) });
+                ? await request("/api/users", "POST", { username: username.trim(), password, role, nickname: nickname.trim() })
+                : await request(`/api/users/${user.id}`, "PATCH", { role, disabled, folders: lines(folders), nickname: nickname.trim() });
             onSaved?.(saved, creating);
             onHide?.();
         } catch (error) {
@@ -98,7 +100,7 @@ function UserDialog({ user, show, onHide, onSaved }) {
         <Modal show={show} onHide={onHide} centered>
             <Form onSubmit={onSubmit} noValidate>
                 <Modal.Header closeButton>
-                    <Modal.Title>{creating ? "Add User" : `Edit ${user.username}`}</Modal.Title>
+                    <Modal.Title>{creating ? "Add User" : `Edit ${nameOf(user)}`}</Modal.Title>
                 </Modal.Header>
                 <Modal.Body>
                     {creating ? <>
@@ -113,6 +115,11 @@ function UserDialog({ user, show, onHide, onSaved }) {
                             <Form.Text>At least 8 characters.</Form.Text>
                         </Form.Group>
                     </> : <></>}
+                    <Form.Group className="mb-3" controlId="user-nickname">
+                        <Form.Label>Nickname</Form.Label>
+                        <Form.Control autoComplete="off" maxLength={64} placeholder="Optional" value={nickname} onChange={(event) => setNickname(event.target.value)} disabled={busy} />
+                        <Form.Text>What the user is called here instead of their username, which they still sign in with. They can change it themselves.</Form.Text>
+                    </Form.Group>
                     <Form.Group className="mb-3" controlId="user-role">
                         <Form.Label>Role</Form.Label>
                         <Form.Select value={role} onChange={(event) => setRole(event.target.value)} disabled={busy}>
@@ -158,7 +165,7 @@ function ResetDialog({ user, show, onHide }) {
         setError(null);
         try {
             await request(`/api/users/${user.id}/password`, "POST", { password });
-            toast.success(`The password of ${user.username} has been reset.`);
+            toast.success(`The password of ${nameOf(user)} has been reset.`);
             onHide?.();
         } catch (error) {
             setError(error.message);
@@ -170,7 +177,7 @@ function ResetDialog({ user, show, onHide }) {
         <Modal show={show} onHide={onHide} centered>
             <Form onSubmit={onSubmit} noValidate>
                 <Modal.Header closeButton>
-                    <Modal.Title>Reset Password{user ? ` of ${user.username}` : ""}</Modal.Title>
+                    <Modal.Title>Reset Password{user ? ` of ${nameOf(user)}` : ""}</Modal.Title>
                 </Modal.Header>
                 <Modal.Body>
                     <Form.Group controlId="reset-password">
@@ -208,7 +215,7 @@ export default function Users() {
     useEffect(() => { load(); }, [load]);
 
     const onSaved = (saved, created) => {
-        toast.success(created ? `${saved.username} has been added.` : `${saved.username} has been updated.`);
+        toast.success(created ? `${nameOf(saved)} has been added.` : `${nameOf(saved)} has been updated.`);
         load();
     };
 
@@ -217,7 +224,7 @@ export default function Users() {
         setBusy(true);
         try {
             await request(`/api/users/${deleting.id}`, "DELETE");
-            toast.success(`${deleting.username} has been deleted.`);
+            toast.success(`${nameOf(deleting)} has been deleted.`);
             setDeleting(null);
             await load();
         } catch (error) {
@@ -251,7 +258,8 @@ export default function Users() {
                                         <Row className="align-items-center">
                                             <Col className="text-truncate">
                                                 <Avatar user={user} size="1.75rem" className="me-2 text-secondary" />
-                                                <b>{user.username}</b>
+                                                <b>{nameOf(user)}</b>
+                                                {user.nickname ? <span className="text-muted ms-2">{user.username}</span> : <></>}
                                                 {user.self ? <span className="text-muted ms-2">(you)</span> : <></>}
                                                 <Badge bg={(user.role === "Admin") ? "info" : "secondary"} className="ms-2">{user.role}</Badge>
                                                 {user.disabled ? <Badge bg="warning" text="dark" className="ms-2">Disabled</Badge> : <></>}
@@ -282,7 +290,7 @@ export default function Users() {
             <ResetDialog key={resetting?.id ?? "none"} user={resetting} show={resetting !== null} onHide={() => setResetting(null)} />
             <Modal className="confirm-delete" show={deleting !== null} onHide={() => setDeleting(null)} size="sm" aria-labelledby="confirm-delete-user-title" centered>
                 <Modal.Body className="p-4">
-                    <h5 id="confirm-delete-user-title" className="mb-2">Delete {deleting?.username}?</h5>
+                    <h5 id="confirm-delete-user-title" className="mb-2">Delete {nameOf(deleting)}?</h5>
                     <p className="details mb-4">
                         Their account and their library are removed, along with their favorites and history. The files in their home folder are left on the disk. This can&apos;t be undone.
                     </p>

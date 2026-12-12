@@ -55,6 +55,12 @@ namespace Arcadeia.Users
       public DateTime Created { get; init; } = DateTime.UtcNow;
 
       /// <summary>
+      /// What the user is called where they're shown, when it isn't by their username, which
+      /// they still sign in with. Null when they have none.
+      /// </summary>
+      public string? Nickname { get; set; }
+
+      /// <summary>
       /// What tells the picture of the user from the one they had before, or null when they
       /// have none. The picture itself is kept in the store and read from it when it's asked for.
       /// </summary>

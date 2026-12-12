@@ -46,9 +46,9 @@ namespace Arcadeia.Controllers
    {
       private bool Enabled => settings.CurrentValue.Security.Authentication.Enabled;
 
-      public record NewUser(string? Username, string? Password, string? Role);
+      public record NewUser(string? Username, string? Password, string? Role, string? Nickname = null);
 
-      public record UserChanges(string? Role, bool? Disabled, List<string>? Folders);
+      public record UserChanges(string? Role, bool? Disabled, List<string>? Folders, string? Nickname = null);
 
       public record NewPassword(string? Password);
 
@@ -62,6 +62,7 @@ namespace Arcadeia.Controllers
          {
             user.Id,
             user.Username,
+            user.Nickname,
             user.Role,
             user.Disabled,
             user.Folders,
@@ -139,9 +140,19 @@ namespace Arcadeia.Controllers
          if (!Passwords.IsValid(request.Password)) return BadRequest(new { message = Passwords.Rule });
          if (!UserRoles.IsValid(role)) return BadRequest(new { message = "There's no such role." });
 
+         var nickname = Nicknames.Normalize(request.Nickname);
+
+         if (!Nicknames.IsValid(nickname)) return BadRequest(new { message = Nicknames.Rule });
+
          var user = users.Create(username, request.Password!, role, core: SolrCores.NewName());
 
          if (user is null) return Conflict(new { message = "The username is taken." });
+
+         if (nickname is not null)
+         {
+            user.Nickname = nickname;
+            users.Update(user);
+         }
 
          try
          {
@@ -195,6 +206,16 @@ namespace Arcadeia.Controllers
          if (wasAdmin && !(user.IsAdmin && !user.Disabled) && users.Admins <= 1)
          {
             return BadRequest(new { message = "There would be no admin left." });
+         }
+
+         // Nothing of it leaves it as it is, and an empty one takes it away
+         if (changes.Nickname is not null)
+         {
+            var nickname = Nicknames.Normalize(changes.Nickname);
+
+            if (!Nicknames.IsValid(nickname)) return BadRequest(new { message = Nicknames.Rule });
+
+            user.Nickname = nickname;
          }
 
          if (changes.Folders is not null)

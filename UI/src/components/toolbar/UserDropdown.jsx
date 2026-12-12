@@ -28,7 +28,7 @@ import OverlayTrigger from 'react-bootstrap/OverlayTrigger';
 import Avatar from '../Avatar';
 import { toast } from 'react-toastify';
 import { useDispatch, useSelector } from 'react-redux';
-import { changePassword, selectUser, signOut } from '../../features/auth/slice';
+import { changePassword, nameOf, selectUser, signOut } from '../../features/auth/slice';
 
 /**
  * The dialog a user changes their own password in.
@@ -119,14 +119,14 @@ export default function UserDropdown() {
     return (
         <>
             <Dropdown className="user-dropdown d-inline" show={open} onToggle={(value) => setOpen(value)} align="end">
-                <OverlayTrigger placement="bottom" show={(!open) ? undefined : false} overlay={<Tooltip id="tooltip-user">{user.username}</Tooltip>}>
+                <OverlayTrigger placement="bottom" show={(!open) ? undefined : false} overlay={<Tooltip id="tooltip-user">{nameOf(user)}</Tooltip>}>
                     <Dropdown.Toggle id="user-toggle" className="button border-0 shadow-none" variant="outline-secondary" aria-label="Account">
                         {user.picture ? <Avatar user={user} own size="1.25em" /> : <i className="icon bi bi-person-circle"></i>}
                     </Dropdown.Toggle>
                 </OverlayTrigger>
                 <Dropdown.Menu aria-label="Account">
                     <Dropdown.Header>
-                        {user.username}{(user.role === "Admin") ? " · Admin" : ""}
+                        {nameOf(user)}{(user.role === "Admin") ? " · Admin" : ""}
                     </Dropdown.Header>
                     <Dropdown.Item as="button" onClick={() => setChanging(true)}>Change Password…</Dropdown.Item>
                     <Dropdown.Divider />

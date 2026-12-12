@@ -77,6 +77,27 @@ namespace Arcadeia.Users
       public static string Normalize(string? username) => (username ?? "").Trim().ToLowerInvariant();
    }
 
+   public static class Nicknames
+   {
+      public const int MaximumLength = 64;
+
+      public const string Rule = "A nickname is up to 64 characters on one line.";
+
+      /// <summary>A nickname as it's kept: without the space around it, and nothing when there's nothing in it.</summary>
+      public static string? Normalize(string? nickname)
+      {
+         nickname = nickname?.Trim();
+
+         return string.IsNullOrEmpty(nickname) ? null : nickname;
+      }
+
+      /// <summary>Whether a nickname that has been normalized is one that's taken. None at all is.</summary>
+      public static bool IsValid(string? nickname)
+      {
+         return nickname is null || (nickname.Length <= MaximumLength && !nickname.Any(char.IsControl));
+      }
+   }
+
    public static class Passwords
    {
       public const int MinimumLength = 8;

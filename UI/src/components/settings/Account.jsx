@@ -21,11 +21,12 @@
 import SettingsHelp from './SettingsHelp';
 import Avatar from '../Avatar';
 import { useRef, useState } from 'react';
+import Form from 'react-bootstrap/Form';
 import { toast } from 'react-toastify';
 import { useDispatch, useSelector } from 'react-redux';
 import { Button, Card, Col, Container, Row } from 'react-bootstrap';
 import { PasswordDialog } from '../toolbar/UserDropdown';
-import { selectUser, setPicture, signOut } from '../../features/auth/slice';
+import { nameOf, selectUser, setNickname, setPicture, signOut } from '../../features/auth/slice';
 
 export default function Account() {
     const dispatch = useDispatch();
@@ -37,6 +38,11 @@ export default function Account() {
     const [starting, setStarting] = useState(false);
     const [picturing, setPicturing] = useState(false);
     const file = useRef(null);
+    // the nickname as it's being typed, which is that of the user until it's changed
+    const [typed, setTyped] = useState(null);
+    const [naming, setNaming] = useState(false);
+    const nickname = typed ?? user?.nickname ?? "";
+    const renamed = nickname.trim() !== (user?.nickname ?? "");
 
     if (!user) return <></>;
 
@@ -45,6 +51,19 @@ export default function Account() {
     const onSignOut = async () => {
         const result = await dispatch(signOut());
         if (result.error) toast.error(result.payload ?? "Signing out failed.");
+    };
+
+    const onNickname = async (event) => {
+        event.preventDefault();
+        if (!renamed || naming) return;
+        setNaming(true);
+        const result = await dispatch(setNickname(nickname.trim()));
+        if (result.error) toast.error(result.payload ?? "The request failed.");
+        else {
+            toast.success(nickname.trim() ? "Nickname updated." : "Nickname removed.");
+            setTyped(null);
+        }
+        setNaming(false);
     };
 
     // the picture is made of the image chosen, or removed when none is given
@@ -100,7 +119,7 @@ export default function Account() {
                             <Card className="px-0">
                                 <Card.Header className="pe-2">
                                     <Row className="align-items-center">
-                                        <Col><b>{user.username}</b><span className="text-muted ms-2">{user.role}</span></Col>
+                                        <Col><b>{nameOf(user)}</b>{user.nickname ? <span className="text-muted ms-2">{user.username}</span> : <></>}<span className="text-muted ms-2">{user.role}</span></Col>
                                         <Col xs="auto">
                                             <Button className="shadow-none me-2" variant="outline-info" size="sm" onClick={() => setChanging(true)}>Change Password</Button>
                                             <Button className="shadow-none" variant="outline-secondary" size="sm" onClick={onSignOut}>Sign Out</Button>
@@ -111,6 +130,27 @@ export default function Account() {
                                     <Card.Text className="d-flex align-items-center">
                                         <i className="bi bi-question-circle text-info pe-2"></i>
                                         Changing your password signs you out everywhere else.
+                                    </Card.Text>
+                                </Card.Body>
+                            </Card>
+                        </Row>
+                        <Row className="align-items-center mb-3">
+                            <Card className="px-0">
+                                <Form onSubmit={onNickname} noValidate>
+                                    <Card.Header className="pe-2">
+                                        <Row className="align-items-center">
+                                            <Col><b>Nickname</b></Col>
+                                            <Col xs="auto" className="d-flex">
+                                                <Form.Control size="sm" className="me-2" style={{ width: "16rem", maxWidth: "50vw" }} maxLength={64} placeholder={user.username} aria-label="Nickname" value={nickname} onChange={(event) => setTyped(event.target.value)} disabled={naming} />
+                                                <Button className="shadow-none" variant="outline-info" size="sm" type="submit" disabled={!renamed || naming}>Save</Button>
+                                            </Col>
+                                        </Row>
+                                    </Card.Header>
+                                </Form>
+                                <Card.Body>
+                                    <Card.Text className="d-flex align-items-center">
+                                        <i className="bi bi-question-circle text-info pe-2"></i>
+                                        Optional. What you&apos;re called here instead of your username, which you still sign in with. Leave it empty to go by your username.
                                     </Card.Text>
                                 </Card.Body>
                             </Card>

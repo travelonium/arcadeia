@@ -46,6 +46,8 @@ namespace Arcadeia.Controllers
 
       public record PasswordChange(string? Current, string? Password);
 
+      public record Profile(string? Nickname);
+
       private object Status()
       {
          var user = Enabled && User.Identity?.IsAuthenticated == true && User.Id() is string id ? users.Get(id) : null;
@@ -60,7 +62,7 @@ namespace Arcadeia.Controllers
       }
 
       /// <summary>What's told of a user to themselves.</summary>
-      private static object Describe(User user) => new { user.Id, user.Username, user.Role, user.Picture };
+      private static object Describe(User user) => new { user.Id, user.Username, user.Nickname, user.Role, user.Picture };
 
       /// <summary>A picture as it's sent: it's of one user alone, and another is asked for by another address.</summary>
       internal static IActionResult Picture(Controller controller, byte[]? picture)
@@ -190,6 +192,29 @@ namespace Arcadeia.Controllers
          await SignInAsync(user, false);
 
          return Ok();
+      }
+
+      // PATCH: /api/auth/profile
+      /// <summary>Changes what the caller is called, which is by their username when it's nothing.</summary>
+      [HttpPatch("profile")]
+      [Produces("application/json")]
+      public IActionResult PatchProfile([FromBody] Profile profile)
+      {
+         if (!Enabled) return NotFound(new { message = "The authentication is disabled." });
+
+         var user = User.Id() is string id ? users.Get(id) : null;
+
+         if (user is null) return Unauthorized(new { message = "Sign in first." });
+
+         var nickname = Nicknames.Normalize(profile.Nickname);
+
+         if (!Nicknames.IsValid(nickname)) return BadRequest(new { message = Nicknames.Rule });
+
+         user.Nickname = nickname;
+
+         if (!users.Update(user)) return NotFound(new { message = "There's no such user." });
+
+         return Ok(Describe(users.Get(user.Id)!));
       }
 
       // GET: /api/auth/picture
