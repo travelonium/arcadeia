@@ -19,12 +19,13 @@
  */
 
 import SettingsHelp from './SettingsHelp';
-import { useState } from 'react';
+import Avatar from '../Avatar';
+import { useRef, useState } from 'react';
 import { toast } from 'react-toastify';
 import { useDispatch, useSelector } from 'react-redux';
 import { Button, Card, Col, Container, Row } from 'react-bootstrap';
 import { PasswordDialog } from '../toolbar/UserDropdown';
-import { selectUser, signOut } from '../../features/auth/slice';
+import { selectUser, setPicture, signOut } from '../../features/auth/slice';
 
 export default function Account() {
     const dispatch = useDispatch();
@@ -34,6 +35,8 @@ export default function Account() {
     const readOnly = useSelector((state) => state.settings.current?.Security?.Library?.ReadOnly);
     const [changing, setChanging] = useState(false);
     const [starting, setStarting] = useState(false);
+    const [picturing, setPicturing] = useState(false);
+    const file = useRef(null);
 
     if (!user) return <></>;
 
@@ -42,6 +45,27 @@ export default function Account() {
     const onSignOut = async () => {
         const result = await dispatch(signOut());
         if (result.error) toast.error(result.payload ?? "Signing out failed.");
+    };
+
+    // the picture is made of the image chosen, or removed when none is given
+    const onPicture = async (image) => {
+        setPicturing(true);
+        const result = await dispatch(setPicture(image));
+        if (result.error) toast.error(result.payload ?? "The request failed.");
+        else toast.success(image ? "Profile picture updated." : "Profile picture removed.");
+        setPicturing(false);
+    };
+
+    const onChoose = (event) => {
+        const image = event.target.files?.[0];
+        // for the same image to be chosen again
+        event.target.value = "";
+        if (!image) return;
+        if (image.size > 8 * 1024 * 1024) {
+            toast.error("The image is too large. A picture is an image of up to 8 MB.");
+            return;
+        }
+        onPicture(image);
     };
 
     const onScan = async () => {
@@ -87,6 +111,29 @@ export default function Account() {
                                     <Card.Text className="d-flex align-items-center">
                                         <i className="bi bi-question-circle text-info pe-2"></i>
                                         Changing your password signs you out everywhere else.
+                                    </Card.Text>
+                                </Card.Body>
+                            </Card>
+                        </Row>
+                        <Row className="align-items-center mb-3">
+                            <Card className="px-0">
+                                <Card.Header className="pe-2">
+                                    <Row className="align-items-center">
+                                        <Col><b>Profile Picture</b></Col>
+                                        <Col xs="auto">
+                                            <Button className="shadow-none" variant="outline-info" size="sm" disabled={picturing} onClick={() => file.current?.click()}>
+                                                {picturing ? 'Uploading…' : (user.picture ? 'Change' : 'Upload')}
+                                            </Button>
+                                            {user.picture ? <Button className="shadow-none ms-2" variant="outline-danger" size="sm" disabled={picturing} onClick={() => onPicture(null)}>Remove</Button> : <></>}
+                                            <input ref={file} type="file" className="d-none" accept="image/jpeg,image/png,image/webp,image/gif" aria-label="Profile picture" onChange={onChoose} />
+                                        </Col>
+                                    </Row>
+                                </Card.Header>
+                                <Card.Body className="d-flex align-items-center">
+                                    <Avatar user={user} own size="4.5rem" className="flex-shrink-0 me-3 text-secondary" />
+                                    <Card.Text className="d-flex align-items-center mb-0">
+                                        <i className="bi bi-question-circle text-info pe-2"></i>
+                                        A JPEG, PNG, WebP or GIF image of up to 8 MB. It&apos;s cropped to a square and shown to you and to the admins.
                                     </Card.Text>
                                 </Card.Body>
                             </Card>

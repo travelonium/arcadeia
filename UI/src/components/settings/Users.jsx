@@ -18,6 +18,7 @@
  *
  */
 
+import Avatar from '../Avatar';
 import SettingsHelp from './SettingsHelp';
 import { toast } from 'react-toastify';
 import { useCallback, useEffect, useState } from 'react';
@@ -61,6 +62,20 @@ function UserDialog({ user, show, onHide, onSaved }) {
     const [busy, setBusy] = useState(false);
 
     const incomplete = creating && (!username.trim() || password.length < 8);
+
+    // the picture of a user is theirs to set, and an admin's to take away
+    const onRemovePicture = async () => {
+        setBusy(true);
+        setError(null);
+        try {
+            const saved = await request(`/api/users/${user.id}/picture`, "DELETE");
+            onSaved?.(saved, false);
+            onHide?.();
+        } catch (error) {
+            setError(error.message);
+            setBusy(false);
+        }
+    };
 
     const onSubmit = async (event) => {
         event.preventDefault();
@@ -114,6 +129,10 @@ function UserDialog({ user, show, onHide, onSaved }) {
                         </Form.Group>
                         <Form.Check type="switch" id="user-disabled" label="Disabled" checked={disabled} onChange={(event) => setDisabled(event.target.checked)} disabled={busy || user.self} />
                         <Form.Text>A disabled user is signed out and can&apos;t sign in. Their library is kept.</Form.Text>
+                        {user.picture ? <div className="d-flex align-items-center mt-3">
+                            <Avatar user={user} size="2.5rem" className="me-3" />
+                            <Button variant="outline-danger" size="sm" disabled={busy} onClick={onRemovePicture}>Remove Profile Picture</Button>
+                        </div> : <></>}
                     </> : <></>}
                     {error ? <div className="alert alert-danger py-2 mt-3 mb-0" role="alert">{error}</div> : <></>}
                 </Modal.Body>
@@ -231,6 +250,7 @@ export default function Users() {
                                     <Card.Header className="pe-2">
                                         <Row className="align-items-center">
                                             <Col className="text-truncate">
+                                                <Avatar user={user} size="1.75rem" className="me-2 text-secondary" />
                                                 <b>{user.username}</b>
                                                 {user.self ? <span className="text-muted ms-2">(you)</span> : <></>}
                                                 <Badge bg={(user.role === "Admin") ? "info" : "secondary"} className="ms-2">{user.role}</Badge>

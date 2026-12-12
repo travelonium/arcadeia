@@ -66,6 +66,7 @@ namespace Arcadeia.Controllers
             user.Disabled,
             user.Folders,
             user.Created,
+            user.Picture,
             Home = libraries.HomeOf(user),
             // The one who has the library there was before the users, which is never removed
             Default = user.Core is null,
@@ -290,6 +291,28 @@ namespace Arcadeia.Controllers
          scanner.Refresh();
 
          return Ok();
+      }
+
+      // GET: /api/users/{id}/picture
+      [HttpGet("{id}/picture")]
+      public IActionResult GetPicture(string id)
+      {
+         if (!Enabled) return Disabled();
+
+         return AuthController.Picture(this, users.GetPicture(id));
+      }
+
+      // DELETE: /api/users/{id}/picture
+      /// <summary>Removes the picture of a user, which is theirs to set and an admin's to take away.</summary>
+      [HttpDelete("{id}/picture")]
+      [Produces("application/json")]
+      public IActionResult DeletePicture(string id)
+      {
+         if (!Enabled) return Disabled();
+
+         var user = users.SetPicture(id, null);
+
+         return user is null ? NotFound(new { message = "There's no such user." }) : Ok(Describe(user));
       }
    }
 }

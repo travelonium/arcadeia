@@ -55,8 +55,22 @@ namespace Arcadeia.Controllers
             Enabled,
             // The first admin is yet to be created
             Setup = Enabled && !users.Any,
-            User = user is null ? null : new { user.Id, user.Username, user.Role },
+            User = user is null ? null : Describe(user),
          };
+      }
+
+      /// <summary>What's told of a user to themselves.</summary>
+      private static object Describe(User user) => new { user.Id, user.Username, user.Role, user.Picture };
+
+      /// <summary>A picture as it's sent: it's of one user alone, and another is asked for by another address.</summary>
+      internal static IActionResult Picture(Controller controller, byte[]? picture)
+      {
+         if (picture is null) return controller.NotFound();
+
+         controller.Response.Headers.CacheControl = "private, max-age=31536000, immutable";
+         controller.Response.Headers.XContentTypeOptions = "nosniff";
+
+         return controller.File(picture, ProfilePicture.ContentType);
       }
 
       private Task SignInAsync(User user, bool remember)
@@ -110,7 +124,7 @@ namespace Arcadeia.Controllers
 
          await SignInAsync(user, credentials.Remember);
 
-         return Ok(new { Enabled = true, Setup = false, User = new { user.Id, user.Username, user.Role } });
+         return Ok(new { Enabled = true, Setup = false, User = Describe(user) });
       }
 
       // POST: /api/auth/login
@@ -133,7 +147,7 @@ namespace Arcadeia.Controllers
 
          await SignInAsync(user, credentials.Remember);
 
-         return Ok(new { Enabled = true, Setup = false, User = new { user.Id, user.Username, user.Role } });
+         return Ok(new { Enabled = true, Setup = false, User = Describe(user) });
       }
 
       // POST: /api/auth/logout
@@ -176,6 +190,57 @@ namespace Arcadeia.Controllers
          await SignInAsync(user, false);
 
          return Ok();
+      }
+
+      // GET: /api/auth/picture
+      /// <summary>The picture of the caller.</summary>
+      [HttpGet("picture")]
+      public IActionResult GetPicture()
+      {
+         if (!Enabled) return NotFound(new { message = "The authentication is disabled." });
+
+         return User.Id() is string id ? Picture(this, users.GetPicture(id)) : Unauthorized(new { message = "Sign in first." });
+      }
+
+      // PUT: /api/auth/picture
+      /// <summary>Sets the picture of the caller to one made of the image they upload.</summary>
+      [HttpPut("picture")]
+      [RequestSizeLimit(ProfilePicture.MaximumLength + 64 * 1024)]
+      [RequestFormLimits(MultipartBodyLengthLimit = ProfilePicture.MaximumLength + 64 * 1024)]
+      [Produces("application/json")]
+      public async Task<IActionResult> PutPicture(IFormFile? picture, CancellationToken cancellationToken)
+      {
+         if (!Enabled) return NotFound(new { message = "The authentication is disabled." });
+
+         if (User.Id() is not string id) return Unauthorized(new { message = "Sign in first." });
+
+         if (picture is null || picture.Length == 0 || picture.Length > ProfilePicture.MaximumLength) return BadRequest(new { message = ProfilePicture.Rule });
+
+         using var stream = new MemoryStream((int)picture.Length);
+
+         await picture.CopyToAsync(stream, cancellationToken);
+
+         var made = ProfilePicture.Make(stream.ToArray());
+
+         if (made is null) return BadRequest(new { message = ProfilePicture.Rule });
+
+         var user = users.SetPicture(id, made);
+
+         return user is null ? NotFound(new { message = "There's no such user." }) : Ok(Describe(user));
+      }
+
+      // DELETE: /api/auth/picture
+      [HttpDelete("picture")]
+      [Produces("application/json")]
+      public IActionResult DeletePicture()
+      {
+         if (!Enabled) return NotFound(new { message = "The authentication is disabled." });
+
+         if (User.Id() is not string id) return Unauthorized(new { message = "Sign in first." });
+
+         var user = users.SetPicture(id, null);
+
+         return user is null ? NotFound(new { message = "There's no such user." }) : Ok(Describe(user));
       }
    }
 }

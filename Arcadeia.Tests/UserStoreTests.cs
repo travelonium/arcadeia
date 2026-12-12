@@ -185,5 +185,91 @@ namespace Arcadeia.Tests
         {
             Assert.Equal(expected, MountOptions.Restored(options, stored));
         }
+
+        private static byte[] Image(ImageMagick.MagickFormat format, uint width = 40, uint height = 20)
+        {
+            using var image = new ImageMagick.MagickImage(ImageMagick.MagickColors.Red, width, height) { Format = format };
+
+            return image.ToByteArray();
+        }
+
+        [Fact]
+        public void APicture_IsSet_Replaced_AndRemoved()
+        {
+            var store = CreateStore();
+            var user = store.Create("alice", "correct horse", UserRoles.User)!;
+
+            Assert.Null(user.Picture);
+            Assert.Null(store.GetPicture(user.Id));
+
+            var first = store.SetPicture(user.Id, [1, 2, 3])!;
+
+            Assert.NotNull(first.Picture);
+            Assert.Equal([1, 2, 3], store.GetPicture(user.Id));
+
+            // Another is told from the one before, for it not to be shown in its place
+            var second = store.SetPicture(user.Id, [4, 5])!;
+
+            Assert.NotEqual(first.Picture, second.Picture);
+            Assert.Equal([4, 5], store.GetPicture(user.Id));
+
+            Assert.Null(store.SetPicture(user.Id, null)!.Picture);
+            Assert.Null(store.GetPicture(user.Id));
+            Assert.Null(store.SetPicture("nobody", [1]));
+        }
+
+        [Fact]
+        public void APicture_IsKept_ThroughAChangeOfTheUser_AndAReload_AndGoesWithThem()
+        {
+            var store = CreateStore();
+            var user = store.Create("alice", "correct horse", UserRoles.User)!;
+            var version = store.SetPicture(user.Id, [1, 2, 3])!.Picture;
+
+            // As they were read before they had it
+            user.Disabled = true;
+            Assert.True(store.Update(user));
+            Assert.Equal(version, store.Get(user.Id)!.Picture);
+
+            // Setting it ends no session
+            var stamp = store.Get(user.Id)!.Stamp;
+            Assert.Equal(stamp, store.SetPicture(user.Id, [9])!.Stamp);
+
+            var reloaded = CreateStore();
+            Assert.NotNull(reloaded.Get(user.Id)!.Picture);
+            Assert.Equal([9], reloaded.GetPicture(user.Id));
+
+            Assert.True(reloaded.Delete(user.Id));
+            Assert.Null(reloaded.GetPicture(user.Id));
+        }
+
+        [Theory]
+        [InlineData(ImageMagick.MagickFormat.Png)]
+        [InlineData(ImageMagick.MagickFormat.Jpeg)]
+        [InlineData(ImageMagick.MagickFormat.WebP)]
+        [InlineData(ImageMagick.MagickFormat.Gif)]
+        public void APicture_IsMadeASquareJpeg_OfAnImage(ImageMagick.MagickFormat format)
+        {
+            var made = ProfilePicture.Make(Image(format));
+
+            Assert.NotNull(made);
+
+            var info = new ImageMagick.MagickImageInfo(made);
+
+            Assert.Equal(ImageMagick.MagickFormat.Jpeg, info.Format);
+            Assert.Equal(ProfilePicture.Size, info.Width);
+            Assert.Equal(ProfilePicture.Size, info.Height);
+        }
+
+        [Fact]
+        public void APicture_IsNotMade_OfWhatIsNotOneOfTheImagesTaken()
+        {
+            Assert.Null(ProfilePicture.Make([]));
+            Assert.Null(ProfilePicture.Make(System.Text.Encoding.UTF8.GetBytes("not an image at all")));
+            // Read by what they hold, which is more than a picture, whatever they're named
+            Assert.Null(ProfilePicture.Make(System.Text.Encoding.UTF8.GetBytes("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\"><rect width=\"10\" height=\"10\"/></svg>")));
+            Assert.Null(ProfilePicture.Make(System.Text.Encoding.UTF8.GetBytes("push graphic-context\nviewbox 0 0 10 10\npop graphic-context")));
+            Assert.Null(ProfilePicture.Make(Image(ImageMagick.MagickFormat.Bmp)));
+            Assert.Null(ProfilePicture.Make(Image(ImageMagick.MagickFormat.Tiff)));
+        }
     }
 }

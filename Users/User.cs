@@ -54,6 +54,12 @@ namespace Arcadeia.Users
 
       public DateTime Created { get; init; } = DateTime.UtcNow;
 
+      /// <summary>
+      /// What tells the picture of the user from the one they had before, or null when they
+      /// have none. The picture itself is kept in the store and read from it when it's asked for.
+      /// </summary>
+      public string? Picture { get; set; }
+
       public bool IsAdmin => Role == UserRoles.Admin;
 
       public User Clone() => (User)MemberwiseClone();

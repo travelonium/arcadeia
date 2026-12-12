@@ -48,6 +48,15 @@ namespace Arcadeia.Users
       /// <summary>Sets the password of a user, which ends their sessions.</summary>
       User? SetPassword(string id, string password);
 
+      /// <summary>
+      /// Sets the picture of a user, or removes it when given nothing.
+      /// </summary>
+      /// <returns>The user as they are now, or null when there's no such user.</returns>
+      User? SetPicture(string id, byte[]? picture);
+
+      /// <summary>The picture of a user, or null when they have none.</summary>
+      byte[]? GetPicture(string id);
+
       /// <summary>How many admins that aren't disabled there are.</summary>
       int Admins { get; }
    }

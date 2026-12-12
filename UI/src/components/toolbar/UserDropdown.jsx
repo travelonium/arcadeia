@@ -25,6 +25,7 @@ import Button from 'react-bootstrap/Button';
 import Tooltip from 'react-bootstrap/Tooltip';
 import Dropdown from 'react-bootstrap/Dropdown';
 import OverlayTrigger from 'react-bootstrap/OverlayTrigger';
+import Avatar from '../Avatar';
 import { toast } from 'react-toastify';
 import { useDispatch, useSelector } from 'react-redux';
 import { changePassword, selectUser, signOut } from '../../features/auth/slice';
@@ -120,7 +121,7 @@ export default function UserDropdown() {
             <Dropdown className="user-dropdown d-inline" show={open} onToggle={(value) => setOpen(value)} align="end">
                 <OverlayTrigger placement="bottom" show={(!open) ? undefined : false} overlay={<Tooltip id="tooltip-user">{user.username}</Tooltip>}>
                     <Dropdown.Toggle id="user-toggle" className="button border-0 shadow-none" variant="outline-secondary" aria-label="Account">
-                        <i className="icon bi bi-person-circle"></i>
+                        {user.picture ? <Avatar user={user} own size="1.25em" /> : <i className="icon bi bi-person-circle"></i>}
                     </Dropdown.Toggle>
                 </OverlayTrigger>
                 <Dropdown.Menu aria-label="Account">

@@ -69,6 +69,24 @@ export const signOut = thunk("auth/logout", async (_, thunkAPI) => {
     return await thunkAPI.dispatch(readStatus()).unwrap();
 });
 
+// the picture is set to one made of an image file, or removed when there's none given
+export const setPicture = thunk("auth/picture", async (file) => {
+    let options = { method: "DELETE", headers: { accept: "application/json" } };
+    if (file) {
+        const body = new FormData();
+        body.append("picture", file);
+        options = { method: "PUT", headers: { accept: "application/json" }, body };
+    }
+    const response = await fetch("/api/auth/picture", options);
+    if (!response.ok) {
+        let error = null;
+        try { error = await response.json(); } catch { /* an answer with nothing in it */ }
+        if (response.status === 413) throw new Error("The image is too large. A picture is an image of up to 8 MB.");
+        throw new Error(error?.message ?? error?.detail ?? error?.title ?? "The request failed.");
+    }
+    return await response.json();
+});
+
 export const changePassword = thunk("auth/password", (change) => request("/api/auth/password", change));
 
 const apply = (state, action) => {
@@ -89,7 +107,9 @@ export const authSlice = createSlice({
         .addCase(readStatus.rejected, (state) => { state.ready = false; })
         .addCase(signIn.fulfilled, apply)
         .addCase(setUp.fulfilled, apply)
-        .addCase(signOut.fulfilled, apply);
+        .addCase(signOut.fulfilled, apply)
+        // the user as they are now, with the picture they have or without one
+        .addCase(setPicture.fulfilled, (state, action) => { if (state.user && action.payload) state.user = action.payload; });
     }
 });
 

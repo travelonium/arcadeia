@@ -128,6 +128,8 @@ See [Users](#users) for how libraries, folders and roles work.
 
 Shown to every signed-in user: the username and role, **Change Password**, **Sign Out**, the folders that make up the library and **Scan Now**, which queues a scan of them.
 
+**Profile Picture** takes a JPEG, PNG, WebP or GIF image of up to 8 MB, crops it to a square and stores it as a 256 × 256 JPEG with its metadata removed. It is shown in the account menu and to admins in the **Users** tab, where an admin can also remove it from the **Edit** dialog.
+
 ### About tab
 
 **About** is read-only information:

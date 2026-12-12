@@ -69,6 +69,16 @@ namespace Arcadeia.Users
             """;
          command.ExecuteNonQuery();
 
+         // The pictures of the users are kept apart from them, as they're read only when asked for
+         command.CommandText = """
+            CREATE TABLE IF NOT EXISTS Pictures (
+               Id TEXT PRIMARY KEY NOT NULL,
+               Data BLOB NOT NULL,
+               Version TEXT NOT NULL
+            )
+            """;
+         command.ExecuteNonQuery();
+
          Load(connection);
       }
 
@@ -104,6 +114,16 @@ namespace Arcadeia.Users
             };
 
             users[user.Id] = user;
+         }
+
+         reader.Close();
+
+         command.CommandText = "SELECT Id, Version FROM Pictures";
+
+         using var pictures = command.ExecuteReader();
+         while (pictures.Read())
+         {
+            if (users.TryGetValue(pictures.GetString(0), out var user)) user.Picture = pictures.GetString(1);
          }
 
          _users = users;
@@ -200,6 +220,9 @@ namespace Arcadeia.Users
             // The name of a user never changes, as their home folder is named after it
             updated.Username = existing.Username;
 
+            // Nor does their picture here, which is set on its own
+            updated.Picture = existing.Picture;
+
             // Sessions end when what they were granted on no longer holds
             if (updated.Role != existing.Role || (updated.Disabled && !existing.Disabled) || updated.PasswordHash != existing.PasswordHash)
             {
@@ -234,6 +257,9 @@ namespace Arcadeia.Users
 
             if (command.ExecuteNonQuery() != 1) return false;
 
+            command.CommandText = "DELETE FROM Pictures WHERE Id = @id";
+            command.ExecuteNonQuery();
+
             if (_users.Remove(id, out var user)) _logger.LogInformation("User Deleted: {}", user.Username);
 
             return true;
@@ -245,6 +271,52 @@ namespace Arcadeia.Users
          if (string.IsNullOrEmpty(password)) return false;
 
          return _hasher.VerifyHashedPassword(user, user.PasswordHash, password) != PasswordVerificationResult.Failed;
+      }
+
+      public User? SetPicture(string id, byte[]? picture)
+      {
+         lock (_lock)
+         {
+            if (!_users.TryGetValue(id, out var user)) return null;
+
+            using var connection = Open();
+            using var command = connection.CreateCommand();
+            command.Parameters.AddWithValue("@id", id);
+
+            string? version = null;
+
+            if (picture is null || picture.Length == 0)
+            {
+               command.CommandText = "DELETE FROM Pictures WHERE Id = @id";
+            }
+            else
+            {
+               version = NewStamp();
+
+               command.CommandText = """
+                  INSERT INTO Pictures (Id, Data, Version) VALUES (@id, @data, @version)
+                  ON CONFLICT(Id) DO UPDATE SET Data = excluded.Data, Version = excluded.Version
+                  """;
+               command.Parameters.Add("@data", SqliteType.Blob).Value = picture;
+               command.Parameters.AddWithValue("@version", version);
+            }
+
+            command.ExecuteNonQuery();
+
+            user.Picture = version;
+
+            return user.Clone();
+         }
+      }
+
+      public byte[]? GetPicture(string id)
+      {
+         using var connection = Open();
+         using var command = connection.CreateCommand();
+         command.CommandText = "SELECT Data FROM Pictures WHERE Id = @id";
+         command.Parameters.AddWithValue("@id", id);
+
+         return command.ExecuteScalar() as byte[];
       }
 
       public User? SetPassword(string id, string password)
