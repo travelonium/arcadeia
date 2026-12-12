@@ -27,6 +27,7 @@ import Dropdown from 'react-bootstrap/Dropdown';
 import OverlayTrigger from 'react-bootstrap/OverlayTrigger';
 import Avatar from '../Avatar';
 import { toast } from 'react-toastify';
+import { Link, useLocation } from 'react-router';
 import { useDispatch, useSelector } from 'react-redux';
 import { changePassword, nameOf, selectUser, signOut } from '../../features/auth/slice';
 
@@ -105,11 +106,15 @@ export function PasswordDialog({ show, onHide }) {
  */
 export default function UserDropdown() {
     const dispatch = useDispatch();
+    const location = useLocation();
     const user = useSelector(selectUser);
     const [open, setOpen] = useState(false);
     const [changing, setChanging] = useState(false);
 
     if (!user) return <></>;
+
+    // the account of the user in the settings, with what's searched for kept as the other links keep it
+    const account = encodeURI("/settings/account" + location.search);
 
     const onSignOut = async () => {
         const result = await dispatch(signOut());
@@ -128,9 +133,11 @@ export default function UserDropdown() {
                     <Dropdown.Header>
                         {nameOf(user)}{(user.role === "Admin") ? " · Admin" : ""}
                     </Dropdown.Header>
-                    <Dropdown.Item as="button" onClick={() => setChanging(true)}>Change Password…</Dropdown.Item>
                     <Dropdown.Divider />
-                    <Dropdown.Item as="button" onClick={onSignOut}>Sign Out</Dropdown.Item>
+                    <Dropdown.Item as={Link} to={account}><i className="icon bi bi-person-gear me-2" aria-hidden="true"></i>Account</Dropdown.Item>
+                    <Dropdown.Item as="button" onClick={() => setChanging(true)}><i className="icon bi bi-key me-2" aria-hidden="true"></i>Change Password…</Dropdown.Item>
+                    <Dropdown.Divider />
+                    <Dropdown.Item as="button" onClick={onSignOut}><i className="icon bi bi-box-arrow-right me-2" aria-hidden="true"></i>Sign Out</Dropdown.Item>
                 </Dropdown.Menu>
             </Dropdown>
             <PasswordDialog show={changing} onHide={() => setChanging(false)} />
