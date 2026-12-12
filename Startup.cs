@@ -174,6 +174,11 @@ namespace Arcadeia
          // Instantiate the BackgroundTaskQueue used by the Scanner
          services.AddSingleton<IBackgroundTaskQueue, BackgroundTaskQueue>();
 
+         // Start the Component Service looking for the newer versions of the tools and updating them. It's
+         // the first to start, as it tells the rest where the updated tools are.
+         services.AddSingleton<IComponentService, ComponentService>();
+         services.AddHostedService(provider => provider.GetRequiredService<IComponentService>());
+
          // Start the FileSystem Service
          services.AddSingleton<IFileSystemService, FileSystemService>();
          services.AddHostedService(provider => provider.GetRequiredService<IFileSystemService>());

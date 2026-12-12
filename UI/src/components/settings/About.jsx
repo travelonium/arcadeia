@@ -20,8 +20,8 @@
 
 import Card from 'react-bootstrap/Card';
 import { toast } from 'react-toastify';
-import { useState, useEffect } from 'react';
-import { Container, Row, Col, ListGroup, Spinner, Badge } from 'react-bootstrap';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { Container, Row, Col, ListGroup, Spinner, Badge, Button } from 'react-bootstrap';
 
 const LICENSES = {
     "CC-BY-4.0": "https://creativecommons.org/licenses/by/4.0/",
@@ -115,11 +115,12 @@ function Loading() {
 
 export default function About() {
     const [about, setAbout] = useState(null);
+    const [updates, setUpdates] = useState({});
+    const unmounted = useRef(false);
+    const updating = useRef({});
 
-    // read the application information once on mount
-    useEffect(() => {
-        let unmounted = false;
-        fetch("/api/about", {
+    const loadAbout = useCallback(() => {
+        return fetch("/api/about", {
             method: "GET",
             headers: {
                 accept: "application/json",
@@ -130,16 +131,111 @@ export default function About() {
             return response.json();
         })
         .then((result) => {
-            if (!unmounted) setAbout(result);
+            if (!unmounted.current) setAbout(result);
         })
         .catch((error) => {
             console.error(error);
             toast.error(error.message);
         });
-        return () => {
-            unmounted = true;
-        };
     }, []);
+
+    // the newer versions are looked for elsewhere, so the rest is shown without them when they can't be
+    const loadUpdates = useCallback(() => {
+        return fetch("/api/about/updates", {
+            method: "GET",
+            headers: {
+                accept: "application/json",
+            }
+        })
+        .then((response) => {
+            if (!response.ok) throw new Error(`Failed to look for updates: ${response.statusText}`);
+            return response.json();
+        })
+        .then((result) => {
+            if (unmounted.current) return;
+            // an update that's over is told of, and the versions are asked for again as one has changed
+            Object.entries(result).forEach(([name, update]) => {
+                if (!updating.current[name] || update.updating) return;
+                if (update.error) toast.error(`Failed to update ${name}: ${update.error}`);
+                else toast.success(`${name} has been updated.`);
+                loadAbout();
+            });
+            updating.current = Object.fromEntries(Object.entries(result).map(([name, update]) => [name, update.updating]));
+            setUpdates(result);
+        })
+        .catch((error) => {
+            console.error(error);
+        });
+    }, [loadAbout]);
+
+    // read the application information and look for updates once on mount
+    useEffect(() => {
+        unmounted.current = false;
+        loadAbout();
+        loadUpdates();
+        return () => {
+            unmounted.current = true;
+        };
+    }, [loadAbout, loadUpdates]);
+
+    // follow an update while there's one
+    useEffect(() => {
+        if (!Object.values(updates).some((update) => update.updating)) return;
+        const timer = setTimeout(loadUpdates, 1000);
+        return () => clearTimeout(timer);
+    }, [updates, loadUpdates]);
+
+    const onUpdate = useCallback((name) => {
+        updating.current = { ...updating.current, [name]: true };
+        setUpdates((value) => ({ ...value, [name]: { ...value[name], updating: true, progress: null, error: null } }));
+        fetch(`/api/about/updates/${encodeURIComponent(name)}`, {
+            method: "POST",
+            headers: {
+                accept: "application/json",
+            }
+        })
+        .then(async (response) => {
+            if (response.ok) return;
+            const result = await response.json().catch(() => null);
+            throw new Error(result?.message ?? `Failed to update ${name}: ${response.statusText}`);
+        })
+        .catch((error) => {
+            console.error(error);
+            toast.error(error.message);
+            // it hasn't started, so there's no end of it to tell of
+            updating.current = { ...updating.current, [name]: false };
+            loadUpdates();
+        });
+    }, [loadUpdates]);
+
+    // The newer version there is of a component, with a button that updates it when it can be updated from
+    // here, or how far its update is while it's being updated.
+    const renderUpdate = (name) => {
+        const update = updates[name];
+        if (update?.updating) {
+            return (
+                <span className="d-inline-flex align-items-center text-muted me-3">
+                    <Spinner animation="border" size="sm" className="me-2" />
+                    Updating{update.progress ? ` ${Math.round(update.progress * 100)}%` : "…"}
+                </span>
+            );
+        }
+        if (!update?.available) return null;
+        return (
+            <span className="d-inline-flex align-items-center me-3">
+                <Badge bg="info" className="me-2" title={update.updatable ? null : "It isn't updated from here. A newer version comes with a newer image or installation."}>
+                    {update.latest} available
+                </Badge>
+                {
+                    update.updatable && (
+                        <Button className="shadow-none" variant="outline-info" size="sm" onClick={() => onUpdate(name)}>
+                            Update
+                        </Button>
+                    )
+                }
+            </span>
+        );
+    };
 
     const repository = about?.repository;
     const version = about?.version;
@@ -220,6 +316,7 @@ export default function About() {
                                         {
                                             Object.entries(about?.components ?? {}).map(([name, componentVersion]) => (
                                                 <Item key={name} label={name}>
+                                                    {renderUpdate(name)}
                                                     {componentVersion ?? <span className="text-muted">Not Available</span>}
                                                 </Item>
                                             ))
@@ -265,7 +362,7 @@ export default function About() {
                                 <Card.Header><b>Media Rights and Privacy</b></Card.Header>
                                 <Card.Body>
                                     <Card.Text>Arcadeia’s license covers its software, not your media. Import and share only content you have permission to use, and preserve any required creator credits.</Card.Text>
-                                    <Card.Text>Speech recognition runs locally. Missing models are downloaded from Hugging Face; URL imports contact the media source. Configuration can contain mount credentials and logs can contain media paths.</Card.Text>
+                                    <Card.Text>Speech recognition runs locally. Missing models are downloaded from Hugging Face; URL imports contact the media source. Opening this page asks GitHub and Docker Hub for the latest versions of yt-dlp, whisper.cpp and FFmpeg, and an update is downloaded from them. Configuration can contain mount credentials and logs can contain media paths.</Card.Text>
                                     <Card.Text>Arcadeia has no built-in user authentication. Protect the application and its supporting services before exposing a deployment. Read-only settings do not provide authentication.</Card.Text>
                                     <Card.Text>Third-party components retain their own licenses. FFmpeg licensing depends on its build; yt-dlp dependencies and bundled executables can have additional terms. Review the legal guide and the licenses of the exact versions you redistribute.</Card.Text>
                                 </Card.Body>

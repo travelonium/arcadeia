@@ -18,31 +18,22 @@
  *
  */
 
-using System.Diagnostics;
 using System.Reflection;
 using Arcadeia.Solr;
+using Arcadeia.Services;
 using Arcadeia.Configuration;
 using Microsoft.Data.Sqlite;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
-using System.Text.RegularExpressions;
 using System.Runtime.InteropServices;
 
 namespace Arcadeia.Controllers
 {
    [ApiController]
    [Route("api/[controller]")]
-   public partial class AboutController(ILogger<AboutController> logger, IOptionsMonitor<Settings> settings) : Controller
+   public class AboutController(ILogger<AboutController> logger, IOptionsMonitor<Settings> settings, IComponentService components) : Controller
    {
-      private const int TimeoutMilliseconds = 15000;
-
       private static readonly Assembly assembly = typeof(AboutController).Assembly;
-
-      [GeneratedRegex(@"version\s+v?(\S+)", RegexOptions.IgnoreCase)]
-      private static partial Regex LabelledVersionRegex();
-
-      [GeneratedRegex(@"v?(\d+(?:\.\d+)+\S*)")]
-      private static partial Regex NumericVersionRegex();
 
       // GET: /api/about
       [HttpGet]
@@ -60,16 +51,10 @@ namespace Arcadeia.Controllers
 
          var metadata = assembly.GetCustomAttributes<AssemblyMetadataAttribute>().ToDictionary(x => x.Key, x => x.Value);
 
-         var ffmpeg = Path.Combine(settings.CurrentValue.FFmpeg.Path ?? "", $"ffmpeg{Platform.Extension.Executable}");
-         var ytDlp = Path.Combine(settings.CurrentValue.YtDlp.Path ?? "", $"yt-dlp{Platform.Extension.Executable}");
-         var whisper = Path.Combine(settings.CurrentValue.Transcription.Path ?? "", $"whisper-cli{Platform.Extension.Executable}");
+         var tools = components.Versions();
+         var solr = SolrVersion();
 
-         var components = await Task.WhenAll(
-            ComponentVersion("FFmpeg", ffmpeg, "-version"),
-            ComponentVersion("yt-dlp", ytDlp, "--version"),
-            ComponentVersion("whisper.cpp", whisper, "--version"),
-            SolrVersion("Apache Solr")
-         );
+         var versions = new Dictionary<string, string?>(await tools) { ["Apache Solr"] = await solr };
 
          return Ok(new
          {
@@ -83,9 +68,46 @@ namespace Arcadeia.Controllers
             Runtime = RuntimeInformation.FrameworkDescription,
             OperatingSystem = RuntimeInformation.OSDescription,
             Architecture = RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(),
-            Components = components.ToDictionary(x => x.Name, x => x.Version),
+            Components = versions,
             Libraries = Libraries(),
          });
+      }
+
+      // GET: /api/about/updates
+      /// <summary>
+      /// The newer versions there are of the components, which are looked for where they're
+      /// published, apart from the rest for it to be told when they can't be reached.
+      /// </summary>
+      [HttpGet]
+      [Route("updates")]
+      [Produces("application/json")]
+      public async Task<IActionResult> Updates()
+      {
+         return Ok(await components.Updates());
+      }
+
+      // POST: /api/about/updates/{name}
+      /// <summary>
+      /// Starts updating a component to its latest version. Nothing but its name is taken, so
+      /// what's downloaded, and where from, isn't for whoever asks to say.
+      /// </summary>
+      [HttpPost]
+      [Route("updates/{name}")]
+      [Produces("application/json")]
+      public IActionResult Update(string name)
+      {
+         if (settings.CurrentValue.Security.Settings.ReadOnly)
+         {
+            return StatusCode(401, new { message = "The settings are read-only." });
+         }
+
+         return components.Update(name) switch
+         {
+            ComponentService.Start.Started => Accepted(),
+            ComponentService.Start.Busy => Conflict(new { message = "Another component is being updated." }),
+            ComponentService.Start.NotUpdatable => BadRequest(new { message = $"{name} can't be updated in here." }),
+            _ => NotFound(new { message = $"There's no component named {name}." }),
+         };
       }
 
       /// <summary>
@@ -116,7 +138,7 @@ namespace Arcadeia.Controllers
       {
          try
          {
-            return ParseVersion(version());
+            return Tools.ParseVersion(version());
          }
          catch (Exception)
          {
@@ -124,76 +146,20 @@ namespace Arcadeia.Controllers
          }
       }
 
-      private async Task<(string Name, string? Version)> SolrVersion(string name)
+      private async Task<string?> SolrVersion()
       {
          try
          {
             // asked for in here as it throws with the Solr settings in disorder, which is no reason to fail
             var solr = HttpContext.RequestServices.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();
 
-            return (name, await solr.Version());
+            return await solr.Version();
          }
          catch (Exception e)
          {
-            logger.LogDebug("{Name} Version Check Failed, Because: {Message}", name, e.Message);
-            return (name, null);
+            logger.LogDebug("Solr Version Check Failed, Because: {Message}", e.Message);
+            return null;
          }
-      }
-
-      private async Task<(string Name, string? Version)> ComponentVersion(string name, string executable, string argument)
-      {
-         try
-         {
-            using Process process = new()
-            {
-               StartInfo = new ProcessStartInfo
-               {
-                  FileName = executable,
-                  Arguments = argument,
-                  RedirectStandardOutput = true,
-                  RedirectStandardError = true,
-                  UseShellExecute = false,
-                  CreateNoWindow = true
-               }
-            };
-
-            process.Start();
-
-            using var cancellation = new CancellationTokenSource(TimeoutMilliseconds);
-            var output = process.StandardOutput.ReadToEndAsync(cancellation.Token);
-            var error = process.StandardError.ReadToEndAsync(cancellation.Token);
-
-            try
-            {
-               await process.WaitForExitAsync(cancellation.Token);
-            }
-            catch (OperationCanceledException)
-            {
-               process.Kill(true);
-               logger.LogWarning("{Name} Version Check Timeout: {FileName} {Arguments}", name, executable, argument);
-               return (name, null);
-            }
-
-            // the standard error may hold diagnostics with numbers of their own, so it's only a fallback
-            return (name, ParseVersion(await output) ?? ParseVersion(await error));
-         }
-         catch (Exception e)
-         {
-            logger.LogDebug("{Name} Version Check Failed: {FileName} {Arguments}, Because: {Message}", name, executable, argument, e.Message);
-            return (name, null);
-         }
-      }
-
-      public static string? ParseVersion(string output)
-      {
-         foreach (var line in output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-         {
-            var match = LabelledVersionRegex().Match(line);
-            if (!match.Success) match = NumericVersionRegex().Match(line);
-            if (match.Success) return match.Groups[1].Value;
-         }
-
-         return null;
       }
    }
 }

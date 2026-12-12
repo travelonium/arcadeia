@@ -160,7 +160,7 @@ namespace Arcadeia
          }
 
          string? output = null;
-         string executable = System.IO.Path.Combine(Settings.CurrentValue.FFmpeg.Path ?? "", "ffprobe" + Platform.Extension.Executable);
+         string executable = Tools.Executable(Settings.CurrentValue.FFmpeg.Path, "ffprobe");
 
          string[] arguments =
          [
@@ -435,7 +435,7 @@ namespace Arcadeia
 
       private byte[]? GenerateThumbnail(string path, int position, int width, int height, bool crop)
       {
-         string executable = System.IO.Path.Combine(Settings.CurrentValue.FFmpeg.Path ?? "", $"ffmpeg{Platform.Extension.Executable}");
+         string executable = Tools.Executable(Settings.CurrentValue.FFmpeg.Path, "ffmpeg");
 
          string[] arguments =
          [
@@ -670,7 +670,7 @@ namespace Arcadeia
 
       private static byte[]? ProbeStreamKinds(string path, FFmpegSettings ffmpeg, ILogger logger)
       {
-         string executable = System.IO.Path.Combine(ffmpeg.Path ?? "", $"ffprobe{Platform.Extension.Executable}");
+         string executable = Tools.Executable(ffmpeg.Path, "ffprobe");
 
          string[] arguments =
          [
@@ -696,7 +696,7 @@ namespace Arcadeia
       /// <param name="timeout">How long it may take, in milliseconds: all of the audio is decoded, which of a film takes longer than what FFmpeg is otherwise given.</param>
       private static byte[]? ExtractAudio(string path, FFmpegSettings ffmpeg, int timeout, ILogger logger)
       {
-         string executable = System.IO.Path.Combine(ffmpeg.Path ?? "", $"ffmpeg{Platform.Extension.Executable}");
+         string executable = Tools.Executable(ffmpeg.Path, "ffmpeg");
 
          string[] arguments =
          [
@@ -730,7 +730,7 @@ namespace Arcadeia
       {
          if (string.IsNullOrEmpty(FullPath)) return [];
 
-         string executable = System.IO.Path.Combine(Settings.CurrentValue.FFmpeg.Path ?? "", $"ffprobe{Platform.Extension.Executable}");
+         string executable = Tools.Executable(Settings.CurrentValue.FFmpeg.Path, "ffprobe");
 
          return [.. ProbeSubtitleTracks(FullPath, executable, Settings.CurrentValue.FFmpeg.TimeoutMilliseconds, Logger).Select(track => new EmbeddedSubtitle(track.Index, track.Language, track.Codec))];
       }
@@ -824,7 +824,7 @@ namespace Arcadeia
       {
          if (string.IsNullOrEmpty(FullPath)) return null;
 
-         string executable = System.IO.Path.Combine(Settings.CurrentValue.FFmpeg.Path ?? "", $"ffmpeg{Platform.Extension.Executable}");
+         string executable = Tools.Executable(Settings.CurrentValue.FFmpeg.Path, "ffmpeg");
 
          string[] arguments =
          [
@@ -1388,7 +1388,7 @@ namespace Arcadeia
 
             EnsureModelDownloaded(settings.Transcription.Model, settings.Transcription.TimeoutMilliseconds, services, logger);
 
-            string executable = System.IO.Path.Combine(settings.Transcription.Path ?? "", $"whisper-cli{Platform.Extension.Executable}");
+            string executable = Tools.Executable(settings.Transcription.Path, "whisper-cli");
             string outputBase = System.IO.Path.Combine(temp.FullName, "output");
 
             string[] arguments =
@@ -1938,7 +1938,7 @@ namespace Arcadeia
       /// </summary>
       private SegmentPlan ProbeSegmentPlan(string path, double length, long size, int duration)
       {
-         string executable = System.IO.Path.Combine(Settings.CurrentValue.FFmpeg.Path ?? "", $"ffprobe{Platform.Extension.Executable}");
+         string executable = Tools.Executable(Settings.CurrentValue.FFmpeg.Path, "ffprobe");
          int timeout = Settings.CurrentValue.FFmpeg.TimeoutMilliseconds;
 
          try
@@ -2489,7 +2489,7 @@ namespace Arcadeia
       /// <summary>
       /// The FFmpeg executable of the settings.
       /// </summary>
-      private string Executable => System.IO.Path.Combine(Settings.CurrentValue.FFmpeg.Path ?? "", $"ffmpeg{Platform.Extension.Executable}");
+      private string Executable => Tools.Executable(Settings.CurrentValue.FFmpeg.Path, "ffmpeg");
 
       /// <summary>
       /// The FFmpeg arguments that transcode segments of a video, and the seconds of it they hold,

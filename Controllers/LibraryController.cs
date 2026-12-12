@@ -841,7 +841,7 @@ namespace Arcadeia.Controllers
          }
          else if (container.Type == MediaContainerType.Video.ToString())
          {
-            string executable = Path.Combine(_settings.CurrentValue.FFmpeg.Path ?? "", "ffprobe" + Platform.Extension.Executable);
+            string executable = Tools.Executable(_settings.CurrentValue.FFmpeg.Path, "ffprobe");
             metadata.Video = MediaMetadata.ReadVideo(container.FullPath, executable, _settings.CurrentValue.FFmpeg.TimeoutMilliseconds, _logger);
 
             // the subtitles beside the video, after the ones in it

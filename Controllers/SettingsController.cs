@@ -46,6 +46,16 @@ namespace Arcadeia.Controllers
       [GeneratedRegex(@"^([\w]+)$", RegexOptions.Multiline)]
       private static partial Regex HardwareAcceleratorsRegex();
 
+      /// <summary>
+      /// Forgets what FFmpeg has told of its hardware acceleration and its codecs, which it's
+      /// asked for again as it's another FFmpeg that's run.
+      /// </summary>
+      public static void Reset()
+      {
+         hardwareAccelerators = new();
+         codecs = new();
+      }
+
       private readonly string[] _whitelist =
       [
          "Thumbnails",
@@ -286,7 +296,7 @@ namespace Arcadeia.Controllers
 
       private Codecs? Codecs()
       {
-         string executable = System.IO.Path.Combine(settings.CurrentValue.FFmpeg.Path ?? "", $"ffmpeg{Platform.Extension.Executable}");
+         string executable = Tools.Executable(settings.CurrentValue.FFmpeg.Path, "ffmpeg");
 
          string[] arguments =
          [
@@ -323,7 +333,7 @@ namespace Arcadeia.Controllers
 
       private IEnumerable<string> HardwareAccelerators()
       {
-         string executable = System.IO.Path.Combine(settings.CurrentValue.FFmpeg.Path ?? "", $"ffmpeg{Platform.Extension.Executable}");
+         string executable = Tools.Executable(settings.CurrentValue.FFmpeg.Path, "ffmpeg");
 
          string[] arguments =
          [

@@ -183,12 +183,11 @@ namespace Arcadeia.Controllers
          if (path == null) return NotFound();
 
          var ffmpeg = _settings.CurrentValue.FFmpeg;
-         string folder = ffmpeg.Path ?? "";
 
          byte[]? subtitle = await VideoFile.ReadEmbeddedSubtitleAsync(
             path, index,
-            System.IO.Path.Combine(folder, $"ffmpeg{Platform.Extension.Executable}"),
-            System.IO.Path.Combine(folder, $"ffprobe{Platform.Extension.Executable}"),
+            Tools.Executable(ffmpeg.Path, "ffmpeg"),
+            Tools.Executable(ffmpeg.Path, "ffprobe"),
             ffmpeg.TimeoutMilliseconds, _logger, HttpContext.RequestAborted);
 
          if (subtitle is null || subtitle.Length == 0) return NotFound();
@@ -212,7 +211,7 @@ namespace Arcadeia.Controllers
 
          var ffmpeg = _settings.CurrentValue.FFmpeg;
 
-         return VideoFile.ProbeSubtitleTracks(path, System.IO.Path.Combine(ffmpeg.Path ?? "", $"ffprobe{Platform.Extension.Executable}"), ffmpeg.TimeoutMilliseconds, _logger);
+         return VideoFile.ProbeSubtitleTracks(path, Tools.Executable(ffmpeg.Path, "ffprobe"), ffmpeg.TimeoutMilliseconds, _logger);
       }
 
       /// <summary>
@@ -258,7 +257,7 @@ namespace Arcadeia.Controllers
 
          if (path == null) return NotFound();
 
-         string executable = Path.Combine(_settings.CurrentValue.FFmpeg.Path ?? "", "ffmpeg" + Platform.Extension.Executable);
+         string executable = Tools.Executable(_settings.CurrentValue.FFmpeg.Path, "ffmpeg");
          string? subtitle = MediaMetadata.ReadSubtitle(path, file, executable, _settings.CurrentValue.FFmpeg.TimeoutMilliseconds, _logger);
 
          if (string.IsNullOrEmpty(subtitle)) return NotFound();

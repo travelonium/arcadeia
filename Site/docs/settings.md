@@ -118,10 +118,24 @@ Each category has a severity dropdown. Selecting a level saves immediately. Leve
 **About** is read-only information:
 
 - **Version** shows the running build, source commit/date, runtime, operating system and architecture. Source/release links help identify the code actually deployed.
-- **Components** reports the versions of the tools and of the Solr server in use; unavailable components are marked accordingly.
+- **Components** reports the versions of the tools and of the Solr server in use; unavailable components are marked accordingly. A newer version of FFmpeg, yt-dlp or whisper.cpp is shown beside the one in use, with an **Update** button where it can be installed from here.
 - **License & Legal** explains the AGPL license and links to source code, the license text and the legal guide.
 - **Media Rights and Privacy** describes media permissions, local transcription, external downloads and deployment responsibilities.
 - **Bundled Tools**, **Server Libraries** and **Web Interface Libraries** link to principal third-party projects and license information, each with the version in use where it is known.
+
+#### Updating components
+
+Opening **About** asks where each tool is published for its latest version, at most once every six hours: Docker Hub for the `mwader/static-ffmpeg` image the Docker image takes FFmpeg from, and GitHub for the releases of yt-dlp and whisper.cpp. The rest of the tab is shown without them when they can't be reached.
+
+**Update** downloads the latest version, checks it against the checksum published with it, runs it once to see that it works on the server, and only then puts it to use. Subsequent operations run it; an operation already running finishes with the previous one. One component is updated at a time.
+
+- **FFmpeg** is updated together with `ffprobe`, on Linux for x64 and arm64, from the same image the Docker image is built with. The latest version can be a new major one.
+- **yt-dlp** is updated with its standalone release executable, which includes what it depends on.
+- **whisper.cpp** is compiled as the Docker image is built, so a newer version is only shown; it comes with a newer image.
+
+An update is kept in the `tools` directory beside the thumbnails database (`Thumbnails.Database.Path`), so it survives the container being recreated when that directory is on a volume. The tool the image came with is never overwritten: delete the files of a tool from `tools` to go back to it. At startup, an update that no longer runs, or that is not newer than the tool of the image, is removed, so a newer image takes over by itself.
+
+A tool with a configured directory (`FFmpeg.Path`, `YtDlp.Path`) is not offered an update, and neither is any while the settings are read-only (`Security.Settings.ReadOnly`).
 
 ### Settings without dedicated UI controls
 
@@ -340,7 +354,7 @@ At most half as many segments as the host has processor cores (at least one) are
 
 | FFmpeg setting | Default | Purpose |
 | --- | --- | --- |
-| `Path` | `null` | Directory containing `ffmpeg` and `ffprobe`; the process search path is used when unset. |
+| `Path` | `null` | Directory containing `ffmpeg` and `ffprobe`; when unset, the ones [updated from the About tab](#updating-components) are used if there are any, and otherwise the process search path. |
 | `TimeoutMilliseconds` | `30000` | Timeout for FFmpeg utility operations. Transcoding a playback segment may take longer: 4 seconds for each second of 1080p video, scaled up by the resolution above 1080p (40 seconds for a 10-second 1080p segment, 160 seconds for 4K), or this timeout if it is longer. Converting the embedded subtitles of a video for the player may also take longer: 1 second for each 20 MB of the video (about 3 minutes for a 4 GB video), or this timeout if it is longer. |
 | `HardwareAcceleration` | `null` | Optional FFmpeg hardware acceleration method. |
 | `Encoder.Video`, `Encoder.Audio`, `Encoder.Subtitle` | `null` | Optional encoder overrides. |
@@ -356,7 +370,7 @@ An accepted extension does not guarantee that every codec inside that format wil
 
 ## URL imports
 
-Dropping a supported media URL into the upload area uses **yt-dlp** to download and index the video. `YtDlp.Path` defaults to `null` for executable discovery, and `YtDlp.Options` accepts additional command-line options.
+Dropping a supported media URL into the upload area uses **yt-dlp** to download and index the video. `YtDlp.Path` defaults to `null` for executable discovery, which finds the one [updated from the About tab](#updating-components) if there is one and otherwise the one on the process search path, and `YtDlp.Options` accepts additional command-line options.
 
 `YtDlp.Path` is the directory containing `yt-dlp`. `Options` defaults to `[]`; entries are joined with spaces into its argument string, so preserve any quoting needed for values containing spaces. Extra options can conflict with the application’s own download arguments.
 

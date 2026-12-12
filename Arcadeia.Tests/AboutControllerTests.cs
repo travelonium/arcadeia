@@ -34,7 +34,7 @@ namespace Arcadeia.Tests
         [InlineData("\n\nv1.9.1\n", "1.9.1")]
         public void ParseVersion_ExtractsTheVersion(string output, string expected)
         {
-            Assert.Equal(expected, AboutController.ParseVersion(output));
+            Assert.Equal(expected, Tools.ParseVersion(output));
         }
 
         [Theory]
@@ -42,7 +42,7 @@ namespace Arcadeia.Tests
         [InlineData("error: unknown argument: --version")]
         public void ParseVersion_ReturnsNullWithoutAVersion(string output)
         {
-            Assert.Null(AboutController.ParseVersion(output));
+            Assert.Null(Tools.ParseVersion(output));
         }
 
         [Fact]
