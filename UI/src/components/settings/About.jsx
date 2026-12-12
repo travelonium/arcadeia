@@ -99,7 +99,7 @@ function Link({ href, children }) {
 function Item({ label, children }) {
     return (
         <ListGroup.Item className="d-flex align-items-center px-0">
-            <span className="text-muted me-3">{label}</span>
+            <span className="text-muted text-nowrap me-3">{label}</span>
             <span className="ms-auto text-end text-break">{children}</span>
         </ListGroup.Item>
     );
@@ -214,15 +214,16 @@ export default function About() {
         const update = updates[name];
         if (update?.updating) {
             return (
-                <span className="d-inline-flex align-items-center text-muted me-3">
-                    <Spinner animation="border" size="sm" className="me-2" />
+                <span className="d-flex align-items-center text-muted me-3">
+                    {/* as tall as the text beside it, which the size of the spinners of the application at large isn't */}
+                    <Spinner animation="border" className="flex-shrink-0 me-2" style={{ width: "1em", height: "1em" }} />
                     Updating{update.progress ? ` ${Math.round(update.progress * 100)}%` : "…"}
                 </span>
             );
         }
         if (!update?.available) return null;
         return (
-            <span className="d-inline-flex align-items-center me-3">
+            <span className="d-flex align-items-center me-3">
                 <Badge bg="info" className="me-2" title={update.updatable ? null : "It isn't updated from here. A newer version comes with a newer image or installation."}>
                     {update.latest} available
                 </Badge>
@@ -316,8 +317,11 @@ export default function About() {
                                         {
                                             Object.entries(about?.components ?? {}).map(([name, componentVersion]) => (
                                                 <Item key={name} label={name}>
-                                                    {renderUpdate(name)}
-                                                    {componentVersion ?? <span className="text-muted">Not Available</span>}
+                                                    {/* a row of its own, so that the spinner, the badge, the button and the version are centered on one line */}
+                                                    <span className="d-flex flex-wrap align-items-center justify-content-end">
+                                                        {renderUpdate(name)}
+                                                        <span className={componentVersion ? null : "text-muted"}>{componentVersion ?? "Not Available"}</span>
+                                                    </span>
                                                 </Item>
                                             ))
                                         }
