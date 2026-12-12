@@ -23,53 +23,20 @@
 import { h } from 'vue'
 import type { Theme } from 'vitepress'
 import DefaultTheme from 'vitepress/theme'
+import HomeHero from './home-hero.vue'
+import HomeFeatures from './home-features.vue'
 import './style.css'
-import previewVideo from '../../docs/assets/introduction-video-preview.mp4'
 
 export default {
     extends: DefaultTheme,
     Layout: () => {
+        // The home page tells its hero and its features under names of their own in
+        // the front matter of index.md, so the ones of the default theme aren't drawn
+        // and these take their places.
+        // https://vitepress.dev/guide/extending-default-theme#layout-slots
         return h(DefaultTheme.Layout, null, {
-            'home-features-before': () => h('section', {
-                class: 'home-preview',
-                'aria-labelledby': 'preview-title'
-            }, [
-                h('div', { class: 'home-preview-content' }, [
-                    h('h2', { id: 'preview-title' }, 'See dynamic thumbnails in action'),
-                    h('video', {
-                        src: previewVideo,
-                        poster: '/media-preview.jpg',
-                        title: 'Arcadeia media browsing and dynamic thumbnail preview',
-                        controls: true,
-                        muted: true,
-                        playsinline: true,
-                        preload: 'metadata'
-                    }),
-                    h('p', [
-                        'Explore sample clips featuring wildlife, landscapes and people in the ',
-                        h('a', { href: 'https://demo.arcadeia.org/Uploads/' }, 'demo library'),
-                        ', or ',
-                        h('a', { href: '/docs/getting-started.html' }, 'install your own instance'),
-                        '. The demo is shared; use your own instance for personal media.'
-                    ])
-                ])
-            ]),
-            // https://vitepress.dev/guide/extending-default-theme#layout-slots
-            'home-hero-info-before': () => {
-                return h('a', {
-                    href: '/',
-                    style: 'display: flex; align-items: center;'
-                }, [
-                    h('img', {
-                        src: '/logo.svg',
-                        style: 'height: 50px; margin-bottom: 1rem',
-                        alt: 'Arcadeia',
-                    })
-                ])
-            },
+            'home-hero-before': () => h(HomeHero),
+            'home-features-before': () => h(HomeFeatures),
         })
     },
-    enhanceApp({ app, router, siteData }) {
-        // ...
-    }
 } satisfies Theme

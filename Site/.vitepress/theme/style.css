@@ -19,62 +19,88 @@
  */
 
 /**
- * Customize default theme styling by overriding CSS variables:
+ * The site wears what the application does: its colors, its surfaces, its
+ * hairlines and its shadows are the ones of UI/src/stylesheet.scss, laid over
+ * the variables of the default theme of VitePress.
  * https://github.com/vuejs/vitepress/blob/main/src/client/theme-default/styles/vars.css
  */
 
 /**
- * Colors
- *
- * Each colors have exact same color scale system with 3 levels of solid
- * colors with different brightness, and 1 soft color.
- *
- * - `XXX-1`: The most solid color used mainly for colored text. It must
- *   satisfy the contrast ratio against when used on top of `XXX-soft`.
- *
- * - `XXX-2`: The color used mainly for hover state of the button.
- *
- * - `XXX-3`: The color for solid background, such as bg color of the button.
- *   It must satisfy the contrast ratio with pure white (#ffffff) text on
- *   top of it.
- *
- * - `XXX-soft`: The color used for subtle background such as custom container
- *   or badges. It must satisfy the contrast ratio when putting `XXX-1` colors
- *   on top of it.
- *
- *   The soft color must be semi transparent alpha channel. This is crucial
- *   because it allows adding multiple "soft" colors on top of each other
- *   to create a accent, such as when having inline code block inside
- *   custom containers.
- *
- * - `default`: The color used purely for subtle indication without any
- *   special meanings attached to it such as bg color for menu hover state.
- *
- * - `brand`: Used for primary brand colors, such as link text, button with
- *   brand theme, etc.
- *
- * - `tip`: Used to indicate useful information. The default theme uses the
- *   brand color for this by default.
- *
- * - `warning`: Used to indicate warning to the users. Used in custom
- *   container, badges, etc.
- *
- * - `danger`: Used to show error, or dangerous message to the users. Used
- *   in custom container, badges, etc.
+ * Tokens
  * -------------------------------------------------------------------------- */
 
- @import '../../node_modules/bootstrap-icons/font/bootstrap-icons.css';
+:root {
+  /* the colors of the logo */
+  --arc-blue: #1871b9;
+  --arc-red: #e34220;
+  --arc-yellow: #f4ce0c;
+  --arc-green: #17b152;
+
+  /* the same, dark enough to be read on the surfaces of the light theme */
+  --arc-blue-ink: #1763b8;
+  --arc-red-ink: #c53518;
+  --arc-yellow-ink: #8f6b00;
+  --arc-green-ink: #0d7f3a;
+
+  --arc-accent: #1f74d4;
+  --arc-surface: #ffffff;
+  --arc-hairline: rgba(20, 24, 31, 0.09);
+  --arc-dot: rgba(20, 24, 31, 0.16);
+  --arc-wash: 0.26;
+  --arc-glow: 0.34;
+  --arc-shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --arc-shadow-md: 0 6px 20px -6px rgba(16, 24, 40, 0.14), 0 1px 2px rgba(16, 24, 40, 0.05);
+  --arc-shadow-lg: 0 40px 80px -24px rgba(16, 24, 40, 0.3), 0 4px 12px rgba(16, 24, 40, 0.06);
+  --arc-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.dark {
+  --arc-blue-ink: #6db0f5;
+  --arc-red-ink: #ff7a5c;
+  --arc-yellow-ink: #f4ce0c;
+  --arc-green-ink: #3ddc7c;
+
+  --arc-accent: #1f74d4;
+  --arc-surface: #171a21;
+  --arc-hairline: rgba(255, 255, 255, 0.09);
+  --arc-dot: rgba(255, 255, 255, 0.14);
+  --arc-wash: 0.2;
+  --arc-glow: 0.3;
+  --arc-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --arc-shadow-md: 0 8px 24px -8px rgba(0, 0, 0, 0.6), 0 1px 2px rgba(0, 0, 0, 0.4);
+  --arc-shadow-lg: 0 40px 80px -24px rgba(0, 0, 0, 0.8), 0 4px 12px rgba(0, 0, 0, 0.4);
+}
+
+/**
+ * Colors
+ *
+ * `brand-1` is the color of the text of links, `brand-2` the one a button takes
+ * as it is hovered over and `brand-3` the one it rests in, under white text.
+ * -------------------------------------------------------------------------- */
 
 :root {
+  --vp-c-bg: #f6f7f9;
+  --vp-c-bg-alt: #eef0f4;
+  --vp-c-bg-elv: #ffffff;
+  --vp-c-bg-soft: #ffffff;
+
+  --vp-c-text-1: #14181f;
+  --vp-c-text-2: #566072;
+  --vp-c-text-3: #8690a2;
+
+  --vp-c-border: rgba(20, 24, 31, 0.2);
+  --vp-c-divider: rgba(20, 24, 31, 0.09);
+  --vp-c-gutter: rgba(20, 24, 31, 0.09);
+
   --vp-c-default-1: var(--vp-c-gray-1);
   --vp-c-default-2: var(--vp-c-gray-2);
   --vp-c-default-3: var(--vp-c-gray-3);
-  --vp-c-default-soft: var(--vp-c-gray-soft);
+  --vp-c-default-soft: rgba(20, 24, 31, 0.06);
 
-  --vp-c-brand-1: var(--vp-c-indigo-1);
-  --vp-c-brand-2: var(--vp-c-indigo-2);
-  --vp-c-brand-3: var(--vp-c-indigo-3);
-  --vp-c-brand-soft: var(--vp-c-indigo-soft);
+  --vp-c-brand-1: #1763b8;
+  --vp-c-brand-2: #2f86e6;
+  --vp-c-brand-3: #1f74d4;
+  --vp-c-brand-soft: rgba(31, 116, 212, 0.1);
 
   --vp-c-tip-1: var(--vp-c-brand-1);
   --vp-c-tip-2: var(--vp-c-brand-2);
@@ -90,6 +116,28 @@
   --vp-c-danger-2: var(--vp-c-red-2);
   --vp-c-danger-3: var(--vp-c-red-3);
   --vp-c-danger-soft: var(--vp-c-red-soft);
+}
+
+.dark {
+  --vp-c-bg: #0d0f14;
+  --vp-c-bg-alt: #090b0f;
+  --vp-c-bg-elv: #171a21;
+  --vp-c-bg-soft: #171a21;
+
+  --vp-c-text-1: #e7e9ee;
+  --vp-c-text-2: #9aa3b2;
+  --vp-c-text-3: #6b7485;
+
+  --vp-c-border: rgba(255, 255, 255, 0.2);
+  --vp-c-divider: rgba(255, 255, 255, 0.09);
+  --vp-c-gutter: rgba(255, 255, 255, 0.09);
+
+  --vp-c-default-soft: rgba(255, 255, 255, 0.07);
+
+  --vp-c-brand-1: #6db0f5;
+  --vp-c-brand-2: #2f86e6;
+  --vp-c-brand-3: #1f74d4;
+  --vp-c-brand-soft: rgba(90, 164, 242, 0.16);
 }
 
 /**
@@ -109,38 +157,6 @@
 }
 
 /**
- * Component: Home
- * -------------------------------------------------------------------------- */
-
-:root {
-  --vp-home-hero-name-color: transparent;
-  --vp-home-hero-name-background: -webkit-linear-gradient(
-    120deg,
-    #bd34fe 30%,
-    #41d1ff
-  );
-
-  --vp-home-hero-image-background-image: linear-gradient(
-    -45deg,
-    #1871b9 50%,
-    #e34220 50%
-  );
-  --vp-home-hero-image-filter: blur(44px);
-}
-
-@media (min-width: 640px) {
-  :root {
-    --vp-home-hero-image-filter: blur(56px);
-  }
-}
-
-@media (min-width: 960px) {
-  :root {
-    --vp-home-hero-image-filter: blur(68px);
-  }
-}
-
-/**
  * Component: Custom Block
  * -------------------------------------------------------------------------- */
 
@@ -152,6 +168,18 @@
 }
 
 /**
+ * Component: Code
+ * -------------------------------------------------------------------------- */
+
+:root {
+  --vp-code-block-bg: #ffffff;
+}
+
+.dark {
+  --vp-code-block-bg: #12151b;
+}
+
+/**
  * Component: Algolia
  * -------------------------------------------------------------------------- */
 
@@ -159,96 +187,272 @@
   --docsearch-primary-color: var(--vp-c-brand-1) !important;
 }
 
-/* scoped to the hero, as the local search results use the same classes */
-.VPHero .main {
-  .text {
-    font-size: 50px;
+/**
+ * Page
+ * -------------------------------------------------------------------------- */
+
+:root {
+  scrollbar-color: color-mix(in srgb, var(--vp-c-text-1) 22%, transparent) transparent;
+}
+
+body {
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--arc-accent) 26%, transparent);
+}
+
+/**
+ * Component: Nav
+ *
+ * The bar is a pane of frosted glass that the page is scrolled under.
+ * -------------------------------------------------------------------------- */
+
+:root {
+  --vp-nav-bg-color: color-mix(in srgb, var(--vp-c-bg) 76%, transparent);
+}
+
+.VPNavBar:not(.home.top):not(.has-sidebar),
+.VPNavBar.has-sidebar .content-body {
+  -webkit-backdrop-filter: saturate(180%) blur(16px);
+  backdrop-filter: saturate(180%) blur(16px);
+}
+
+/* the menu that the bar opens on a narrow screen is opaque, as the page is behind it */
+.VPNav .VPNavBar.screen-open {
+  background-color: var(--vp-c-bg);
+}
+
+@media (max-width: 959px) {
+  .VPNavBar:not(.home.top) {
+    -webkit-backdrop-filter: saturate(180%) blur(16px);
+    backdrop-filter: saturate(180%) blur(16px);
+  }
+
+  /* the bar lets the wash of the home page through while it is at its top */
+  .VPNavBar.home.top:not(.screen-open) {
+    background-color: transparent;
   }
 }
 
-.VPHero {
-  .VPButton {
-    align-items: center;
-    display: inline-flex !important;
+/**
+ * Component: Doc
+ * -------------------------------------------------------------------------- */
 
-    &[href] {
-      &::before {
-        display: inline-block;
-        font-family: bootstrap-icons !important;
-        margin-right: 8px;
-        font-size: 1em;
-      }
-    }
-
-    &[href*='demo'] {
-      &::before {
-        content: "\f1c7";
-      }
-    }
-
-    &[href*='doc'] {
-      &::before {
-        content: "\f193";
-      }
-    }
-
-    &[href*='github'] {
-      &::before {
-        content: "\f3ed";
-      }
-    }
-  }
+.vp-doc h1 {
+  font-weight: 700;
+  letter-spacing: -0.03em;
 }
 
-/* Show the product before the feature list on the homepage. */
-.home-preview {
-  padding: 0 24px;
-  margin-bottom: 48px;
+.vp-doc h2 {
+  letter-spacing: -0.02em;
 }
 
-.home-preview-content {
-  max-width: 1152px;
-  margin: 0 auto;
+.vp-doc .custom-block {
+  border-radius: 14px;
 }
 
-.home-preview h2 {
-  margin-bottom: 20px;
-  font-size: 24px;
-  line-height: 1.4;
-  font-weight: 600;
+.vp-doc video,
+.vp-doc img {
+  border-radius: 14px;
 }
 
-.home-preview video {
-  display: block;
-  width: 100%;
-  max-width: 800px;
-  height: auto;
-  border-radius: 10px;
-}
-
-.home-preview p {
-  max-width: 800px;
-  margin-top: 16px;
-  line-height: 1.7;
-  color: var(--vp-c-text-2);
-}
-
-.home-preview a {
-  color: var(--vp-c-brand-1);
-  text-decoration: underline;
-  text-underline-offset: 2px;
+.vp-doc video {
+  box-shadow: 0 0 0 1px var(--arc-hairline), var(--arc-shadow-md);
 }
 
 @media (min-width: 640px) {
-  .home-preview { padding: 0 48px; }
+  .vp-doc div[class*='language-'] {
+    border-radius: 14px;
+    box-shadow: 0 0 0 1px var(--arc-hairline);
+  }
+}
+
+/**
+ * Home
+ *
+ * The hero and the features are components of their own beside this file. The
+ * rest of the page is the Markdown of index.md, in the blocks dressed here.
+ * -------------------------------------------------------------------------- */
+
+.VPHome .vp-doc {
+  margin-top: 56px;
+}
+
+.VPHome .vp-doc h2 {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: clamp(1.75rem, 3.4vw, 2.5rem);
+  font-weight: 700;
+  line-height: 1.12;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+
+.VPHome .vp-doc p {
+  color: var(--vp-c-text-2);
+  text-wrap: pretty;
+}
+
+.VPHome .vp-doc a {
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+}
+
+.VPHome .vp-doc a:hover {
+  text-decoration-color: currentColor;
+}
+
+/* a word of caution, with the shield beside it */
+.home-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  max-width: 860px;
+  margin: 0 auto;
+  padding: 16px 22px;
+  border: 1px solid var(--arc-hairline);
+  border-radius: 18px;
+  background: var(--arc-surface);
+  box-shadow: var(--arc-shadow-sm);
+}
+
+.home-notice::before {
+  content: '';
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-top: 3px;
+  background: var(--arc-yellow-ink);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M5.338 1.59a61 61 0 0 0-2.837.856.48.48 0 0 0-.328.39c-.554 4.157.726 7.19 2.253 9.188a10.7 10.7 0 0 0 2.287 2.233c.346.244.652.42.893.533q.18.085.293.118a1 1 0 0 0 .101.025 1 1 0 0 0 .1-.025q.114-.034.294-.118c.24-.113.547-.29.893-.533a10.7 10.7 0 0 0 2.287-2.233c1.527-1.997 2.807-5.031 2.253-9.188a.48.48 0 0 0-.328-.39c-.651-.213-1.75-.56-2.837-.855C9.552 1.29 8.531 1.067 8 1.067c-.53 0-1.552.223-2.662.524zM5.072.56C6.157.265 7.31 0 8 0s1.843.265 2.928.56c1.11.3 2.229.655 2.887.87a1.54 1.54 0 0 1 1.044 1.262c.596 4.477-.787 7.795-2.465 9.99a11.8 11.8 0 0 1-2.517 2.453 7 7 0 0 1-1.048.625c-.28.132-.581.24-.829.24s-.548-.108-.829-.24a7 7 0 0 1-1.048-.625 11.8 11.8 0 0 1-2.517-2.453C1.928 10.487.545 7.169 1.141 2.692A1.54 1.54 0 0 1 2.185 1.43 63 63 0 0 1 5.072.56'/%3E%3Cpath d='M9.5 6.5a1.5 1.5 0 0 1-1 1.415l.385 1.99a.5.5 0 0 1-.491.595h-.788a.5.5 0 0 1-.49-.595l.384-1.99a1.5 1.5 0 1 1 2-1.415'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M5.338 1.59a61 61 0 0 0-2.837.856.48.48 0 0 0-.328.39c-.554 4.157.726 7.19 2.253 9.188a10.7 10.7 0 0 0 2.287 2.233c.346.244.652.42.893.533q.18.085.293.118a1 1 0 0 0 .101.025 1 1 0 0 0 .1-.025q.114-.034.294-.118c.24-.113.547-.29.893-.533a10.7 10.7 0 0 0 2.287-2.233c1.527-1.997 2.807-5.031 2.253-9.188a.48.48 0 0 0-.328-.39c-.651-.213-1.75-.56-2.837-.855C9.552 1.29 8.531 1.067 8 1.067c-.53 0-1.552.223-2.662.524zM5.072.56C6.157.265 7.31 0 8 0s1.843.265 2.928.56c1.11.3 2.229.655 2.887.87a1.54 1.54 0 0 1 1.044 1.262c.596 4.477-.787 7.795-2.465 9.99a11.8 11.8 0 0 1-2.517 2.453 7 7 0 0 1-1.048.625c-.28.132-.581.24-.829.24s-.548-.108-.829-.24a7 7 0 0 1-1.048-.625 11.8 11.8 0 0 1-2.517-2.453C1.928 10.487.545 7.169 1.141 2.692A1.54 1.54 0 0 1 2.185 1.43 63 63 0 0 1 5.072.56'/%3E%3Cpath d='M9.5 6.5a1.5 1.5 0 0 1-1 1.415l.385 1.99a.5.5 0 0 1-.491.595h-.788a.5.5 0 0 1-.49-.595l.384-1.99a1.5 1.5 0 1 1 2-1.415'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.VPHome .vp-doc .home-notice p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.65;
+}
+
+/* a heading in the column on the left, and what it heads in the one on the right */
+.home-split {
+  max-width: 1152px;
+  margin: 96px auto 0;
+}
+
+.home-split > :not(h2) {
+  max-width: 44em;
+}
+
+.VPHome .vp-doc .home-split > h2 {
+  margin-bottom: 20px;
+}
+
+.VPHome .vp-doc .home-split > p {
+  margin: 0 0 14px;
+  font-size: 17px;
+  line-height: 1.7;
+}
+
+/* the questions, each over its answer, with a hairline between one and the next */
+.VPHome .vp-doc .home-split > h3 {
+  margin: 0;
+  padding-top: 24px;
+  border-top: 1px solid var(--vp-c-divider);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.015em;
+}
+
+.VPHome .vp-doc .home-split > h3 + p {
+  margin: 8px 0 24px;
+  font-size: 16px;
 }
 
 @media (min-width: 960px) {
-  .home-preview { padding: 0 64px; }
+  .home-split {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    column-gap: 64px;
+    margin-top: 128px;
+  }
+
+  .VPHome .vp-doc .home-split > h2 {
+    position: sticky;
+    top: calc(var(--vp-nav-height) + 32px);
+    grid-column: 1;
+    grid-row: 1 / span 40;
+    align-self: start;
+    margin-bottom: 0;
+  }
+
+  .home-split > :not(h2) {
+    grid-column: 2;
+  }
+
+  .VPHome .vp-doc .home-split > h2 + h3 {
+    padding-top: 0;
+    border-top: 0;
+  }
+
+  .VPHome .vp-doc .home-split > :last-child {
+    margin-bottom: 0;
+  }
 }
 
-/* Keep the semantic hero heading in the existing text color. */
-.VPHero {
-  --vp-home-hero-name-color: var(--vp-c-text-1);
-  --vp-home-hero-name-background: none;
+/* the last word of the page, under the mark of the logo */
+.home-band {
+  position: relative;
+  isolation: isolate;
+  /* a column, for the mark that is drawn after the words to be placed before them */
+  display: flex;
+  flex-direction: column;
+  max-width: 1152px;
+  margin: 96px auto 0;
+  padding: 64px 24px 68px;
+  border: 1px solid var(--arc-hairline);
+  border-radius: 28px;
+  background: var(--arc-surface);
+  box-shadow: var(--arc-shadow-md);
+  overflow: hidden;
+  text-align: center;
+}
+
+.home-band::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  opacity: calc(var(--arc-wash) * 0.9);
+  background:
+    radial-gradient(46% 90% at 0% 100%, var(--arc-blue), transparent 70%),
+    radial-gradient(40% 80% at 34% 110%, var(--arc-green), transparent 70%),
+    radial-gradient(40% 80% at 68% 110%, var(--arc-yellow), transparent 70%),
+    radial-gradient(46% 90% at 100% 100%, var(--arc-red), transparent 70%);
+}
+
+.home-band::after {
+  content: '';
+  display: block;
+  order: -1;
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 24px;
+  background: url('/icon.svg') center / contain no-repeat;
+}
+
+.VPHome .vp-doc .home-band p {
+  max-width: 34em;
+  margin: 16px auto 0;
+  font-size: 17px;
+  line-height: 1.7;
+}
+
+@media (min-width: 960px) {
+  .home-band {
+    margin-top: 128px;
+    padding: 88px 48px 92px;
+  }
 }
