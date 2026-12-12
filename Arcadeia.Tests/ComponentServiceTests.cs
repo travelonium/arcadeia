@@ -405,20 +405,21 @@ namespace Arcadeia.Tests
             if (OperatingSystem.IsWindows()) return;
 
             var service = Service(OSPlatform.Linux);
-            var gate = new TaskCompletionSource<HttpResponseMessage>();
+            var gate = new TaskCompletionSource();
 
             ReleaseFFmpeg("99.1", "99.1");
             ReleaseYtDlp(service, "2099.01.02");
 
-            // the release of yt-dlp is asked for and isn't answered until FFmpeg has been turned away
+            // the release of yt-dlp is asked for and isn't answered until FFmpeg has been turned away, and then
+            // with an answer of its own to whoever asks, as it's asked for again by the one that follows the update
             var answer = _responses["https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest"];
-            _responses["https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest"] = () => gate.Task.GetAwaiter().GetResult();
+            _responses["https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest"] = () => { gate.Task.GetAwaiter().GetResult(); return answer(); };
 
             Assert.Equal(ComponentService.Start.Started, service.Update("yt-dlp"));
             Assert.Equal(ComponentService.Start.Busy, service.Update("FFmpeg"));
             Assert.Equal(ComponentService.Start.Busy, service.Update("yt-dlp"));
 
-            gate.SetResult(answer());
+            gate.SetResult();
 
             Assert.Null((await Updated(service, "yt-dlp")).Error);
             Assert.Equal(ComponentService.Start.Started, service.Update("FFmpeg"));
