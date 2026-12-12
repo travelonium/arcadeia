@@ -38,8 +38,8 @@ import MediaContainer from './MediaContainer';
 import Details from './Details';
 import Container from 'react-bootstrap/Container';
 import Breadcrumb from 'react-bootstrap/Breadcrumb';
-import AutoSizer from 'react-virtualized-auto-sizer';
-import { FixedSizeGrid as Grid } from 'react-window';
+import Sized from './Sized';
+import { Grid } from 'react-window';
 
 // The fields returned for every result row (top-level and nested children/duplicates). Deliberately
 // excludes "transcript" and "transcriptSegments": they're matched for relevance via `qf` below, but
@@ -63,6 +63,10 @@ const DUPLICATES_BATCH = 20000;
 const ENTRANCE_WINDOW = 600;
 const ENTRANCE_STEPS = 12;
 
+// the windows too narrow or too short to spare the height of the bars above the grid, where the bars
+// scroll away with the grid as one page instead of the grid scrolling on its own below them
+const PAGED = '(max-width: 767.98px), (max-height: 499.98px)';
+
 export class Library extends Component {
 
     static displayName = Library.name;
@@ -77,6 +81,14 @@ export class Library extends Component {
         this.selected = new Set();  // stores the IDs of selected MediaContainers
         this.grid = React.createRef();
         this.cell = this.cell.bind(this);
+        this.onScroll = this.onScroll.bind(this);
+        this.onPaged = this.onPaged.bind(this);
+        this.gridView = this.gridView.bind(this);
+        this.media = window.matchMedia?.(PAGED);  // tells whether the window is one the library scrolls as a page in
+        this.layout = { columnCount: 1, rowCount: 0, rowHeight: 0 };  // how the grid was last laid out
+        this.rendered = 0;          // how many times the library has been rendered, which its tiles are along with it
+        this.requested = null;      // where the grid was last taken to and left, as opposed to scrolled to by hand
+        this.size = null;           // the room the grid was last laid out in
         // bound once so that the very same listener that was installed can be removed
         this.onKeyDown = this.onKeyDown.bind(this);
         this.anchor = null;         // the index of the last individually selected MediaContainer, where a range starts from
@@ -88,12 +100,12 @@ export class Library extends Component {
         this.mediaViewer = React.createRef();
         this.controller = new AbortController();
         this.scrollToTopButton = React.createRef();
-        this.ignoreScrollUpdateWasRequested = false;
         this.storeScrollPositionTimeout = null;
         this.state = {
             loading: false,
             status: "",
             confirming: false,  // indicates that the deletion of the selected items is awaiting a confirmation
+            paged: this.media?.matches ?? false,  // indicates that the bars scroll away with the grid, as one page
             items: null,    // a null value indicates that no search has yet been performed
             details: null,  // the id of the file whose details are shown beside the grid
             options: {
@@ -166,6 +178,10 @@ export class Library extends Component {
         console.debug("componentDidMount()");
         // install the event handler for keydown keyboard events
         document.addEventListener('keydown', this.onKeyDown);
+        // the root is what scrolls when the library does as a page, and is told so for the stylesheet to go by
+        this.media?.addEventListener('change', this.onPaged);
+        this.root?.addEventListener('scroll', this.onScroll, { passive: true });
+        this.root?.classList.toggle('paged', this.state.paged);
         // perform a refresh on load
         this.refresh((succeeded) => {
             const name = this.name;
@@ -182,6 +198,26 @@ export class Library extends Component {
         console.debug("componentWillUnmount()");
         // remove the installed event handler
         document.removeEventListener('keydown', this.onKeyDown);
+        this.media?.removeEventListener('change', this.onPaged);
+        this.root?.removeEventListener('scroll', this.onScroll);
+        // what's shown instead of the library scrolls in its own way
+        this.root?.classList.remove('paged');
+    }
+
+    onPaged(event) {
+        // the grid stays at the item it's at, which what scrolls it from now on is taken to once it's laid out anew
+        const { columnCount, rowHeight } = this.layout;
+        const index = rowHeight ? (Math.floor(this.scrollTop / rowHeight) * columnCount) : 0;
+        this.root?.classList.toggle('paged', event.matches);
+        this.setState({ paged: event.matches }, () => {
+            const frame = window.requestAnimationFrame ?? ((callback) => setTimeout(callback, 0));
+            frame(() => frame(() => {
+                if (!this.scrollToTopButton.current) return;
+                // where it's taken to is stored as if scrolled to, over what the change itself has had stored
+                this.showScrollToTop(false);
+                this.scrollToItem(index, true);
+            }));
+        });
     }
 
     shouldComponentUpdate(nextProps, nextState) {
@@ -1507,12 +1543,10 @@ export class Library extends Component {
             if (!this.grid.current) return;
             // the keys that scroll the grid are the ones that move a slider when it's one that has them
             if (event.target?.type === 'range') return;
-            let grid = this.grid.current;
-            let height = grid.props.height;
-            let rowCount = grid.props.rowCount;
-            let rowHeight = grid.props.rowHeight;
-            let pageRows = Math.ceil(height / rowHeight);
-            let currentRow = Math.floor(grid.state.scrollTop / rowHeight);
+            let { rowCount, rowHeight } = this.layout;
+            if (!rowCount) return;
+            let pageRows = Math.ceil((this.scroller?.clientHeight ?? 0) / rowHeight);
+            let currentRow = Math.floor(this.scrollTop / rowHeight);
             switch (event.code) {
                 case 'Home':
                     this.scrollToItem(null, true, "start", 0);
@@ -1541,28 +1575,60 @@ export class Library extends Component {
         event.stopPropagation();
     }
 
-    async scrollToItem(index, store=false, align="start", rowIndex=undefined, columnIndex=undefined) {
-        console.debug("scrollToItem()");
-        if (!this.grid.current) return;
-        let grid = this.grid.current;
-        let columnCount = grid.props.columnCount;
-        rowIndex = rowIndex ?? Math.floor(index / columnCount);
-        this.ignoreScrollUpdateWasRequested = store;
-        grid.scrollToItem({ align: align, rowIndex: rowIndex, columnIndex: columnIndex });
+    /**
+     * The element of the application everything is rendered in, which scrolls the library as a page.
+     */
+    get root() {
+        return document.getElementById('root');
     }
 
-    async storeScrollPosition(horizontalScrollDirection, scrollLeft, scrollTop, scrollUpdateWasRequested, verticalScrollDirection, timeout=500) {
+    /**
+     * What scrolls the grid: the grid itself, or the root along with the bars above the grid.
+     */
+    get scroller() {
+        return (this.state.paged ? this.root : this.grid.current?.element) ?? null;
+    }
+
+    /**
+     * How far the grid is scrolled, which as a page is by how much of it is above the window.
+     */
+    get scrollTop() {
+        const scroller = this.scroller;
+        const grid = this.grid.current?.element;
+        if (!scroller || !grid) return 0;
+        if (!this.state.paged) return scroller.scrollTop;
+        return Math.max(0, scroller.getBoundingClientRect().top - grid.getBoundingClientRect().top);
+    }
+
+    async scrollToItem(index, store=false, align="start", rowIndex=undefined) {
+        console.debug("scrollToItem()");
+        const grid = this.grid.current;
+        const { columnCount, rowCount } = this.layout;
+        // there's no row to scroll to in a grid that has none, which it won't be asked for one beyond its last either
+        if (!grid?.element || !rowCount) return;
+        rowIndex = Math.min(Math.max(rowIndex ?? Math.floor(index / columnCount), 0), rowCount - 1);
+        if (this.state.paged && (rowIndex === 0) && (align === "start")) {
+            // the first row of a page is below the bars, which the top of the page is the top of
+            this.scroller?.scrollTo({ top: 0, behavior: "instant" });
+        } else {
+            grid.scrollToRow({ align: align, behavior: "instant", index: rowIndex });
+        }
+        // where the grid is left is how being taken to an item is told from scrolling to it by hand,
+        // unless the position is to be stored as if it were
+        this.requested = store ? null : (this.scroller?.scrollTop ?? null);
+    }
+
+    async storeScrollPosition(scrollTop, timeout=500) {
         // don't store the position when searching
         if (this.searching) return;
-        // hide the scroll to top button
-        this.showScrollToTop(false);
+        // hide the scroll to top button, unless it's the way back to the bars that have scrolled away with the page
+        this.showScrollToTop(this.state.paged && (scrollTop > 0));
         // make sure the user has stopped scrolling for now
         if (this.storeScrollPositionTimeout !== null) clearTimeout(this.storeScrollPositionTimeout);
         this.storeScrollPositionTimeout = setTimeout(() => {
             if (!this.grid.current) return;
-            let grid = this.grid.current;
-            let rowHeight = grid.props.rowHeight;
-            let columnCount = grid.props.columnCount;
+            let { rowHeight, columnCount } = this.layout;
+            if (!rowHeight) return;
             let firstVisibleRowIndex = Math.floor(scrollTop / rowHeight);
             let firstVisibleItemIndex = (firstVisibleRowIndex * columnCount);
             if (this.props.ui.scrollPosition[this.path] !== firstVisibleItemIndex) {
@@ -1574,13 +1640,14 @@ export class Library extends Component {
         }, timeout);
     }
 
-    onScroll({horizontalScrollDirection, scrollLeft, scrollTop, scrollUpdateWasRequested, verticalScrollDirection}) {
-        // make sure the scroll update is the result of a user interaction
-        if (scrollUpdateWasRequested && !this.ignoreScrollUpdateWasRequested) return;
-        // reset the ignoreScrollUpdateWasRequested flag
-        this.ignoreScrollUpdateWasRequested = false;
+    onScroll() {
+        // make sure the scroll update is the result of a user interaction, not of being taken to an item
+        if (this.requested !== null) {
+            if (this.scroller?.scrollTop === this.requested) return;
+            this.requested = null;
+        }
         // queue saving of the scroll position so the UI is not blocked by the work it entails
-        this.storeScrollPosition(horizontalScrollDirection, scrollLeft, scrollTop, scrollUpdateWasRequested, verticalScrollDirection)
+        this.storeScrollPosition(this.scrollTop);
     }
 
     showScrollToTop(show) {
@@ -1613,7 +1680,7 @@ export class Library extends Component {
      * yanking the viewport away from something the user is actively looking at.
      */
     get atRest() {
-        return !this.grid.current || this.grid.current.state.scrollTop === 0;
+        return !this.scroller?.scrollTop;
     }
 
     onUploadComplete(name) {
@@ -1671,55 +1738,63 @@ export class Library extends Component {
     /**
      * Render a cell of the grid. It has to be the same function on every render or the grid takes it
      * for a new component and remounts every visible MediaContainer, restarting their thumbnails.
+     * The grid only renders a cell again when what it's given for it has changed, which is why it's
+     * given how many times the library has been rendered: the cell reads what the library holds.
      */
-    cell({ columnIndex, rowIndex, style, data }) {
+    cell({ ariaAttributes, columnIndex, rowIndex, style, columnCount, view, located }) {
         const items = this.state.items ?? [];
-        const index = (rowIndex * data.columnCount) + columnIndex;
+        const index = (rowIndex * columnCount) + columnIndex;
         const source = items[index];
-        if (source === undefined) return <div style={style}></div>;
+        if (source === undefined) return <div {...ariaAttributes} style={style}></div>;
         this.mediaContainers[index] = React.createRef();
         const band = this.bands?.[index];
         // only the tiles there when the items arrive are staggered, by how far they are from the first,
         // the ones scrolled to later, or restored further down the grid, simply fade in
         const entering = ((Date.now() - this.entered) < ENTRANCE_WINDOW) && this.atRest;
         return (
-            <div className={cx("grid-item", band && ["band", band.odd ? "band-odd" : "band-even", { "band-first": band.first, "band-last": band.last }])} style={entering ? { ...style, '--i': Math.min(rowIndex + columnIndex, ENTRANCE_STEPS), '--rise': '0.75rem' } : style}>
-                <MediaContainer ref={this.mediaContainers[index]} library={this.props.forwardedRef} view={data.view} located={data.located} source={source} index={index} selected={this.selected.has(source.id)} detailed={this.state.details === source.id} onDetails={this.toggleDetails.bind(this)} onSelect={this.toggleSelect.bind(this)} onOpen={this.open.bind(this)} onLocate={this.locate.bind(this)} onView={this.view.bind(this)} onUpdate={this.update.bind(this)} />
+            <div {...ariaAttributes} className={cx("grid-item", band && ["band", band.odd ? "band-odd" : "band-even", { "band-first": band.first, "band-last": band.last }])} style={entering ? { ...style, '--i': Math.min(rowIndex + columnIndex, ENTRANCE_STEPS), '--rise': '0.75rem' } : style}>
+                <MediaContainer ref={this.mediaContainers[index]} library={this.props.forwardedRef} view={view} located={located} source={source} index={index} selected={this.selected.has(source.id)} detailed={this.state.details === source.id} onDetails={this.toggleDetails.bind(this)} onSelect={this.toggleSelect.bind(this)} onOpen={this.open.bind(this)} onLocate={this.locate.bind(this)} onView={this.view.bind(this)} onUpdate={this.update.bind(this)} />
             </div>
         );
     }
 
-    gridView() {
+    /**
+     * Render the grid in the room there is for it, the width and the height of which it's given.
+     * As a page the grid is as tall as its rows, and only its width is of that room.
+     */
+    gridView({ height, width }) {
+        if (!this.gridWrapper.current) return null;
+        const paged = this.state.paged;
+        const items = this.state.items ?? [];
+        let size = (window.innerWidth > 0) ? window.innerWidth : window.screen.width;
+        let wrapper = this.gridWrapper.current.offsetWidth;
+        // a room measured anew just as what scrolls the grid is about to change waits for it, the two taking effect together
+        if (this.media && (this.media.matches !== paged) && this.size) ({ height, width, size, wrapper } = this.size);
+        else this.size = { height, width, size, wrapper };
+        // the grid reaches into the margin beside it, where its scrollbar is then out of the way of its tiles
+        const offset = paged ? 0 : ((size - wrapper) / 2);
+        // what's taken of the width beside the grid, by the details of a file, isn't counted for
+        // its columns, which would otherwise be as many as with the whole width to themselves
+        const taken = Math.max(0, wrapper - width);
+        const columnCount = Math.max(1, Math.ceil((size - taken) / 400));
+        const columnWidth = width / columnCount;
+        const view = this.props.ui.view[this.searching ? "search" : this.path] ?? this.props.ui.view.default;
+        // the thumbnails are square, the cards a 16:9 thumbnail with the name and the details below it,
+        // which along with the padding around them are sized in rem in the stylesheet
+        const rem = parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16;
+        // the listings gathering the files of several folders say where each one is located, on a line of its own
+        const located = this.searching || this.duplicates || this.similar;
+        const rowHeight = (view === "thumbnail") ? columnWidth : Math.round(((columnWidth - (1.5 * rem)) * 9 / 16) + ((located ? 7.25 : 6) * rem));
+        const rowCount = Math.ceil(items.length / columnCount);
+        this.layout = { columnCount, rowCount, rowHeight };
+        const style = paged ? { width: width } : { position: "absolute", top: 0, left: 0, height: height, width: width + offset, maxWidth: "none" };
         return (
-            <AutoSizer>
-            {({ height, width }) => {
-                const items = this.state.items ?? [];
-                const size = (window.innerWidth > 0) ? window.innerWidth : window.screen.width;
-                const offset = (size - this.gridWrapper.current.offsetWidth) / 2;
-                // what's taken of the width beside the grid, by the details of a file, isn't counted for
-                // its columns, which would otherwise be as many as with the whole width to themselves
-                const taken = Math.max(0, this.gridWrapper.current.offsetWidth - width);
-                const columnCount = Math.max(1, Math.ceil((size - taken) / 400));
-                const columnWidth = width / columnCount;
-                const view = this.props.ui.view[this.searching ? "search" : this.path] ?? this.props.ui.view.default;
-                // the thumbnails are square, the cards a 16:9 thumbnail with the name and the details below it,
-                // which along with the padding around them are sized in rem in the stylesheet
-                const rem = parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16;
-                // the listings gathering the files of several folders say where each one is located, on a line of its own
-                const located = this.searching || this.duplicates || this.similar;
-                const rowHeight = (view === "thumbnail") ? columnWidth : Math.round(((columnWidth - (1.5 * rem)) * 9 / 16) + ((located ? 7.25 : 6) * rem));
-                const rowCount = Math.ceil(items.length / columnCount);
-                return (
-                    <Grid ref={this.grid} className="grid" columnCount={columnCount} columnWidth={columnWidth} height={height} rowCount={rowCount} rowHeight={rowHeight} width={width + offset} itemData={{ columnCount, view, located }} onScroll={this.onScroll.bind(this)} >
-                        {this.cell}
-                    </Grid>
-                )}
-            }
-            </AutoSizer>
+            <Grid gridRef={this.grid} className="grid" cellComponent={this.cell} cellProps={{ columnCount, view, located, rendered: this.rendered }} columnCount={columnCount} columnWidth={columnWidth} rowCount={rowCount} rowHeight={rowHeight} overscanCount={1} scrollElement={paged ? this.root : undefined} style={style} onScroll={this.onScroll} />
         );
     }
 
     render() {
+        this.rendered++;
         let location = "/";
         const status = this.state.status;
         const loading = this.state.loading;
@@ -1815,7 +1890,7 @@ export class Library extends Component {
                             </Row>
                         </Container>
                         <UploadZone ref={this.uploadZone} signalRConnection={this.props.signalRConnection} onUploadComplete={this.onUploadComplete.bind(this)} onUploadClick={this.onUploadClick.bind(this)}>
-                            {this.gridView()}
+                            <Sized>{this.gridView}</Sized>
                             <MediaViewer ref={this.mediaViewer} library={this.props.forwardedRef} uploadZone={this.uploadZone} onUpdate={this.update.bind(this)} onShow={this.onMediaViewerShow.bind(this)} onHide={this.onMediaViewerHide.bind(this)} />
                             <Modal className="confirm-delete" show={this.state.confirming && (selected.length > 0)} onHide={() => this.setState({ confirming: false })} size="sm" aria-labelledby="confirm-delete-title" centered>
                                 <Modal.Body className="p-4">

@@ -329,7 +329,8 @@ describe('viewer navigation', () => {
 
     it('scrolls the grid by the keys unless a slider has them', () => {
         const instance = makeInstance();
-        instance.grid = { current: { props: { height: 600, rowCount: 20, rowHeight: 200 }, state: { scrollTop: 400 } } };
+        instance.grid = { current: { element: { scrollTop: 400 } } };
+        instance.layout = { columnCount: 3, rowCount: 20, rowHeight: 200, height: 600 };
         const press = (target) => {
             const event = { code: 'ArrowDown', target, preventDefault: vi.fn(), stopPropagation: vi.fn() };
             instance.onKeyDown(event);
@@ -362,7 +363,7 @@ describe('viewer navigation', () => {
 describe('tile entrance', () => {
     const items = [{ id: '1', name: 'a.jpg', fullPath: '/photos/a.jpg' }, { id: '2', name: 'b.jpg', fullPath: '/photos/b.jpg' }];
     const style = { position: 'absolute', top: 0, left: 0 };
-    const cell = (instance, columnIndex = 1, rowIndex = 0) => instance.cell({ columnIndex, rowIndex, style, data: { columnCount: 2, view: 'card' } });
+    const cell = (instance, columnIndex = 1, rowIndex = 0) => instance.cell({ columnIndex, rowIndex, style, columnCount: 2, view: 'card' });
 
     it('staggers the tiles there when the items arrive, by how far they are from the first', () => {
         const instance = makeInstance({ items });
@@ -379,7 +380,7 @@ describe('tile entrance', () => {
     it('does not stagger the tiles of a grid that is scrolled down', () => {
         const instance = makeInstance({ items });
         instance.entered = Date.now();
-        instance.grid = { current: { state: { scrollTop: 400 } } };
+        instance.grid = { current: { element: { scrollTop: 400 } } };
         expect(cell(instance).props.style).toBe(style);
     });
 });
@@ -694,7 +695,7 @@ describe('similar photos', () => {
 
 describe('location', () => {
     const items = [{ id: '1', name: 'a.jpg', path: '/photos/old/', fullPath: '/photos/old/a.jpg' }];
-    const container = (instance, located) => instance.cell({ columnIndex: 0, rowIndex: 0, style: {}, data: { columnCount: 1, view: 'card', located } }).props.children;
+    const container = (instance, located) => instance.cell({ columnIndex: 0, rowIndex: 0, style: {}, columnCount: 1, view: 'card', located }).props.children;
 
     it('tells the tiles to say where they are located, as the grid sized its rows for', () => {
         const instance = makeInstance({ items });
@@ -715,7 +716,7 @@ describe('location', () => {
 describe('bands', () => {
     const file = (id, checksum, group) => ({ id, name: `${id}.jpg`, path: '/photos/', fullPath: `/photos/${id}.jpg`, checksum, group });
     const items = [file('1', 'aa', 'x'), file('2', 'aa', 'x'), file('3', 'aa', 'y'), file('4', 'bb', 'y'), file('5', 'bb', 'y')];
-    const classes = (instance) => instance.state.items.map((item, index) => instance.cell({ columnIndex: index, rowIndex: 0, style: {}, data: { columnCount: 5, view: 'card' } }).props.className);
+    const classes = (instance) => instance.state.items.map((item, index) => instance.cell({ columnIndex: index, rowIndex: 0, style: {}, columnCount: 5, view: 'card' }).props.className);
 
     it('joins the duplicates of each other on a band, in a tint the next group does not share', () => {
         expect(classes(makeInstance({ search: '?duplicates=true', items }))).toEqual([
@@ -740,5 +741,116 @@ describe('bands', () => {
     it('leaves the tiles as they are when there are no groups to tell apart', () => {
         expect(classes(makeInstance({ items }))).toEqual(Array(5).fill('grid-item'));
         expect(classes(makeInstance({ search: '?duplicates=true', items: items.slice(0, 3) }))).toEqual(Array(3).fill('grid-item'));
+    });
+});
+
+// ─── scrolling ────────────────────────────────────────────────────────────────
+
+describe('scrolling', () => {
+    let root;
+
+    // an instance with a grid of 20 rows of 3, which it's taken to the rows of for real
+    function makeScrolling({ paged = false, scrollTop = 0 } = {}) {
+        const instance = makeInstance();
+        instance.scrollToItem = Library.prototype.scrollToItem.bind(instance);
+        instance.showScrollToTop = vi.fn();
+        instance.storeScrollPosition = vi.fn();
+        instance.scrollToTopButton = { current: {} };
+        instance.grid = { current: { element: { scrollTop }, scrollToRow: vi.fn() } };
+        instance.layout = { columnCount: 3, rowCount: 20, rowHeight: 200 };
+        instance.state.paged = paged;
+        return instance;
+    }
+
+    beforeEach(() => {
+        root = document.createElement('div');
+        root.id = 'root';
+        root.scrollTo = vi.fn();
+        document.body.appendChild(root);
+        vi.stubGlobal('requestAnimationFrame', (callback) => { callback(); return 0; });
+    });
+
+    afterEach(() => {
+        root.remove();
+        vi.unstubAllGlobals();
+        vi.useRealTimers();
+    });
+
+    it('takes the grid to the row of an item, and to none beyond its first and last', async () => {
+        const instance = makeScrolling();
+        const scrollToRow = instance.grid.current.scrollToRow;
+        await instance.scrollToItem(7);
+        expect(scrollToRow).toHaveBeenLastCalledWith({ align: "start", behavior: "instant", index: 2 });
+        await instance.scrollToItem(null, true, "end", 20);
+        expect(scrollToRow).toHaveBeenLastCalledWith({ align: "end", behavior: "instant", index: 19 });
+        await instance.scrollToItem(null, true, "start", -1);
+        expect(scrollToRow).toHaveBeenLastCalledWith({ align: "start", behavior: "instant", index: 0 });
+    });
+
+    it('leaves a grid that has no rows where it is', async () => {
+        const instance = makeScrolling();
+        instance.layout = { columnCount: 3, rowCount: 0, rowHeight: 0 };
+        await instance.scrollToItem(0);
+        expect(instance.grid.current.scrollToRow).not.toHaveBeenCalled();
+    });
+
+    it('takes a page to its top for its first row, where the bars above the grid are', async () => {
+        const instance = makeScrolling({ paged: true });
+        await instance.scrollToItem(2, true);
+        expect(root.scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "instant" });
+        expect(instance.grid.current.scrollToRow).not.toHaveBeenCalled();
+        await instance.scrollToItem(3, true);
+        expect(instance.grid.current.scrollToRow).toHaveBeenCalledWith({ align: "start", behavior: "instant", index: 1 });
+    });
+
+    it('tells being taken to an item from being scrolled to it by hand', async () => {
+        const instance = makeScrolling({ scrollTop: 400 });
+        await instance.scrollToItem(6);
+        instance.onScroll();
+        expect(instance.storeScrollPosition).not.toHaveBeenCalled();
+        instance.grid.current.element.scrollTop = 450;
+        instance.onScroll();
+        expect(instance.storeScrollPosition).toHaveBeenLastCalledWith(450);
+        // nor is it left alone where it was taken to, once it has been scrolled away from there
+        instance.grid.current.element.scrollTop = 400;
+        instance.onScroll();
+        expect(instance.storeScrollPosition).toHaveBeenLastCalledWith(400);
+    });
+
+    it('stores where it is taken to when asked to', async () => {
+        const instance = makeScrolling({ scrollTop: 400 });
+        await instance.scrollToItem(6, true);
+        instance.onScroll();
+        expect(instance.storeScrollPosition).toHaveBeenLastCalledWith(400);
+    });
+
+    it('shows the way back to the top of a page that is scrolled, and of nothing else', () => {
+        vi.useFakeTimers();
+        const instance = makeScrolling();
+        instance.storeScrollPosition = Library.prototype.storeScrollPosition.bind(instance);
+        instance.storeScrollPosition(300);
+        expect(instance.showScrollToTop).toHaveBeenLastCalledWith(false);
+        instance.state.paged = true;
+        instance.storeScrollPosition(300);
+        expect(instance.showScrollToTop).toHaveBeenLastCalledWith(true);
+        instance.storeScrollPosition(0);
+        expect(instance.showScrollToTop).toHaveBeenLastCalledWith(false);
+        vi.clearAllTimers();
+    });
+
+    it('stays at the item it is at when what scrolls it changes', () => {
+        const instance = makeScrolling({ scrollTop: 900 });
+        instance.scrollToItem = vi.fn();
+        instance.onPaged({ matches: true });
+        expect(instance.state.paged).toBe(true);
+        expect(root.classList.contains('paged')).toBe(true);
+        expect(instance.showScrollToTop).toHaveBeenLastCalledWith(false);
+        expect(instance.scrollToItem).toHaveBeenLastCalledWith(12, true);
+        // as a page it's scrolled by as much of it as is above the window
+        instance.grid.current.element.getBoundingClientRect = () => ({ top: -700 });
+        instance.onPaged({ matches: false });
+        expect(instance.state.paged).toBe(false);
+        expect(root.classList.contains('paged')).toBe(false);
+        expect(instance.scrollToItem).toHaveBeenLastCalledWith(9, true);
     });
 });

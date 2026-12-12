@@ -26,12 +26,12 @@ import Tabs from 'react-bootstrap/Tabs';
 import Modal from 'react-bootstrap/Modal';
 import Button from 'react-bootstrap/Button';
 import ListGroup from 'react-bootstrap/ListGroup';
-import AutoSizer from 'react-virtualized-auto-sizer';
-import { VariableSizeList as List } from 'react-window';
+import { isEqual } from 'lodash';
+import { List } from 'react-window';
 import ProgressBar from 'react-bootstrap/ProgressBar';
 import { Container, Row, Col } from 'react-bootstrap';
 import { useDispatch, useSelector } from 'react-redux';
-import React, { useState, useRef, useEffect, useMemo, useCallback, forwardRef, useImperativeHandle } from 'react';
+import React, { useState, useMemo, useCallback, forwardRef, useImperativeHandle } from 'react';
 import Form from 'react-bootstrap/Form';
 import { switchUploadStateThunk, removeUploads, pauseUploads, updateUpload, setReupload } from '../../features/ui/slice';
 import { selectAll, selectActive, selectQueued, selectSucceeded, selectFailed, selectSkipped, selectReupload, selectProgress } from '../../features/ui/selectors';
@@ -40,7 +40,7 @@ import { selectAll, selectActive, selectQueued, selectSucceeded, selectFailed, s
 const ITEM_HEIGHT = 90;
 const ACTIVE_ITEM_HEIGHT = 120;
 
-const Upload = React.memo(({ upload, progress, style, onOpen, onRetry, onForce, onRemove }) => {
+const Upload = React.memo(({ upload, progress, style, onOpen, onRetry, onForce, onRemove, ...aria }) => {
     // guard against out of range progress reports
     const value = Math.min(1, Math.max(0, progress?.value ?? 0));
     let icon = null;
@@ -72,7 +72,7 @@ const Upload = React.memo(({ upload, progress, style, onOpen, onRetry, onForce, 
     }
 
     return (
-        <ListGroup.Item key={upload.key} className="d-flex px-4" style={style}>
+        <ListGroup.Item key={upload.key} className="d-flex px-4" style={style} {...aria}>
             <Container className="d-flex flex-grow-1" fluid>
                 <Row className="flex-grow-1 flex-nowrap align-items-center">
                     <Col className={cx("d-flex h4 mb-0 ps-0 align-items-center", color)} xs="auto">
@@ -164,50 +164,53 @@ const Upload = React.memo(({ upload, progress, style, onOpen, onRetry, onForce, 
             </Container>
         </ListGroup.Item>
     )
+}, (previous, next) => {
+    // the list hands a row a new style whenever anything it's given changes, be it the same as before,
+    // which would have every row rendered again for the progress of one
+    const keys = Object.keys(next);
+    return (keys.length === Object.keys(previous).length) && keys.every((key) => (key === 'style') ? isEqual(previous.style, next.style) : (previous[key] === next[key]));
 });
 
 Upload.displayName = "Upload";
 
 // defined once so that the list keeps its rows, and with them its scroll position, across updates
-function UploadRow({ index, style, data }) {
-    const upload = data.uploads[index];
-    return <Upload upload={upload} progress={data.progress[upload.key]} style={style} onOpen={data.onOpen} onRetry={data.onRetry} onForce={data.onForce} onRemove={data.onRemove} />;
+function UploadRow({ ariaAttributes, index, style, uploads, progress, onOpen, onRetry, onForce, onRemove }) {
+    const upload = uploads[index];
+    return <Upload upload={upload} progress={progress[upload.key]} style={style} {...ariaAttributes} onOpen={onOpen} onRetry={onRetry} onForce={onForce} onRemove={onRemove} />;
 }
+
+// the row heights depend on the upload states, which the list works out again as the uploads change
+function uploadRowHeight(index, { uploads }) {
+    return (uploads[index].state === 'active') ? ACTIVE_ITEM_HEIGHT : ITEM_HEIGHT;
+}
+
+function uploadRowKey(index, { uploads }) {
+    return uploads[index].key;
+}
+
+// the list fills the group it's in, which what's in the list has no say in the height of
+const LIST_STYLE = { position: 'absolute', inset: 0 };
 
 const UploadListGroup = React.memo(({ uploads, clear, retry, onOpen, onRetry, onForce, onRemove, onUpload }) => {
     const dispatch = useDispatch();
-    const list = useRef(null);
     // read the progress here rather than in the dialog so its updates only re-render the rows
     const progress = useSelector(selectProgress);
 
     const data = useMemo(() => ({ uploads, progress, onOpen, onRetry, onForce, onRemove }), [uploads, progress, onOpen, onRetry, onForce, onRemove]);
 
-    // the row heights depend on the upload states, so drop the cached ones when they change
-    useEffect(() => {
-        list.current?.resetAfterIndex(0);
-    }, [uploads]);
-
     if (uploads.length === 0) return <></>;
     else return (
         <>
-            <ListGroup className="flex-grow-1" variant="flush">
-                <AutoSizer>
-                {({ height, width }) => {
-                    return (
-                        <List
-                            ref={list}
-                            height={height}
-                            width={width}
-                            itemData={data}
-                            itemCount={uploads.length}
-                            itemKey={(index, data) => data.uploads[index].key}
-                            itemSize={(index) => (uploads[index].state === 'active') ? ACTIVE_ITEM_HEIGHT : ITEM_HEIGHT}
-                        >
-                            {UploadRow}
-                        </List>
-                    );
-                }}
-                </AutoSizer>
+            <ListGroup className="flex-grow-1 position-relative" variant="flush">
+                <List
+                    style={LIST_STYLE}
+                    rowComponent={UploadRow}
+                    rowProps={data}
+                    rowCount={uploads.length}
+                    rowKey={uploadRowKey}
+                    rowHeight={uploadRowHeight}
+                    overscanCount={2}
+                />
             </ListGroup>
             <Container className="mt-2 px-4" fluid>
                 <Row className="pt-1">

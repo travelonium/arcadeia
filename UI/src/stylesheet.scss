@@ -650,6 +650,55 @@ h1, .h1, h2, .h2, h3, .h3, h4, .h4, h5, .h5, h6, .h6 {
     min-height: 0;
 }
 
+// On a window too narrow or too short to spare the height of the bars, the library scrolls as a
+// page: the root scrolls, the bars go up with the grid and the grid is as tall as its rows. What
+// floats above the grid is then held to the window rather than to the grid, which it would be
+// carried away with. The library tells when, as it has the grid do the same.
+#root.paged {
+    overflow-x: hidden;
+    overflow-y: auto;
+
+    .library,
+    .grid-wrapper {
+        flex-shrink: 0 !important;
+        min-height: auto;
+    }
+
+    .scroll-to-top,
+    .selection-bar,
+    .loading {
+        position: fixed !important;
+    }
+
+    // it's laid over the bars as well there, which it mustn't keep from being used
+    .loading {
+        pointer-events: none;
+    }
+
+    .upload-zone label .upload-zone-overlay.dragging {
+        position: fixed;
+        inset: 0.5rem;
+        height: auto;
+    }
+
+    // there's no room beside a grid that's as tall as its rows, so the details are laid over the window
+    .details-panel {
+        position: fixed;
+        inset: 0;
+        z-index: 3;
+        flex: none;
+        margin: 0.5rem;
+    }
+}
+
+// the room the grid is measured to fit, which the grid itself has no say in the size of
+.sized {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    position: relative;
+}
+
 .grid-wrapper {
     .grid {
         overflow-x: hidden !important;
@@ -1518,7 +1567,8 @@ h1, .h1, h2, .h2, h3, .h3, h4, .h4, h5, .h5, h6, .h6 {
     // gives way to the details beside it, the grid in it is only as wide as it's measured to be
     min-width: 0;
 
-    #upload-zone-label {
+    #upload-zone-label,
+    .upload-zone-content {
         min-width: 0;
     }
 
@@ -2007,8 +2057,9 @@ h1, .h1, h2, .h2, h3, .h3, h4, .h4, h5, .h5, h6, .h6 {
     right: 0;
 }
 
-// room below the last row, so what floats above the grid never covers it for good
-.grid-wrapper .grid > div {
+// room below the last row, so what floats above the grid never covers it for good, made by what
+// gives the grid the height of its rows to scroll through
+.grid-wrapper .grid > div[aria-hidden="true"] {
     box-sizing: content-box;
     padding-bottom: 5rem;
 }

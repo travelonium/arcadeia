@@ -71,7 +71,6 @@ const THIRD_PARTY = [
             { name: "React Router", package: "react-router", url: "https://reactrouter.com", license: "MIT" },
             { name: "React Toastify", package: "react-toastify", url: "https://github.com/fkhadra/react-toastify", license: "MIT" },
             { name: "React Window", package: "react-window", url: "https://github.com/bvaughn/react-window", license: "MIT" },
-            { name: "React Virtualized Auto Sizer", package: "react-virtualized-auto-sizer", url: "https://github.com/bvaughn/react-virtualized-auto-sizer", license: "MIT" },
             { name: "React SortableJS", package: "react-sortablejs", url: "https://github.com/SortableJS/react-sortablejs", license: "MIT" },
             { name: "Video.js", package: "@videojs/react", url: "https://videojs.com", license: "Apache-2.0" },
             { name: "hls.js", package: "hls.js", url: "https://github.com/video-dev/hls.js", license: "Apache-2.0" },

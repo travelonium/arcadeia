@@ -28,10 +28,17 @@ import { configureStore } from '@reduxjs/toolkit';
 import uiReducer, { updateUpload, switchUploadState } from '../../features/ui/slice';
 import Uploads from './Uploads';
 
-// jsdom has no layout, so give the virtualized list a size to render its rows into
-vi.mock('react-virtualized-auto-sizer', () => ({
-    default: ({ children }) => children({ height: 600, width: 800 }),
-}));
+// jsdom has no layout, nor anything to observe it with, so give the virtualized list a size to render its rows into
+vi.stubGlobal('ResizeObserver', class {
+    constructor(callback) {
+        this.callback = callback;
+    }
+    observe(target) {
+        this.callback([{ target, contentRect: { height: 600, width: 800 } }]);
+    }
+    unobserve() {}
+    disconnect() {}
+});
 
 const PATH = '/photos/';
 
@@ -59,6 +66,11 @@ async function render(items, progress = {}) {
     });
     await act(async () => ref.current.show());
     return store;
+}
+
+// how far down the list a row is placed
+function offset(row) {
+    return parseFloat(row.style.transform.match(/translateY\((.+?)px\)/)[1]);
 }
 
 function row(name) {
@@ -114,7 +126,7 @@ describe('Uploads', () => {
         const store = await render([item('one', 'active'), item('two', 'active')], { one: { value: 0.1, timestamp: 0 } });
 
         const element = row('one.mp4');
-        const list = element.parentElement.parentElement;
+        const list = element.closest('[role="list"]');
         list.scrollTop = 50;
 
         await act(async () => store.dispatch(updateUpload({ key: 'one', progress: 0.5, value: { status: 'Uploading...' } })));
@@ -144,7 +156,7 @@ describe('Uploads', () => {
         const active = row('clip.mp4');
         const queued = row('queued.mp4');
         expect(parseFloat(active.style.height)).toBeGreaterThan(parseFloat(queued.style.height));
-        expect(parseFloat(queued.style.top)).toBe(parseFloat(active.style.height));
+        expect(offset(queued)).toBe(parseFloat(active.style.height));
     });
 
     it('resizes the rows when an upload stops being active', async () => {
