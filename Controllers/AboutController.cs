@@ -20,7 +20,9 @@
 
 using System.Diagnostics;
 using System.Reflection;
+using Arcadeia.Solr;
 using Arcadeia.Configuration;
+using Microsoft.Data.Sqlite;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Options;
 using System.Text.RegularExpressions;
@@ -65,7 +67,8 @@ namespace Arcadeia.Controllers
          var components = await Task.WhenAll(
             ComponentVersion("FFmpeg", ffmpeg, "-version"),
             ComponentVersion("yt-dlp", ytDlp, "--version"),
-            ComponentVersion("whisper.cpp", whisper, "--version")
+            ComponentVersion("whisper.cpp", whisper, "--version"),
+            SolrVersion("Apache Solr")
          );
 
          return Ok(new
@@ -81,7 +84,60 @@ namespace Arcadeia.Controllers
             OperatingSystem = RuntimeInformation.OSDescription,
             Architecture = RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(),
             Components = components.ToDictionary(x => x.Name, x => x.Version),
+            Libraries = Libraries(),
          });
+      }
+
+      /// <summary>
+      /// The versions of the libraries the application is built on, by the names they're listed by.
+      /// </summary>
+      public static Dictionary<string, string?> Libraries() => new()
+      {
+         [".NET & ASP.NET Core"] = Environment.Version.ToString(),
+         ["SolrNet"] = LibraryVersion(typeof(SolrNet.ISolrOperations<>)),
+         ["Magick.NET"] = LibraryVersion(typeof(ImageMagick.MagickNET)),
+         ["ImageMagick"] = NativeVersion(() => ImageMagick.MagickNET.ImageMagickVersion),
+         ["Microsoft.Data.Sqlite"] = LibraryVersion(typeof(SqliteConnection)),
+         ["SQLite"] = NativeVersion(() => { using var connection = new SqliteConnection(); return connection.ServerVersion; }),
+         ["MessagePack for C#"] = LibraryVersion(typeof(MessagePack.MessagePackSerializer)),
+      };
+
+      // the version of the package a type is of, which its assembly has ahead of the +<commit hash>
+      private static string? LibraryVersion(Type type)
+      {
+         var library = type.Assembly;
+         var informationalVersion = library.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+
+         return informationalVersion?.Split('+', 2)[0] ?? library.GetName().Version?.ToString();
+      }
+
+      // a native library tells its version itself, unless it has failed to load
+      private static string? NativeVersion(Func<string> version)
+      {
+         try
+         {
+            return ParseVersion(version());
+         }
+         catch (Exception)
+         {
+            return null;
+         }
+      }
+
+      private async Task<(string Name, string? Version)> SolrVersion(string name)
+      {
+         try
+         {
+            // asked for in here as it throws with the Solr settings in disorder, which is no reason to fail
+            var solr = HttpContext.RequestServices.GetRequiredService<ISolrIndexService<Models.MediaContainer>>();
+
+            return (name, await solr.Version());
+         }
+         catch (Exception e)
+         {
+            logger.LogDebug("{Name} Version Check Failed, Because: {Message}", name, e.Message);
+            return (name, null);
+         }
       }
 
       private async Task<(string Name, string? Version)> ComponentVersion(string name, string executable, string argument)

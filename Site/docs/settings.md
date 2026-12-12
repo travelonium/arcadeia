@@ -118,10 +118,10 @@ Each category has a severity dropdown. Selecting a level saves immediately. Leve
 **About** is read-only information:
 
 - **Version** shows the running build, source commit/date, runtime, operating system and architecture. Source/release links help identify the code actually deployed.
-- **Components** reports available tool versions; unavailable components are marked accordingly.
+- **Components** reports the versions of the tools and of the Solr server in use; unavailable components are marked accordingly.
 - **License & Legal** explains the AGPL license and links to source code, the license text and the legal guide.
 - **Media Rights and Privacy** describes media permissions, local transcription, external downloads and deployment responsibilities.
-- **Bundled Tools**, **Server Libraries** and **Web Interface Libraries** link to principal third-party projects and license information.
+- **Bundled Tools**, **Server Libraries** and **Web Interface Libraries** link to principal third-party projects and license information, each with the version in use where it is known.
 
 ### Settings without dedicated UI controls
 

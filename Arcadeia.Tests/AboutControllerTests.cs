@@ -19,6 +19,7 @@
  */
 
 using Xunit;
+using Arcadeia.Solr;
 using Arcadeia.Controllers;
 
 namespace Arcadeia.Tests
@@ -42,6 +43,23 @@ namespace Arcadeia.Tests
         public void ParseVersion_ReturnsNullWithoutAVersion(string output)
         {
             Assert.Null(AboutController.ParseVersion(output));
+        }
+
+        [Fact]
+        public void Libraries_HaveAVersionEach()
+        {
+            Assert.All(AboutController.Libraries(), library => Assert.Matches(@"^\d+(\.\d+)+", library.Value ?? ""));
+        }
+
+        [Theory]
+        [InlineData("{\"lucene\":{\"solr-spec-version\":\"8.11.1\",\"lucene-spec-version\":\"8.11.1\"}}", "8.11.1")]
+        [InlineData("{\"lucene\":{}}", null)]
+        [InlineData("{\"responseHeader\":{\"status\":0}}", null)]
+        [InlineData("<html>Not Found</html>", null)]
+        [InlineData("", null)]
+        public void SolrVersion_IsReadOutOfTheSystemInformation(string json, string? expected)
+        {
+            Assert.Equal(expected, SolrIndexService<Models.MediaContainer, SolrNet.ISolrOperations<Models.MediaContainer>>.ParseVersion(json));
         }
     }
 }

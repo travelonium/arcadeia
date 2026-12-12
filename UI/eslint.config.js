@@ -30,7 +30,8 @@ export default [
     files: ['**/*.{js,jsx}'],
     languageOptions: {
       ecmaVersion: 2020,
-      globals: globals.browser,
+      // the versions of the packages are defined by Vite as it builds
+      globals: { ...globals.browser, __PACKAGE_VERSIONS__: 'readonly' },
       parserOptions: {
         ecmaVersion: 'latest',
         ecmaFeatures: { jsx: true },

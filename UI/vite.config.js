@@ -18,6 +18,7 @@
  *
  */
 
+import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
@@ -32,7 +33,19 @@ const target = env.ASPNETCORE_HTTPS_PORT
     ? env.ASPNETCORE_URLS.split(';')[0]
     : 'http://localhost:31735';
 
+const read = (file) => JSON.parse(readFileSync(new URL(file, import.meta.url)));
+
+// The versions installed of what the application depends on, and of hls.js which Video.js brings along,
+// for the About tab to show. They come of the lock file as the manifest only has the ranges they're within.
+const { packages } = read('./package-lock.json');
+const versions = Object.fromEntries(
+  [...Object.keys(read('./package.json').dependencies), 'hls.js'].map((name) => [name, packages[`node_modules/${name}`]?.version])
+);
+
 export default defineConfig({
+  define: {
+    __PACKAGE_VERSIONS__: JSON.stringify(versions),
+  },
   test: {
     environment: 'node',
     globals: true,

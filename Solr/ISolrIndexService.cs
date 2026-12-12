@@ -52,6 +52,9 @@ namespace Arcadeia.Solr
       bool ClearHistory();
 
       Task<bool> Ping();
+
+      /// <summary>The version of the Solr server, or null when it doesn't tell.</summary>
+      Task<string?> Version();
       Task<bool> AddFieldType(string name, Dictionary<string, object> definition);
       Task<bool> FieldTypeExistsAsync(string name);
       Task<bool> AddField(string name, Dictionary<string, object> definition);

@@ -42,6 +42,8 @@ namespace Arcadeia.Solr
 
       private readonly ILogger<SolrIndexService<T, TSolrOperations>> Logger = logger;
 
+      private const int VersionTimeoutMilliseconds = 5000;
+
       private readonly Dictionary<string, Dictionary<string, object>> Types = new()
       {
          {
@@ -761,6 +763,47 @@ namespace Arcadeia.Solr
          catch (System.Exception)
          {
             return false;
+         }
+      }
+
+      public async Task<string?> Version()
+      {
+         try
+         {
+            // the server tells of itself beside its cores, a level above the core the URL is of
+            var uri = new Uri(new Uri(URL.TrimEnd('/') + "/"), "../admin/info/system?wt=json");
+
+            HttpClient client = Factory.CreateClient();
+            using var cancellation = new CancellationTokenSource(VersionTimeoutMilliseconds);
+            using HttpResponseMessage response = await client.GetAsync(uri, cancellation.Token);
+            if (!response.IsSuccessStatusCode) return null;
+
+            return ParseVersion(await response.Content.ReadAsStringAsync(cancellation.Token));
+         }
+         catch (System.Exception e)
+         {
+            Logger.LogDebug("Solr Version Check Failed, Because: {Message}", e.Message);
+
+            return null;
+         }
+      }
+
+      /// <summary>
+      /// Reads the version of the Solr server out of what it tells of its system, as JSON.
+      /// </summary>
+      public static string? ParseVersion(string json)
+      {
+         try
+         {
+            using var document = JsonDocument.Parse(json);
+
+            return document.RootElement.TryGetProperty("lucene", out var lucene)
+                && lucene.TryGetProperty("solr-spec-version", out var version)
+                && version.ValueKind == JsonValueKind.String ? version.GetString() : null;
+         }
+         catch (JsonException)
+         {
+            return null;
          }
       }
 

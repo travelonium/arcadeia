@@ -30,6 +30,8 @@ const LICENSES = {
     "Build-dependent": "https://ffmpeg.org/legal.html",
 };
 
+// The tools and the server libraries are of the versions the server tells, by their names, and the
+// web interface libraries of the versions of their packages, which are known as it's built.
 const THIRD_PARTY = [
     {
         title: "Bundled Tools",
@@ -58,29 +60,29 @@ const THIRD_PARTY = [
     {
         title: "Web Interface Libraries",
         items: [
-            { name: "React", url: "https://react.dev", license: "MIT" },
-            { name: "React Bootstrap", url: "https://react-bootstrap.github.io", license: "MIT" },
-            { name: "Bootstrap", url: "https://getbootstrap.com", license: "MIT" },
-            { name: "Bootstrap Icons", url: "https://icons.getbootstrap.com", license: "MIT" },
+            { name: "React", package: "react", url: "https://react.dev", license: "MIT" },
+            { name: "React Bootstrap", package: "react-bootstrap", url: "https://react-bootstrap.github.io", license: "MIT" },
+            { name: "Bootstrap", package: "bootstrap", url: "https://getbootstrap.com", license: "MIT" },
+            { name: "Bootstrap Icons", package: "bootstrap-icons", url: "https://icons.getbootstrap.com", license: "MIT" },
             { name: "Bootswatch", url: "https://bootswatch.com", license: "MIT" },
-            { name: "Redux Toolkit", url: "https://redux-toolkit.js.org", license: "MIT" },
-            { name: "React Redux", url: "https://github.com/reduxjs/react-redux", license: "MIT" },
-            { name: "Redux Persist", url: "https://github.com/rt2zz/redux-persist", license: "MIT" },
-            { name: "React Router", url: "https://reactrouter.com", license: "MIT" },
-            { name: "React Toastify", url: "https://github.com/fkhadra/react-toastify", license: "MIT" },
-            { name: "React Window", url: "https://github.com/bvaughn/react-window", license: "MIT" },
-            { name: "React Virtualized Auto Sizer", url: "https://github.com/bvaughn/react-virtualized-auto-sizer", license: "MIT" },
-            { name: "React SortableJS", url: "https://github.com/SortableJS/react-sortablejs", license: "MIT" },
-            { name: "Video.js", url: "https://videojs.com", license: "Apache-2.0" },
-            { name: "hls.js", url: "https://github.com/video-dev/hls.js", license: "Apache-2.0" },
-            { name: "Viewer.js", url: "https://fengyuanchen.github.io/viewerjs", license: "MIT" },
-            { name: "SignalR", url: "https://github.com/dotnet/aspnetcore/tree/main/src/SignalR", license: "MIT" },
-            { name: "Axios", url: "https://axios-http.com", license: "MIT" },
-            { name: "Lodash", url: "https://lodash.com", license: "MIT" },
-            { name: "Animate.css", url: "https://animate.style", license: "MIT" },
-            { name: "Classnames", url: "https://github.com/JedWatson/classnames", license: "MIT" },
-            { name: "Immutability Helper", url: "https://github.com/kolodny/immutability-helper", license: "MIT" },
-            { name: "path-browserify", url: "https://github.com/browserify/path-browserify", license: "MIT" },
+            { name: "Redux Toolkit", package: "@reduxjs/toolkit", url: "https://redux-toolkit.js.org", license: "MIT" },
+            { name: "React Redux", package: "react-redux", url: "https://github.com/reduxjs/react-redux", license: "MIT" },
+            { name: "Redux Persist", package: "redux-persist", url: "https://github.com/rt2zz/redux-persist", license: "MIT" },
+            { name: "React Router", package: "react-router", url: "https://reactrouter.com", license: "MIT" },
+            { name: "React Toastify", package: "react-toastify", url: "https://github.com/fkhadra/react-toastify", license: "MIT" },
+            { name: "React Window", package: "react-window", url: "https://github.com/bvaughn/react-window", license: "MIT" },
+            { name: "React Virtualized Auto Sizer", package: "react-virtualized-auto-sizer", url: "https://github.com/bvaughn/react-virtualized-auto-sizer", license: "MIT" },
+            { name: "React SortableJS", package: "react-sortablejs", url: "https://github.com/SortableJS/react-sortablejs", license: "MIT" },
+            { name: "Video.js", package: "@videojs/react", url: "https://videojs.com", license: "Apache-2.0" },
+            { name: "hls.js", package: "hls.js", url: "https://github.com/video-dev/hls.js", license: "Apache-2.0" },
+            { name: "Viewer.js", package: "viewerjs", url: "https://fengyuanchen.github.io/viewerjs", license: "MIT" },
+            { name: "SignalR", package: "@microsoft/signalr", url: "https://github.com/dotnet/aspnetcore/tree/main/src/SignalR", license: "MIT" },
+            { name: "Axios", package: "axios", url: "https://axios-http.com", license: "MIT" },
+            { name: "Lodash", package: "lodash", url: "https://lodash.com", license: "MIT" },
+            { name: "Animate.css", package: "animate.css", url: "https://animate.style", license: "MIT" },
+            { name: "Classnames", package: "classnames", url: "https://github.com/JedWatson/classnames", license: "MIT" },
+            { name: "Immutability Helper", package: "immutability-helper", url: "https://github.com/kolodny/immutability-helper", license: "MIT" },
+            { name: "path-browserify", package: "path-browserify", url: "https://github.com/browserify/path-browserify", license: "MIT" },
         ],
     },
 ];
@@ -146,6 +148,7 @@ export default function About() {
     const release = version && !version.includes('-');
     const commitDate = about?.commitDate ? new Date(about.commitDate).toLocaleDateString(undefined, { dateStyle: "long" }) : null;
     const source = repository && commit ? `${repository}/tree/${commit}` : repository;
+    const versions = { ...about?.components, ...about?.libraries };
 
     return (
         <Container className="about">
@@ -284,6 +287,7 @@ export default function About() {
                                                     group.items.map((item) => (
                                                         <ListGroup.Item key={item.name} className="d-flex align-items-center px-0">
                                                             <Link href={item.url}>{item.name}</Link>
+                                                            <span className="text-muted ms-2">{item.package ? __PACKAGE_VERSIONS__[item.package] : versions[item.name]}</span>
                                                             <span className="ms-auto">
                                                                 <Link href={licenseUrl(item.license)}><Badge bg="secondary">{item.license}</Badge></Link>
                                                             </span>
