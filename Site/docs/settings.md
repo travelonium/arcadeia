@@ -395,7 +395,7 @@ Downloads can fail when a source restricts access or changes its site. Import on
 
 `Solr.URL` defaults to `/solr/Library`. The application resolves this to the bundled Solr service in Docker. Solr stores the searchable media index; it does not store your original video files. An absolute `http://` or `https://` URL selects an external endpoint. A relative `/solr/` path is resolved against `http://solr:8983` inside Docker or `http://localhost:8983` outside Docker. The core named in it is the default library: the only one on a public instance, and that of the first admin otherwise.
 
-The browser no longer reaches Solr directly. It searches through `/api/solr/select`, which is limited to the library of whoever asks, accepts only the search parameters the interface uses and never writes. The bundled web server refuses `/solr`. Scripts that used `/solr/<core>/select` or `/update` on the public address have to run against Solr from inside the Docker network instead.
+The browser no longer reaches Solr directly. It searches through `/api/solr/select`, which is limited to the library of whoever asks, accepts only the search parameters the interface uses and never writes. The bundled web server no longer forwards `/solr` to Solr. Scripts that used `/solr/<core>/select` or `/update` on the public address have to run against Solr from inside the Docker network instead.
 
 `Solr.ConfigSet` (default `arcadeia`) names the configset the library of a new user is created from. The bundled Solr service prepares it on startup.
 
