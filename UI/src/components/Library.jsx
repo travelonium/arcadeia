@@ -83,6 +83,7 @@ export class Library extends Component {
         this.cell = this.cell.bind(this);
         this.onScroll = this.onScroll.bind(this);
         this.onPaged = this.onPaged.bind(this);
+        this.onPageScroll = this.onPageScroll.bind(this);
         this.gridView = this.gridView.bind(this);
         this.media = window.matchMedia?.(PAGED);  // tells whether the window is one the library scrolls as a page in
         this.layout = { columnCount: 1, rowCount: 0, rowHeight: 0 };  // how the grid was last laid out
@@ -178,10 +179,12 @@ export class Library extends Component {
         console.debug("componentDidMount()");
         // install the event handler for keydown keyboard events
         document.addEventListener('keydown', this.onKeyDown);
-        // the root is what scrolls when the library does as a page, and is told so for the stylesheet to go by
+        // the page is what scrolls when the library does as one, and is told so for the stylesheet to go by
         this.media?.addEventListener('change', this.onPaged);
-        this.root?.addEventListener('scroll', this.onScroll, { passive: true });
-        this.root?.classList.toggle('paged', this.state.paged);
+        window.addEventListener('scroll', this.onPageScroll, { passive: true });
+        document.documentElement.classList.toggle('paged', this.state.paged);
+        // where the page is scrolled to is restored by the library itself, by the item it was at
+        if ('scrollRestoration' in window.history) window.history.scrollRestoration = 'manual';
         // perform a refresh on load
         this.refresh((succeeded) => {
             const name = this.name;
@@ -199,16 +202,18 @@ export class Library extends Component {
         // remove the installed event handler
         document.removeEventListener('keydown', this.onKeyDown);
         this.media?.removeEventListener('change', this.onPaged);
-        this.root?.removeEventListener('scroll', this.onScroll);
-        // what's shown instead of the library scrolls in its own way
-        this.root?.classList.remove('paged');
+        window.removeEventListener('scroll', this.onPageScroll);
+        // what's shown instead of the library scrolls in its own way, and from its top
+        document.documentElement.classList.remove('paged');
+        if (this.state.paged) this.resetPage();
     }
 
     onPaged(event) {
         // the grid stays at the item it's at, which what scrolls it from now on is taken to once it's laid out anew
         const { columnCount, rowHeight } = this.layout;
         const index = rowHeight ? (Math.floor(this.scrollTop / rowHeight) * columnCount) : 0;
-        this.root?.classList.toggle('paged', event.matches);
+        document.documentElement.classList.toggle('paged', event.matches);
+        if (!event.matches) this.resetPage();
         this.setState({ paged: event.matches }, () => {
             const frame = window.requestAnimationFrame ?? ((callback) => setTimeout(callback, 0));
             frame(() => frame(() => {
@@ -1576,28 +1581,36 @@ export class Library extends Component {
     }
 
     /**
-     * The element of the application everything is rendered in, which scrolls the library as a page.
+     * The page, which is what scrolls when the library does as one, along with the bars above the grid.
      */
-    get root() {
-        return document.getElementById('root');
+    get page() {
+        return document.scrollingElement ?? document.documentElement;
     }
 
     /**
-     * What scrolls the grid: the grid itself, or the root along with the bars above the grid.
+     * Takes the page back to its top at once, where what no longer scrolls as one starts from.
+     */
+    resetPage() {
+        const page = this.page;
+        if (page.scrollTo) page.scrollTo({ top: 0, behavior: "instant" });
+        else page.scrollTop = 0;
+    }
+
+    /**
+     * What scrolls the grid: the grid itself, or the page.
      */
     get scroller() {
-        return (this.state.paged ? this.root : this.grid.current?.element) ?? null;
+        return (this.state.paged ? this.page : this.grid.current?.element) ?? null;
     }
 
     /**
      * How far the grid is scrolled, which as a page is by how much of it is above the window.
      */
     get scrollTop() {
-        const scroller = this.scroller;
         const grid = this.grid.current?.element;
-        if (!scroller || !grid) return 0;
-        if (!this.state.paged) return scroller.scrollTop;
-        return Math.max(0, scroller.getBoundingClientRect().top - grid.getBoundingClientRect().top);
+        if (!grid) return 0;
+        if (!this.state.paged) return grid.scrollTop;
+        return Math.max(0, -grid.getBoundingClientRect().top);
     }
 
     async scrollToItem(index, store=false, align="start", rowIndex=undefined) {
@@ -1638,6 +1651,11 @@ export class Library extends Component {
                 }));
             }
         }, timeout);
+    }
+
+    onPageScroll() {
+        // the page scrolls the grid only when the library scrolls as one
+        if (this.state.paged) this.onScroll();
     }
 
     onScroll() {
@@ -1789,7 +1807,7 @@ export class Library extends Component {
         this.layout = { columnCount, rowCount, rowHeight };
         const style = paged ? { width: width } : { position: "absolute", top: 0, left: 0, height: height, width: width + offset, maxWidth: "none" };
         return (
-            <Grid gridRef={this.grid} className="grid" cellComponent={this.cell} cellProps={{ columnCount, view, located, rendered: this.rendered }} columnCount={columnCount} columnWidth={columnWidth} rowCount={rowCount} rowHeight={rowHeight} overscanCount={1} scrollElement={paged ? this.root : undefined} style={style} onScroll={this.onScroll} />
+            <Grid gridRef={this.grid} className="grid" cellComponent={this.cell} cellProps={{ columnCount, view, located, rendered: this.rendered }} columnCount={columnCount} columnWidth={columnWidth} rowCount={rowCount} rowHeight={rowHeight} overscanCount={1} scrollElement={paged ? "window" : undefined} style={style} onScroll={this.onScroll} />
         );
     }
 

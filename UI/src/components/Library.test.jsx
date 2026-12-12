@@ -763,15 +763,14 @@ describe('scrolling', () => {
     }
 
     beforeEach(() => {
-        root = document.createElement('div');
-        root.id = 'root';
+        root = document.documentElement;
         root.scrollTo = vi.fn();
-        document.body.appendChild(root);
         vi.stubGlobal('requestAnimationFrame', (callback) => { callback(); return 0; });
     });
 
     afterEach(() => {
-        root.remove();
+        delete root.scrollTo;
+        root.classList.remove('paged');
         vi.unstubAllGlobals();
         vi.useRealTimers();
     });

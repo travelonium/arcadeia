@@ -116,10 +116,22 @@ body {
     text-rendering: optimizeLegibility;
     // a faint wash of the brand colors behind the header, painted once and never repainted
     background:
+        var(--arc-wash-edge, none),
         radial-gradient(56rem 22rem at 8% -6rem, rgba($brand-blue, var(--arc-wash)), transparent 70%),
         radial-gradient(44rem 20rem at 52% -8rem, rgba($brand-yellow, var(--arc-wash)), transparent 70%),
         radial-gradient(52rem 22rem at 96% -6rem, rgba($brand-red, calc(var(--arc-wash) * 0.8)), transparent 70%),
         var(--arc-bg);
+    // it's behind the header alone, however much taller than the window the page is
+    background-repeat: no-repeat;
+}
+
+// A phone shows the color of the page behind its own bar above the page, and nothing of the wash,
+// which is at its strongest right below. The wash sets in from that color there, so that the header
+// reaches up to the edge of the screen without a seam.
+@media (max-width: 767.98px), (max-height: 499.98px) {
+    body {
+        --arc-wash-edge: linear-gradient(var(--arc-bg), transparent 4.5rem);
+    }
 }
 
 h1, .h1, h2, .h2, h3, .h3, h4, .h4, h5, .h5, h6, .h6 {
@@ -651,12 +663,17 @@ h1, .h1, h2, .h2, h3, .h3, h4, .h4, h5, .h5, h6, .h6 {
 }
 
 // On a window too narrow or too short to spare the height of the bars, the library scrolls as a
-// page: the root scrolls, the bars go up with the grid and the grid is as tall as its rows. What
-// floats above the grid is then held to the window rather than to the grid, which it would be
-// carried away with. The library tells when, as it has the grid do the same.
-#root.paged {
-    overflow-x: hidden;
-    overflow-y: auto;
+// page: the bars go up with the grid and the grid is as tall as its rows. It's the page itself that
+// scrolls rather than something in it, as only then does a phone show it behind its own bars and
+// put those away. What floats above the grid is then held to the window rather than to the grid,
+// which it would be carried away with. The library tells when, as it has the grid do the same.
+:root.paged {
+    // what the body overflows by is then the window's to scroll, and a dialog's to keep from scrolling
+    overflow: visible;
+
+    body {
+        overflow-x: hidden;
+    }
 
     .library,
     .grid-wrapper {
@@ -681,13 +698,30 @@ h1, .h1, h2, .h2, h3, .h3, h4, .h4, h5, .h5, h6, .h6 {
         height: auto;
     }
 
-    // there's no room beside a grid that's as tall as its rows, so the details are laid over the window
+    // there's no room beside a grid that's as tall as its rows, so the details are laid over the window,
+    // and over the button that scrolls to the top
     .details-panel {
         position: fixed;
         inset: 0;
-        z-index: 3;
+        z-index: 4;
         flex: none;
         margin: 0.5rem;
+    }
+}
+
+// The settings scroll as a page on such a window too, for a phone to show them behind its own bars as well
+@media (max-width: 767.98px), (max-height: 499.98px) {
+    :root:has(#root > .settings) {
+        overflow: visible;
+
+        body {
+            overflow-x: hidden;
+        }
+
+        .settings {
+            flex-shrink: 0;
+            overflow: visible !important;
+        }
     }
 }
 
