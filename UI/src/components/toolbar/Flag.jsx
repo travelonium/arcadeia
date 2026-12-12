@@ -56,8 +56,8 @@ export class Flag extends Component {
         const disabled = this.props.disabled ?? false;
         const icon = (this.props.value === this.props.true) ? this.props.set ?? this.props.unset : this.props.unset ?? this.props.set;
         return (
-            <OverlayTrigger key={this.props.name} placement="bottom" overlay={
-                (this.props.tooltip) ? <Tooltip id={"tooltip-" + this.props.name}>{this.props.tooltip}</Tooltip> : <></>
+            <OverlayTrigger key={this.props.name} placement="bottom" show={(this.props.tooltip) ? undefined : false} overlay={
+                <Tooltip id={"tooltip-" + this.props.name}>{this.props.tooltip}</Tooltip>
             }>
                 {
                     (this.props.button) ?

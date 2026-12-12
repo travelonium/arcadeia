@@ -248,8 +248,8 @@ export default function Activity({ library, available = true }) {
 
     return (
         <Dropdown className="activity-dropdown d-inline" autoClose="outside" show={open} onToggle={(value) => setOpen(value)} align="end">
-            <OverlayTrigger placement="bottom" overlay={
-                !open ? <Tooltip id="tooltip-activity">{(running > 0) ? `${plural(running, "job", "jobs")} running` : "Activity"}</Tooltip> : <></>
+            <OverlayTrigger placement="bottom" show={(!open) ? undefined : false} overlay={
+                <Tooltip id="tooltip-activity">{(running > 0) ? `${plural(running, "job", "jobs")} running` : "Activity"}</Tooltip>
             }>
                 <Dropdown.Toggle id="activity-toggle" className={cx("button position-relative border-0 shadow-none", { running: running > 0 })} variant="outline-secondary" aria-label="Activity">
                     <i className="icon bi bi-activity"></i>

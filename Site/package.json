@@ -1,7 +1,7 @@
 {
   "devDependencies": {
-    "simple-git": "^3.27.0",
-    "vitepress": "^1.5.0"
+    "simple-git": "^4.3.0",
+    "vitepress": "^1.6.4"
   },
   "scripts": {
     "site:dev": "vitepress dev",
@@ -9,6 +9,9 @@
     "site:preview": "vitepress preview"
   },
   "dependencies": {
-    "bootstrap-icons": "^1.11.3"
+    "bootstrap-icons": "^1.13.2"
+  },
+  "allowScripts": {
+    "esbuild": true
   }
 }

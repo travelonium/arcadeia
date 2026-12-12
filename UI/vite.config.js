@@ -22,7 +22,6 @@ import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
-import removeConsole from 'vite-plugin-remove-console';
 
 const { env } = process;
 
@@ -53,15 +52,12 @@ export default defineConfig({
   },
   css: {
     preprocessorOptions: {
-      // Vitest bundles Vite 5 which still defaults to the deprecated legacy Sass API.
-      scss: { api: 'modern' },
+      // Bootstrap is yet to move on from what Sass has deprecated, which it can only be kept quiet about.
+      scss: { quietDeps: true },
     },
   },
   plugins: [
     react(),
-    removeConsole({
-      includes: ['trace', 'debug', 'group', 'groupCollapsed', 'groupEnd']
-    }),
     VitePWA({
       strategies: 'injectManifest',
       registerType: 'autoUpdate',
@@ -71,6 +67,7 @@ export default defineConfig({
       filename: 'sw.js',
       injectManifest: {
         globPatterns: ['**/*.{js,css,html,woff,woff2,png,svg}'],
+        rollupFormat: 'iife',
       },
       devOptions: {
         enabled: true
@@ -80,6 +77,25 @@ export default defineConfig({
   base: '/',
   build: {
     outDir: 'build',  // match the output directory .NET Core expects
+    // The application is one bundle, which the service worker caches whole, and what plays HLS alone is
+    // larger than the size a chunk is warned of by default.
+    chunkSizeWarningLimit: 2048,
+    rolldownOptions: {
+      // What the application says for the one who develops it is left out of what is built: a call to any of
+      // these is taken to do nothing, and so is dropped by the bundler.
+      treeshake: {
+        manualPureFunctions: ['console.trace', 'console.debug', 'console.group', 'console.groupCollapsed', 'console.groupEnd'],
+      },
+      // The bundler warns of what is done for it in JavaScript taking long, which the stylesheet compiled
+      // by Sass and the service worker built once the application has been always do on a slow machine.
+      checks: { bundlerTimings: false },
+      onwarn(warning, warn) {
+        // "use no memo" is said to the compiler of React by what it has compiled, the runtime of which
+        // comes along with the player, and means nothing to a bundle.
+        if (warning.code === 'MODULE_LEVEL_DIRECTIVE' && warning.message.includes('"use no memo"')) return;
+        warn(warning);
+      },
+    },
   },
   server: {
     proxy: {

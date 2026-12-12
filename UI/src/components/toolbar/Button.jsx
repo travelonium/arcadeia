@@ -53,8 +53,8 @@ export class Button extends Component {
     render() {
         const disabled = this.props.disabled ?? false;
         return (
-            <OverlayTrigger key={this.props.name} placement="bottom" overlay={
-                (this.props.tooltip) ? <Tooltip id={"tooltip-" + this.props.name}>{this.props.tooltip}</Tooltip> : <></>
+            <OverlayTrigger key={this.props.name} placement="bottom" show={(this.props.tooltip) ? undefined : false} overlay={
+                <Tooltip id={"tooltip-" + this.props.name}>{this.props.tooltip}</Tooltip>
             }>
                 <ReactBootstrapButton className={cx(this.props.className, "button position-relative border-0 shadow-none")} variant="outline-secondary" onClick={this.onClick.bind(this)} disabled={disabled}>
                     <i className={cx("bi", this.props.icon, this.props.name)} />

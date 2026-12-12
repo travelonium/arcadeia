@@ -91,8 +91,8 @@ export class SortDropdown extends Component {
         const icon = (this.props.value.direction === "desc") ? "bi-sort-down" : "bi-sort-down-alt";
         return (
             <Dropdown className={cx("sort-dropdown d-inline", this.props.className, this.props.overridden ? "overridden" : "")} autoClose="outside" onSelect={this.onSelect.bind(this)} onToggle={this.onToggle.bind(this)} >
-                <OverlayTrigger key={this.props.name} placement="bottom" overlay={
-                    (this.props.tooltip && !this.state.open) ? <Tooltip id={"tooltip-" + this.props.name}>{this.props.tooltip}</Tooltip> : <></>
+                <OverlayTrigger key={this.props.name} placement="bottom" show={(this.props.tooltip && !this.state.open) ? undefined : false} overlay={
+                    <Tooltip id={"tooltip-" + this.props.name}>{this.props.tooltip}</Tooltip>
                 }>
                     <Dropdown.Toggle id="dropdown-autoclose-outside" className={cx(this.props.className, "border-0 shadow-none")} variant="outline-secondary" disabled={disabled}>
                         <i className={cx("icon bi", icon, this.props.name, set)}></i>

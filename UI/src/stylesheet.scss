@@ -18,6 +18,7 @@
  *
  */
 
+@use "sass:color";
 @use "bootstrap-icons/font/bootstrap-icons.css";
 @use "animate.css/animate.css";
 
@@ -27,26 +28,31 @@ $brand-red: #e34220;
 $brand-yellow: #f4ce0c;
 $brand-green: #17b152;
 
-// the bootstrap variable overrides
-$primary: #1f74d4;
-$info: $primary;
-$font-family-sans-serif: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif;
-$body-bg: #f6f7f9;
-$body-color: #14181f;
-$body-bg-dark: #0d0f14;
-$body-color-dark: #e7e9ee;
-$border-radius: 0.625rem;
-$border-radius-sm: 0.5rem;
-$border-radius-lg: 0.875rem;
-$border-radius-xl: 1.25rem;
-$headings-font-weight: 600;
-$btn-font-weight: 500;
-$enable-shadows: false;
-$enable-gradients: false;
-$dropdown-link-active-bg: transparent;
-$dropdown-link-active-color: var(--bs-dropdown-color);
+// the color of what is acted upon
+$accent: #1f74d4;
 
-@import "bootstrap/scss/bootstrap.scss";
+// bootstrap, of which the variables that follow are overridden. As a module, it no longer extends what is
+// said of an element below to the class it gives the look of that element, e.g. of h1 to .h1, so wherever
+// that matters both are named.
+@use "bootstrap/scss/bootstrap.scss" as * with (
+    $primary: $accent,
+    $info: $accent,
+    $font-family-sans-serif: ("Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", Arial, sans-serif),
+    $body-bg: #f6f7f9,
+    $body-color: #14181f,
+    $body-bg-dark: #0d0f14,
+    $body-color-dark: #e7e9ee,
+    $border-radius: 0.625rem,
+    $border-radius-sm: 0.5rem,
+    $border-radius-lg: 0.875rem,
+    $border-radius-xl: 1.25rem,
+    $headings-font-weight: 600,
+    $btn-font-weight: 500,
+    $enable-shadows: false,
+    $enable-gradients: false,
+    $dropdown-link-active-bg: transparent,
+    $dropdown-link-active-color: var(--bs-dropdown-color)
+);
 
 $upload-zone-overlay-z-index: $zindex-modal + 1;
 
@@ -116,7 +122,7 @@ body {
         var(--arc-bg);
 }
 
-h1, h2, h3, h4, h5, h6 {
+h1, .h1, h2, .h2, h3, .h3, h4, .h4, h5, .h5, h6, .h6 {
     letter-spacing: -0.015em;
 }
 
@@ -418,7 +424,7 @@ h1, h2, h3, h4, h5, h6 {
         --bs-btn-active-bg: var(--arc-hover);
         --bs-btn-disabled-color: var(--arc-muted);
         --bs-btn-disabled-bg: transparent;
-        --bs-btn-focus-shadow-rgb: #{red($primary)}, #{green($primary)}, #{blue($primary)};
+        --bs-btn-focus-shadow-rgb: #{color.channel($primary, "red", $space: rgb)}, #{color.channel($primary, "green", $space: rgb)}, #{color.channel($primary, "blue", $space: rgb)};
         display: inline-flex;
         align-items: center;
         justify-content: center;
@@ -807,9 +813,9 @@ h1, h2, h3, h4, h5, h6 {
             --bs-btn-color: #ffffff;
             --bs-btn-bg: #{$danger};
             --bs-btn-hover-color: #ffffff;
-            --bs-btn-hover-bg: #{darken($danger, 6%)};
+            --bs-btn-hover-bg: #{color.adjust($danger, $lightness: -6%)};
             --bs-btn-active-color: #ffffff;
-            --bs-btn-active-bg: #{darken($danger, 10%)};
+            --bs-btn-active-bg: #{color.adjust($danger, $lightness: -10%)};
         }
     }
 
@@ -1669,6 +1675,11 @@ h1, h2, h3, h4, h5, h6 {
                 // broken in it, so a long path would push the buttons out of the row instead of
                 // being cut short, the columns of the buttons aside as those don't shrink
                 .container-fluid,
+                .container-sm,
+                .container-md,
+                .container-lg,
+                .container-xl,
+                .container-xxl,
                 .row,
                 .col {
                     min-width: 0;
@@ -2328,7 +2339,8 @@ body:has(.selection-bar) {
         cursor: default;
         pointer-events: auto;
 
-        small {
+        small,
+        .small {
             display: block;
             font-weight: 400;
             color: var(--arc-muted);
@@ -2544,7 +2556,8 @@ body:has(.selection-bar) {
             min-width: 0;
         }
 
-        h2 {
+        h2,
+        .h2 {
             margin: 0.25rem 0 0;
             font-size: 1.125rem;
             line-height: 1.35;

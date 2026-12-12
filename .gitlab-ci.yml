@@ -60,7 +60,7 @@ build:arcadeia:
       - ./bin/**
 
 build:demo:
-  image: node:20
+  image: node:24
   before_script:
     - cd Site
     - npm install

@@ -1109,7 +1109,7 @@ namespace Arcadeia.Tests
         }
 
         [Fact]
-        public void FFmpeg_CancelledWhileItRuns_IsStoppedAtOnce()
+        public async Task FFmpeg_CancelledWhileItRuns_IsStoppedAtOnce()
         {
             // Any executable that runs long enough stands in for FFmpeg, which the CI hasn't
             if (OperatingSystem.IsWindows()) return;
@@ -1118,11 +1118,11 @@ namespace Arcadeia.Tests
             Stopwatch watch = Stopwatch.StartNew();
             Task<byte[]?> run = Task.Run(() => VideoFile.FFmpeg("sleep", ["30"], 60000, true, null, cancellation.Token));
 
-            Assert.False(run.Wait(300));
+            Assert.NotSame(run, await Task.WhenAny(run, Task.Delay(300)));
             cancellation.Cancel();
 
-            Assert.True(run.Wait(10000), "It ran on after it was cancelled");
-            Assert.Null(run.Result);
+            Assert.True(run == await Task.WhenAny(run, Task.Delay(10000)), "It ran on after it was cancelled");
+            Assert.Null(await run);
             Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10));
         }
 

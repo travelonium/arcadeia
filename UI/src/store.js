@@ -29,10 +29,9 @@ import {
     PURGE,
     REGISTER,
 } from 'redux-persist';
-import { thunk } from 'redux-thunk'
 import uiReducer from './features/ui/slice';
 import activityReducer from './features/activity/slice';
-import storage from 'redux-persist/lib/storage';
+import storage from 'redux-persist/es/storage';
 import searchReducer from './features/search/slice';
 import uiInitialState from './features/ui/initialState';
 import { migrateUploadSettings, migrateSimilarSensitivity } from './features/ui/migrations';
@@ -206,7 +205,7 @@ export const store = configureStore({
             ignoredActions: [FLUSH, REHYDRATE, PAUSE, PERSIST, PURGE, REGISTER, 'ui/queueUpload'],
             ignoredPaths: ['ui.uploads.items'],
         },
-    }).concat(thunk),
+    }),
 });
 
 export const persistor = persistStore(store);

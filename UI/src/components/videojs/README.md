@@ -19,7 +19,7 @@ Arcadeia's own:
 | --- | --- |
 | `ab-loop/` | A–B loop and the Loop button |
 | `quality/` | The quality playing beside the cog, and switching to a picked quality at once |
-| `lib/render-popup.jsx` | Renders a menu popup so that `inert` works on React 18 |
+| `lib/render-popup.jsx` | Renders a menu popup so that `inert` works on a React before 19 too |
 | `lib/testing.js` | `standIn()`, what jsdom lacks for the player to mount in tests |
 | `video/layout/controls.css` | Which controls are dropped when the player is narrow or touch only |
 
@@ -28,8 +28,8 @@ Arcadeia's own:
 Keep these when bringing in a newer version of the skin:
 
 - `ui/time-slider.jsx`: renders its `children` inside the slider (for the A–B
-  marks), and renders the thumbnail without `fetchPriority`, which React 18 warns
-  about.
+  marks), and renders the thumbnail with `fetchPriority` named as the React in
+  use knows it, which one before 19 warns about.
 - `ui/settings-menu.jsx`: takes a `hint` shown beside the cog; popup rendered
   with `renderPopup`.
 - `ui/context-menu.jsx`: popup rendered with `renderPopup`.

@@ -6,16 +6,21 @@ import '../styles/video/captions.css';
 import '../styles/video/theme.css';
 import '../styles/popups.css';
 import '../styles/sliders.css';
+import { version } from 'react';
 import { Slider as SliderPrimitive, TimeSlider as TimeSliderPrimitive } from '@videojs/react';
 import { SpinnerIcon as SpinnerIconPrimitive } from '@videojs/react/icons';
 
 import { SliderBuffer, SliderFill, SliderThumb, SliderTrack } from './slider';
 import { cn, resolveClassName } from '../lib/resolve-class-name';
 
-// React 18 knows nothing of the priority an image is fetched with, which the thumbnail is given
-// whether it has one or not, and says so of every one it's shown
+// React knows nothing of the priority an image is fetched with until its version 19, and takes it by no
+// other name from there on
+const LEGACY = Number.parseInt(version, 10) < 19;
+
+// The thumbnail is given the priority it's fetched with whether it has one or not, which a React before
+// 19 says of every one it's shown unless it's named as the attribute is
 function renderImage({ fetchPriority, ...props }) {
-    return <img {...props} {...(fetchPriority ? { fetchpriority: fetchPriority } : null)}/>;
+    return <img {...props} {...(fetchPriority ? (LEGACY ? { fetchpriority: fetchPriority } : { fetchPriority }) : null)}/>;
 }
 
 export function TimeSlider({ children, className, previewOverflow = 'visible', renderThumbnail = renderImage, ...props } = {}) {

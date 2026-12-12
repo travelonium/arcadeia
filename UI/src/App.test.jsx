@@ -35,8 +35,9 @@ vi.mock('react-toastify', async (original) => ({
     toast: { warn: vi.fn(), info: vi.fn(), success: vi.fn(), error: vi.fn(), dismiss: vi.fn() },
 }));
 
+// the mocks of what's constructed are functions, as an arrow function can't be
 vi.mock('@microsoft/signalr', () => ({
-    HubConnectionBuilder: vi.fn().mockImplementation(() => ({
+    HubConnectionBuilder: vi.fn().mockImplementation(function () { return {
         withUrl: vi.fn().mockReturnThis(),
         withHubProtocol: vi.fn().mockReturnThis(),
         configureLogging: vi.fn().mockReturnThis(),
@@ -47,13 +48,13 @@ vi.mock('@microsoft/signalr', () => ({
             off: vi.fn(),
             stop: vi.fn().mockResolvedValue(undefined),
         }),
-    })),
+    }; }),
     HttpTransportType: { WebSockets: 1 },
     LogLevel: { Information: 1 },
 }));
 
 vi.mock('@microsoft/signalr-protocol-msgpack', () => ({
-    MessagePackHubProtocol: vi.fn().mockImplementation(() => ({})),
+    MessagePackHubProtocol: vi.fn().mockImplementation(function () { return {}; }),
 }));
 
 // jsdom does not implement matchMedia

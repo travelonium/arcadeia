@@ -134,7 +134,7 @@ namespace Arcadeia
          return (Width == other.Width) && (Height == other.Height);
       }
 
-      public static bool operator ==(ResolutionType lhs, ResolutionType rhs)
+      public static bool operator ==(ResolutionType? lhs, ResolutionType? rhs)
       {
          if (lhs is null)
          {
@@ -151,7 +151,7 @@ namespace Arcadeia
          return lhs.Equals(rhs);
       }
 
-      public static bool operator !=(ResolutionType lhs, ResolutionType rhs) => !(lhs == rhs);
+      public static bool operator !=(ResolutionType? lhs, ResolutionType? rhs) => !(lhs == rhs);
 
       public override bool Equals(object? obj)
       {

@@ -9,7 +9,7 @@ x-logging:
 
 services:
   solr:
-    image: solr:8.11.1
+    image: solr:8.11.4
     restart: unless-stopped
     logging: *default-logging
     environment:
@@ -58,7 +58,7 @@ services:
     volumes:
       - uploads:/Uploads
   apache:
-    image: httpd:2.4.54
+    image: httpd:2.4.72
     restart: unless-stopped
     stop_signal: SIGWINCH
     logging: *default-logging
