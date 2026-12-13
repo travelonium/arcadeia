@@ -128,11 +128,12 @@ namespace Arcadeia
          ConfigureAuthentication(services);
 
          // Instantiate the SignalR Hub and NotificationService
+         // The hub only sends to clients and defines no client-callable method, so the framework's
+         // default receive limit (32 KiB) is kept: an unbounded limit would let one connection make
+         // the server hold an unfinished message as large as the client cares to keep feeding it.
          services.AddSignalR(options =>
          {
             options.EnableDetailedErrors = true;
-            options.MaximumReceiveMessageSize = null;
-            options.StreamBufferCapacity = 10;
          }).AddMessagePackProtocol();
 
          services.AddSingleton<NotificationService>();
@@ -196,7 +197,10 @@ namespace Arcadeia
          services.AddHostedService(provider => provider.GetRequiredService<ITranscriptionService>());
 
          // Instantiate the Download Service
-         services.AddSingleton<IDownloadService, DownloadService>();
+         services.AddSingleton<Security.EgressProxy>();
+         services.AddHostedService(provider => provider.GetRequiredService<Security.EgressProxy>());
+         // Given the proxy explicitly, so a download can never be left to run without it
+         services.AddSingleton<IDownloadService>(provider => ActivatorUtilities.CreateInstance<DownloadService>(provider, provider.GetRequiredService<Security.EgressProxy>()));
          services.AddHostedService(provider => provider.GetRequiredService<IDownloadService>());
 
          // Instantiate the Log Streaming Service
@@ -222,12 +226,34 @@ namespace Arcadeia
          // address (127.0.0.1), are trusted by default. If other trusted proxies or networks within the
          // organization handle requests between the Internet and the web server, add them to the KnownProxies
          // list in appsettings.json.
-         foreach (var address in Configuration.GetSection("KnownProxies").Get<IEnumerable<string>>() ?? [])
+         services.Configure<ForwardedHeadersOptions>(options =>
+            ConfigureForwardedHeaders(options,
+               Configuration.GetSection("KnownProxies").Get<IEnumerable<string>>(),
+               Configuration.GetSection("KnownNetworks").Get<IEnumerable<string>>()));
+      }
+
+      /// <summary>
+      /// Sets the forwarded-header flags and the trusted proxies and networks on the options the
+      /// forwarded-headers middleware resolves from DI. All must be set on this one options object:
+      /// setting the flags on a fresh instance passed to UseForwardedHeaders (as was done) left the DI
+      /// options at their default, loopback-only trust, so the proxy's X-Forwarded-* headers were
+      /// discarded and every client appeared to come from the proxy's address — one shared bucket for
+      /// the sign-in limiter. A proxy on a container network does not have a fixed address to list in
+      /// KnownProxies, so the bundled stack pins the network's subnet and names it in KnownNetworks.
+      /// With neither configured the default stays fail-closed: no forwarded header is trusted.
+      /// </summary>
+      internal static void ConfigureForwardedHeaders(ForwardedHeadersOptions options, IEnumerable<string>? knownProxies, IEnumerable<string>? knownNetworks)
+      {
+         options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+
+         foreach (var address in knownProxies ?? [])
          {
-            services.Configure<ForwardedHeadersOptions>(options =>
-            {
-               options.KnownProxies.Add(IPAddress.Parse(address));
-            });
+            options.KnownProxies.Add(IPAddress.Parse(address));
+         }
+
+         foreach (var network in knownNetworks ?? [])
+         {
+            options.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(network));
          }
       }
 
@@ -243,6 +269,10 @@ namespace Arcadeia
          services.AddSingleton<IUserStore, UserStore>();
          services.AddSingleton<IRestrictionStore, RestrictionStore>();
          services.AddSingleton<RestrictionService>();
+
+         // Makes the first-admin setup token at a start with no users, and asks for it in the setup.
+         services.AddSingleton<Security.ISetupToken, Security.SetupToken>();
+         services.AddHostedService(provider => (Security.SetupToken)provider.GetRequiredService<Security.ISetupToken>());
          services.AddMemoryCache();
 
          // The keys the cookies are protected with are kept with the data, or everyone would be
@@ -327,10 +357,9 @@ namespace Arcadeia
 
          if (env.IsProduction())
          {
-            app.UseForwardedHeaders(new ForwardedHeadersOptions
-            {
-               ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
-            });
+            // Use the options configured in DI (flags plus KnownProxies), not a fresh instance that
+            // would fall back to trusting loopback only and so ignore the proxy's forwarded headers.
+            app.UseForwardedHeaders();
          }
 
          app.UseAuthentication();

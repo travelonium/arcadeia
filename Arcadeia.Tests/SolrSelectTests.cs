@@ -69,6 +69,29 @@ namespace Arcadeia.Tests
             Assert.Equal("false", Assert.Single(output, x => x.Key == "distrib").Value);
         }
 
+        [Fact]
+        public void TheFacets_AreWrittenAnew()
+        {
+            var output = Build(out var error, ("q", "*"), ("json.facet", " { \"checksums\" : {\"limit\":-1, \"type\":\"terms\",\"field\":\"\\u0063hecksum\",\"mincount\":2, \"sort\":\"count desc\"} } "));
+
+            Assert.Null(error);
+            Assert.NotNull(output);
+            Assert.Equal("{\"checksums\":{\"limit\":-1,\"type\":\"terms\",\"field\":\"checksum\",\"mincount\":2,\"sort\":\"count desc\"}}", Assert.Single(output, x => x.Key == "json.facet").Value);
+        }
+
+        [Theory]
+        [InlineData("q", "name:a\\ b\\(1\\)")]
+        [InlineData("fq", "path:\\/Homes\\/alice\\/Trip\\ \\(2024\\)\\/")]
+        [InlineData("fq", "{!terms f=checksum}a,b")]
+        public void WhatIsEscapedOfANameOrAPath_IsPassedOnAsItWas(string name, string value)
+        {
+            var output = Build(out var error, ("q", "*"), (name, value));
+
+            Assert.Null(error);
+            Assert.NotNull(output);
+            Assert.Contains(output, x => x.Key == name && x.Value == value);
+        }
+
         [Theory]
         [InlineData("shards")]
         [InlineData("shards.qt")]
@@ -110,6 +133,24 @@ namespace Arcadeia.Tests
         [InlineData("fq", "{!${parser} f=id}x")]
         [InlineData("defType", "join")]
         [InlineData("json.facet", "{\"x\":{\"type\":\"query\",\"q\":\"{!join fromIndex=other from=id to=id}*:*\"}}")]
+        [InlineData("json.facet", "{\"x\":{\"type\":\"query\",\"q\":\"{\\u0021join from\\u0049ndex=other from=id to=id}*:*\"}}")]
+        [InlineData("json.facet", "{\"x\":{\"type\":\"query\",\"q\":\"name:x\"}}")]
+        [InlineData("json.facet", "{\"x\":{\"type\":\"terms\",\"field\":\"checksum\",\"domain\":{\"join\":{\"from\":\"id\",\"to\":\"id\"}}}}")]
+        [InlineData("json.facet", "{\"x\":{\"type\":\"terms\",\"field\":\"checksum\",\"facet\":{\"y\":\"unique(id)\"}}}")]
+        [InlineData("json.facet", "{\"x\":{\"type\":\"terms\",\"field\":\"{!join from=id to=id}\"}}")]
+        [InlineData("json.facet", "{\"x\":{\"type\":\"terms\",\"field\":\"checksum\",\"sort\":\"sum(width) desc\"}}")]
+        [InlineData("json.facet", "{\"x\":{\"type\":\"terms\",\"field\":\"checksum\",\"limit\":\"-1\"}}")]
+        [InlineData("json.facet", "{\"x\":{\"type\":\"terms\",\"field\":\"checksum\",\"type\":\"query\"}}")]
+        [InlineData("json.facet", "{\"x\":{\"field\":\"checksum\"}}")]
+        [InlineData("json.facet", "{\"x\":\"unique(checksum)\"}")]
+        [InlineData("json.facet", "{x:{type:terms,field:checksum}}")]
+        [InlineData("json.facet", "[]")]
+        [InlineData("json.facet", "")]
+        [InlineData("fq", "_query_:\"{\\!join from\\Index=other from=id to=id}*:*\"")]
+        [InlineData("fq", "_query_:\"{\\u0021join from\\u0049ndex=other from=id to=id}*:*\"")]
+        [InlineData("fq", "_query_:\"{\\\\\\u0021join from=id to=id}*:*\"")]
+        [InlineData("q", "{\\!graph from=id to=parents}id:x")]
+        [InlineData("fq", "{!field type=join from=id to=id}*:*")]
         public void WhatReachesElsewhere_IsRefused(string name, string value)
         {
             var output = Build(out var error, ("q", "*"), (name, value));

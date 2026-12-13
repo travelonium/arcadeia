@@ -79,6 +79,140 @@ namespace Arcadeia.Controllers
       /// </summary>
       private string[] Writable => [.. _whitelist.Except(["Solr"])];
 
+      /// <summary>
+      /// Where the index and the user database live is set where the instance is deployed, never by
+      /// a client. Changing Thumbnails:Database would make the application open a different, perhaps
+      /// empty, user store at the next start and so reopen the first-admin setup to anyone who
+      /// reaches it, and leave the restrictions and the session keys at the old place behind.
+      /// </summary>
+      private static readonly string[] _protected = ["Thumbnails:Database"];
+
+      /// <summary>
+      /// Whether the users are to sign in is set in the settings file alone, so no request may touch
+      /// any key under Security:Authentication, whatever its value, case, or spelling.
+      /// </summary>
+      private static readonly string[] _forbidden = ["Security:Authentication"];
+
+      /// <summary>
+      /// The protected configuration keys the request may not set. A key is matched whatever its case
+      /// and whether it's nested or written with a colon inside one key, because the configuration
+      /// reads them all the same way. A key under a <paramref name="forbidden"/> prefix is refused
+      /// whatever its value; a key under a <paramref name="changeable"/> prefix is refused only when it
+      /// would change the current value (so reading the settings and saving them back is harmless), and
+      /// a null that would clear the current value counts as a change.
+      /// </summary>
+      internal static IReadOnlyList<string> ProtectedKeyChanges(JsonObject configuration, IConfiguration current, IEnumerable<string> changeable, IEnumerable<string> forbidden)
+      {
+         var flagged = new List<string>();
+
+         // A guarded leaf (changeable or forbidden) lives under a section. The post is merged key by
+         // key, but a non-object value -- null, a scalar or an array (an empty array included, which
+         // the flatten below yields nothing for) -- replaces whatever it lands on. So a non-object at
+         // the leaf or at any ancestor of it clears the leaf without the flatten ever naming its key.
+         // An object is merged into an object, so descending through objects is safe down to the
+         // prefix; below it, see the empty-container check. Flag the leaf here.
+         foreach (var prefix in changeable.Concat(forbidden))
+         {
+            var parts = prefix.Split(':');
+            JsonNode? node = configuration;
+
+            for (var index = 0; index < parts.Length; index++)
+            {
+               if (node is not JsonObject section) break;
+
+               var property = section.FirstOrDefault(pair => string.Equals(pair.Key, parts[index], StringComparison.OrdinalIgnoreCase));
+
+               if (property.Key is null) break;             // the post doesn't touch this path
+
+               if (property.Value is not JsonObject)         // present, but not an object: it replaces (clears) this node
+               {
+                  flagged.Add(prefix);
+
+                  break;
+               }
+
+               node = property.Value;
+
+               // The whole prefix is present as objects: an empty object or array anywhere below it
+               // flattens to no key, yet it replaces a value it lands on (an object is merged only
+               // into an object), so it would clear a guarded leaf unseen. Flag it here.
+               if (index == parts.Length - 1 && HasEmptyContainer(node))
+               {
+                  flagged.Add(prefix);
+               }
+            }
+         }
+
+         foreach (var (key, value) in Flatten(configuration))
+         {
+            bool Matches(string prefix) => key.Equals(prefix, StringComparison.OrdinalIgnoreCase) ||
+                                           key.StartsWith(prefix + ":", StringComparison.OrdinalIgnoreCase);
+
+            if (forbidden.Any(Matches))
+            {
+               flagged.Add(key);
+
+               continue;
+            }
+
+            if (changeable.Any(Matches) && (value is null || !string.Equals(current[key], value.ToString(), StringComparison.Ordinal)))
+            {
+               flagged.Add(key);
+            }
+         }
+
+         return flagged;
+      }
+
+      /// <summary>Whether any key, at any depth, carries a ':' that the configuration would read as a
+      /// path separator, which would smuggle a nested key past the checks above.</summary>
+      private static bool HasPathSeparatorKey(JsonNode? node) => node switch
+      {
+         JsonObject jsonObject => jsonObject.Any(property => property.Key.Contains(':') || HasPathSeparatorKey(property.Value)),
+         JsonArray jsonArray => jsonArray.Any(HasPathSeparatorKey),
+         _ => false,
+      };
+
+      /// <summary>Whether there's an empty object or array at any depth below a node, which the
+      /// flatten yields no key for.</summary>
+      private static bool HasEmptyContainer(JsonNode? node) => node switch
+      {
+         JsonObject jsonObject => jsonObject.Any(property => property.Value is JsonObject { Count: 0 } or JsonArray { Count: 0 } || HasEmptyContainer(property.Value)),
+         JsonArray jsonArray => jsonArray.Any(item => item is JsonObject { Count: 0 } or JsonArray { Count: 0 } || HasEmptyContainer(item)),
+         _ => false,
+      };
+
+      /// <summary>Flattens a settings object to colon-delimited configuration keys, as the configuration reads them.</summary>
+      private static IEnumerable<(string Key, JsonValue? Value)> Flatten(JsonNode? node, string prefix = "")
+      {
+         switch (node)
+         {
+            case JsonObject jsonObject:
+               foreach (var property in jsonObject)
+               {
+                  var key = string.IsNullOrEmpty(prefix) ? property.Key : prefix + ":" + property.Key;
+
+                  foreach (var pair in Flatten(property.Value, key)) yield return pair;
+               }
+               break;
+
+            case JsonArray jsonArray:
+               for (var index = 0; index < jsonArray.Count; index++)
+               {
+                  foreach (var pair in Flatten(jsonArray[index], prefix + ":" + index)) yield return pair;
+               }
+               break;
+
+            case JsonValue jsonValue:
+               yield return (prefix, jsonValue);
+               break;
+
+            case null:
+               yield return (prefix, null);
+               break;
+         }
+      }
+
       /// <summary>What's left of each section for a user who isn't an admin, the rest being told to nobody else.</summary>
       private static readonly Dictionary<string, string[]?> _unprivileged = new()
       {
@@ -165,18 +299,23 @@ namespace Arcadeia.Controllers
             var mounts = json["Mounts"] as JsonArray;
             if (mounts is not null)
             {
-               foreach (var item in mounts)
+               foreach (var item in mounts.OfType<JsonObject>())
                {
                   try
                   {
-                     if (item is null) continue;
-                     var mount = settings.CurrentValue.Mounts.FirstOrDefault(mount => mount.Folder == item?["Folder"]?.ToString());
-                     if (mount is null) continue;
+                     // The passwords in the options are never told, see MountOptions. The mask is
+                     // applied to the item's own option text, whatever the case of its keys and
+                     // whichever configuration source they came from, so an upper- or lower-case
+                     // 'Options' key can't carry a password through unmasked.
+                     foreach (var key in item.Select(x => x.Key)
+                                             .Where(k => string.Equals(k, "Options", StringComparison.OrdinalIgnoreCase))
+                                             .ToList())
+                     {
+                        item[key] = MountOptions.Masked(item[key]?.ToString());
+                     }
 
-                     // The passwords in the options are never told, see MountOptions
-                     item["Options"] = MountOptions.Masked(mount.Options);
-
-                     var fileSystemMount = fileSystemService.Mounts.Where(x => x.Folder == mount.Folder).FirstOrDefault();
+                     var folder = item.FirstOrDefault(x => string.Equals(x.Key, "Folder", StringComparison.OrdinalIgnoreCase)).Value?.ToString();
+                     var fileSystemMount = fileSystemService.Mounts.FirstOrDefault(x => x.Folder == folder);
                      if (fileSystemMount is not null)
                      {
                         item["Error"] = fileSystemMount.Error;
@@ -274,14 +413,21 @@ namespace Arcadeia.Controllers
 
          try
          {
+            // A ':' in a key would be read as a path separator and could smuggle a nested key, such as
+            // "Authentication:Enabled", past the checks below. Keys are always sent nested, never flat.
+            if (HasPathSeparatorKey(configuration))
+            {
+               return BadRequest(new { message = "The keys in the request may not contain a ':'." });
+            }
+
             // Validate top-level keys against the allowed list
             var invalidKeys = configuration.Select(x => x.Key).Except(Writable).ToList();
 
-            // Whether the users are to sign in is set in the settings file alone
-            if (configuration["Security"] is JsonObject security && security.ContainsKey("Authentication"))
-            {
-               invalidKeys.Add("Security:Authentication");
-            }
+            // Whether the users are to sign in is set in the settings file alone; where the index and
+            // the user store live is never moved through here. Both are refused however the key is
+            // written, nested or cased; for the latter a value equal to the current one is left alone
+            // so reading the settings and saving them back is harmless.
+            invalidKeys.AddRange(ProtectedKeyChanges(configuration, this.configuration, _protected, _forbidden));
 
             if (invalidKeys.Count != 0)
             {
@@ -308,17 +454,22 @@ namespace Arcadeia.Controllers
                return StatusCode(500, new { message = "No writable JSON configuration providers are available." });
             }
 
-            // A masked password stands for the one that's stored
+            // A masked password stands for the one that's stored. Keys are resolved whatever their
+            // case, to match how the mask is applied when the settings are read.
             if (configuration["Mounts"] is JsonArray mounts)
             {
-               foreach (var item in mounts)
+               foreach (var mount in mounts.OfType<JsonObject>())
                {
-                  if (item is not JsonObject mount || mount["Options"]?.GetValue<string>() is not string options) continue;
+                  string? Value(string name) => mount.FirstOrDefault(x => string.Equals(x.Key, name, StringComparison.OrdinalIgnoreCase)).Value?.ToString();
 
-                  var folder = mount["Folder"]?.ToString();
-                  var stored = settings.CurrentValue.Mounts.FirstOrDefault(x => x.Folder == folder && x.Device == mount["Device"]?.ToString());
+                  var stored = settings.CurrentValue.Mounts.FirstOrDefault(x => x.Folder == Value("Folder") && x.Device == Value("Device"));
 
-                  mount["Options"] = MountOptions.Restored(options, stored?.Options);
+                  foreach (var key in mount.Select(x => x.Key)
+                                           .Where(k => string.Equals(k, "Options", StringComparison.OrdinalIgnoreCase))
+                                           .ToList())
+                  {
+                     if (mount[key]?.ToString() is string options) mount[key] = MountOptions.Restored(options, stored?.Options);
+                  }
                }
             }
 

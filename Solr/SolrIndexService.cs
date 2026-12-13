@@ -679,8 +679,12 @@ namespace Arcadeia.Solr
          {
             var path = Path.TrimEndingDirectorySeparator(folder) + Path.DirectorySeparatorChar;
 
-            // The folder itself, and all there is in it by the start of its path
-            Solr.Delete(new SolrQueryByField("fullPath", path) || new SolrQuery("{!prefix f=fullPath}" + path));
+            // The folder itself by its exact path, then all there is in it by the start of its. The
+            // prefix match is its own delete: as a whole query the path is the value as it is,
+            // whereas embedded in a boolean query it would end at the first space or bracket, so a
+            // folder whose path holds one would be only partly cleared, or over-cleared.
+            Solr.Delete(new SolrQueryByField("fullPath", path));
+            Solr.Delete(new SolrQuery("{!prefix f=fullPath}" + path));
             Solr.Commit();
 
             return true;
@@ -700,8 +704,12 @@ namespace Arcadeia.Solr
             var file = Path.TrimEndingDirectorySeparator(path);
             var folder = file + Path.DirectorySeparatorChar;
 
-            // A file is at its very path, and a folder has a separator at the end of its
-            Solr.Delete(new SolrQueryByField("fullPath", file) || new SolrQueryByField("fullPath", folder) || new SolrQuery("{!prefix f=fullPath}" + folder));
+            // A file is at its very path, and a folder has a separator at the end of its. The prefix
+            // match that clears everything inside the folder is its own delete: as a whole query the
+            // path is the value as it is, whereas embedded in a boolean query it would end at the
+            // first space or bracket, so such a folder would be only partly cleared, or over-cleared.
+            Solr.Delete(new SolrQueryByField("fullPath", file) || new SolrQueryByField("fullPath", folder));
+            Solr.Delete(new SolrQuery("{!prefix f=fullPath}" + folder));
             Solr.Commit();
 
             return true;

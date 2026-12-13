@@ -304,10 +304,17 @@ namespace Arcadeia
          // no checksum has them stored by its id, and so do the files indexed before any of this
          // until they're come by here.
          bool adopted = false;
+         // Set only where this load itself creates the content-keyed row (the row didn't exist, so it
+         // calls Initialize), never where it adopts or backfills a row another library may share. Only
+         // such a freshly created row may be discarded if the bytes changed under it; a shared row must
+         // not be, or one library's overwrite would drop another's thumbnails.
+         bool generated = false;
+         string? contentKey = null;
 
          try
          {
-            string? key = KeyOfThumbnails(Checksum, Size);
+            contentKey = KeyOfThumbnails(Checksum, Size);
+            string? key = contentKey;
             string wanted = key ?? Id;
             string current = ThumbnailsId ?? Id;
 
@@ -404,6 +411,9 @@ namespace Arcadeia
                }
                else if ((Created || Modified) && (Checksum != Original?.Checksum))
                {
+                  // The row for the new key already exists although it wasn't adopted: another load of
+                  // the same content created it in the meantime, so it may be shared. It isn't treated
+                  // as this load's own, or discarding it on a mismatch below would drop another's row.
                   // Try to regenerate thumbnails for the file.
                   GenerateThumbnails(force: true);
                }
@@ -418,6 +428,9 @@ namespace Arcadeia
                // Initialize the record for the file so we wouldn't end up here next time.
                Thumbnails.Initialize();
 
+               // The row did not exist until this load created it, so it is ours.
+               generated = true;
+
                // Try to generate thumbnails for the file.
                GenerateThumbnails(force: true);
             }
@@ -425,6 +438,34 @@ namespace Arcadeia
          catch (Exception e)
          {
             Logger.LogWarning("Failed To Generate Thumbnails For: {}, Because: {}", FullPath, e.Message);
+         }
+
+         // The thumbnails stored under a content-derived key must be of the very bytes the key was
+         // computed from, because every library that holds that content adopts the row as it is. If
+         // the file was overwritten while it was processed (a concurrent upload replacing it, or a
+         // scan saving it), the key and the images read from later opens no longer agree. This is
+         // checked by size and modification time, not by re-hashing every scanned file; on a mismatch
+         // the freshly stored row is dropped so no unverified images stay under the key, and the file
+         // is processed afresh on the next scan, when its changed size or time triggers a re-hash.
+         if (contentKey is not null && generated)
+         {
+            try
+            {
+               var info = new FileInfo(FullPath);
+               bool changed = !info.Exists || info.Length != Size ||
+                              (DateModified is DateTime modified && info.LastWriteTimeUtc.TruncateToSeconds() != modified.TruncateToSeconds());
+
+               if (changed && Thumbnails.Initialized)
+               {
+                  Thumbnails.DeleteAll();
+
+                  Logger.LogWarning("Discarded The Thumbnails Of: {} Because It Changed While It Was Being Processed", FullPath);
+               }
+            }
+            catch (Exception e)
+            {
+               Logger.LogWarning("Failed To Verify The Thumbnails Of: {}, Because: {}", FullPath, e.Message);
+            }
          }
 
          // After the thumbnails, as those are what the fingerprint of a video is made of.

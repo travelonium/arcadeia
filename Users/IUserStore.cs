@@ -49,6 +49,21 @@ namespace Arcadeia.Users
       User? SetPassword(string id, string password);
 
       /// <summary>
+      /// Sets the nickname of a user and nothing else, re-reading the stored record under the lock
+      /// so a self-service profile change can't revert a role, disable, password or folder change an
+      /// admin made in between.
+      /// </summary>
+      /// <returns>The user as they are now, or null when there's no such user.</returns>
+      User? SetNickname(string id, string? nickname);
+
+      /// <summary>
+      /// Adds folders to those of a user and changes nothing else, re-reading the stored record under
+      /// the lock so a password, role, disable or nickname change made in between isn't reverted.
+      /// </summary>
+      /// <returns>The user as they are now, or null when there's no such user.</returns>
+      User? AddFolders(string id, IEnumerable<string> folders);
+
+      /// <summary>
       /// Sets the picture of a user, or removes it when given nothing.
       /// </summary>
       /// <returns>The user as they are now, or null when there's no such user.</returns>

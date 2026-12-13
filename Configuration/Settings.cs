@@ -193,6 +193,35 @@ namespace Arcadeia.Configuration
 
       [Required(ErrorMessage = "The 'Options' list is required for yt-dlp settings.")]
       public required List<string> Options { get; set; } = [];
+
+      /// <summary>
+      /// Whether a download URL may point at an address on the server's own network (loopback,
+      /// private, link-local and the like). It defaults to false so a signed-in user can't make the
+      /// download run reach internal services; set it true only for a deployment that downloads from
+      /// its own network on purpose. When false, the URL is checked up front and yt-dlp is sent through
+      /// the <see cref="Arcadeia.Security.EgressProxy"/>, which refuses every connection to such an
+      /// address, redirects and embedded media included. See <see cref="Arcadeia.Security.UrlGuard"/>.
+      /// </summary>
+      public bool AllowPrivateNetworkTargets { get; set; } = false;
+
+      /// <summary>How long, in seconds, the metadata look-up of a URL may run before it's stopped and
+      /// its process tree killed. It's an upper bound against a hung process, not a tight limit: a slow
+      /// site or a long playlist (which prints a line or two per entry) must finish within it. On a
+      /// time-out the download still goes ahead, only without the name the look-up would have found.</summary>
+      public int LookupTimeoutSeconds { get; set; } = 300;
+
+      /// <summary>How long, in seconds, a download may run before it's stopped and its process tree
+      /// killed. A large download is slow, so it's generous; set it for the largest you expect.</summary>
+      public int DownloadTimeoutSeconds { get; set; } = 6 * 60 * 60;
+
+      /// <summary>The most downloads that may run at once across every user. A download holds a slot
+      /// for its whole run and is refused when none is free, so the server can't be made to start an
+      /// unbounded number of yt-dlp processes.</summary>
+      public int MaxConcurrentDownloads { get; set; } = 24;
+
+      /// <summary>The most downloads one user may run at once, so one can't take every slot. It is at
+      /// least the interface's maximum for simultaneous uploads (16), so an ordinary batch isn't refused.</summary>
+      public int MaxConcurrentDownloadsPerUser { get; set; } = 16;
    }
 
    public class SolrSettings

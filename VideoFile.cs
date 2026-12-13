@@ -169,7 +169,7 @@ namespace Arcadeia
             "-show_format",                  // Show file format information
             "-show_streams",                 // Show stream information
             "-select_streams v:0",           // Select the first video stream
-            $"\"{path}\""                    // Input file path
+            $"{Tools.Quote(path)}"                    // Input file path
          ];
 
          using (Process process = new())
@@ -442,7 +442,7 @@ namespace Arcadeia
             // Seek to the specified position
             $"-ss {position}",
             // Input file
-            $"-i \"{path}\"",
+            $"-i {Tools.Quote(path)}",
             // Overwrite output files
             "-y",
             // Select I-frames and set scale
@@ -678,7 +678,7 @@ namespace Arcadeia
             // The kind of each stream alone: video, audio, subtitle...
             "-show_entries stream=codec_type",
             "-of csv=p=0",
-            $"\"{path}\"",
+            $"{Tools.Quote(path)}",
          ];
 
          try
@@ -701,7 +701,7 @@ namespace Arcadeia
          string[] arguments =
          [
             // Input file
-            $"-i \"{path}\"",
+            $"-i {Tools.Quote(path)}",
             // Drop the video stream
             "-vn",
             // Downmix to mono
@@ -747,7 +747,7 @@ namespace Arcadeia
             "-print_format json",
             "-show_streams",
             "-select_streams s",
-            $"\"{path}\"",
+            $"{Tools.Quote(path)}",
          ];
 
          byte[]? output = FFmpeg(executable, arguments, timeout, true, logger);
@@ -828,7 +828,7 @@ namespace Arcadeia
 
          string[] arguments =
          [
-            $"-i \"{FullPath}\"",
+            $"-i {Tools.Quote(FullPath)}",
             $"-map 0:{index}",
             "-c:s webvtt",
             "-f webvtt",
@@ -956,13 +956,13 @@ namespace Arcadeia
       /// <param name="folder">The folder the files are written to.</param>
       internal static string[] BuildSubtitleArguments(string path, int index, IEnumerable<int> others, string folder)
       {
-         List<string> arguments = ["-y", $"-i \"{path}\""];
+         List<string> arguments = ["-y", $"-i {Tools.Quote(path)}"];
 
          foreach (int other in others.Where(other => other != index).Distinct())
          {
             string file = System.IO.Path.Combine(folder, string.Create(CultureInfo.InvariantCulture, $"{other}.vtt"));
 
-            arguments.Add(string.Create(CultureInfo.InvariantCulture, $"-map 0:{other} -c:s webvtt -f webvtt \"{file}\""));
+            arguments.Add(string.Create(CultureInfo.InvariantCulture, $"-map 0:{other} -c:s webvtt -f webvtt {Tools.Quote(file)}"));
          }
 
          arguments.Add(string.Create(CultureInfo.InvariantCulture, $"-map 0:{index} -c:s webvtt -f webvtt -"));
@@ -1394,7 +1394,7 @@ namespace Arcadeia
             string[] arguments =
             [
                // Path to the ggml model
-               $"-m \"{settings.Transcription.Model}\"",
+               $"-m {Tools.Quote(settings.Transcription.Model)}",
                // Language to transcribe in, or "auto" to detect
                $"-l {settings.Transcription.Language ?? "auto"}",
                // Write the transcript as JSON
@@ -1402,9 +1402,9 @@ namespace Arcadeia
                // Print how far it is as it goes, every 5% of the audio or so
                (progress is null) ? "" : "-pp",
                // Output file path, without extension
-               $"-of \"{outputBase}\"",
+               $"-of {Tools.Quote(outputBase)}",
                // Input audio file
-               $"\"{audioPath}\"",
+               $"{Tools.Quote(audioPath)}",
             ];
 
             // it's at the start from here on, the audio read and the model there
@@ -1679,6 +1679,14 @@ namespace Arcadeia
       internal const int MaximumCopySegments = 3;
 
       /// <summary>
+      /// The most segments a playlist may list. A duration read from a file's own header, or (before
+      /// the server-owned fields are restored) sent in a PATCH, sizes the playlist; without a bound an
+      /// inflated duration would build a list and a string in proportion to it. At the default segment
+      /// length this is far longer than any real video, so it never truncates genuine content.
+      /// </summary>
+      internal const int MaximumSegments = 100_000;
+
+      /// <summary>
       /// Reads the format and the first video and audio streams of an ffprobe probe in JSON.
       /// </summary>
       /// <param name="json">The output of ffprobe.</param>
@@ -1790,7 +1798,7 @@ namespace Arcadeia
       {
          List<string> steps = [];
 
-         for (int index = 1; (double)index * duration < length; index++)
+         for (int index = 1; index <= MaximumSegments && (double)index * duration < length; index++)
          {
             steps.Add(string.Create(CultureInfo.InvariantCulture, $"{index * duration}%+#1"));
          }
@@ -1803,7 +1811,7 @@ namespace Arcadeia
             "-show_entries packet=pts_time,flags",
             steps.Count > 0 ? $"-read_intervals {string.Join(",", steps)}" : "-read_intervals %+#1",
             "-of csv=p=0",
-            $"\"{path}\""
+            $"{Tools.Quote(path)}"
          ];
       }
 
@@ -1948,7 +1956,7 @@ namespace Arcadeia
                "-v error",
                "-show_entries stream=codec_type,codec_name,profile,level,pix_fmt,channel_layout,channels:stream_side_data=rotation:stream_disposition=attached_pic:format=format_name,bit_rate",
                "-of json",
-               $"\"{path}\""
+               $"{Tools.Quote(path)}"
             ];
 
             byte[]? output = FFmpeg(executable, arguments, timeout, true, Logger);
@@ -2154,7 +2162,23 @@ namespace Arcadeia
       /// The most segments transcoded at once, so a few players seeking around a library can't
       /// start more software encodes than the processor can run in real time.
       /// </summary>
-      private static readonly SemaphoreSlim SegmentSlots = new(Math.Max(1, Environment.ProcessorCount / 2));
+      private static readonly int SegmentSlotCount = Math.Max(1, Environment.ProcessorCount / 2);
+
+      private static readonly SemaphoreSlim SegmentSlots = new(SegmentSlotCount, SegmentSlotCount);
+
+      /// <summary>
+      /// A per-user ceiling on transcoding, on top of <see cref="SegmentSlots"/>. Without it one user
+      /// can take every global slot, and with enough parallel requests pile up waiters that each hold
+      /// a request thread. The running cap is below the global count (so one user never takes them all)
+      /// and the waiter bound is well above what any player queues ahead (so an ordinary stream, which
+      /// fetches a few segments in sequence, never meets it). Keyed by library core; skipped when
+      /// authentication is off, where there is a single tenant.
+      /// </summary>
+      private static readonly int PerUserSegmentSlotCount = Math.Max(1, SegmentSlotCount / 2);
+
+      private const int PerUserSegmentWaiters = 16;
+
+      private static readonly Dictionary<string, (SemaphoreSlim Gate, int Waiting)> SegmentGates = [];
 
       /// <summary>
       /// The height and the video and buffer bitrates (in kbit/s) of the transcoding qualities.
@@ -2196,7 +2220,7 @@ namespace Arcadeia
 
          if (length is null || length <= 0 || duration <= 0) return durations;
 
-         for (int index = 0; (double)index * duration < length; index++)
+         for (int index = 0; index < MaximumSegments && (double)index * duration < length; index++)
          {
             durations.Add(Math.Min(duration, length.Value - (double)index * duration));
          }
@@ -2282,7 +2306,7 @@ namespace Arcadeia
             // Keep the timestamps of the source, which the playlist and the player rely on
             "-copyts",
             // Input file
-            $"-i \"{path}\"",
+            $"-i {Tools.Quote(path)}",
             // Only the first video stream that isn't a cover picture and the first audio stream, if
             // there is one: other audio tracks, data (e.g. timecode) and attachments (e.g. MKV fonts)
             // would only be transcoded for nothing or make the mpegts muxer fail.
@@ -2356,7 +2380,7 @@ namespace Arcadeia
             // Keep the timestamps of the source, which the playlist and the player rely on
             "-copyts",
             // Input file
-            $"-i \"{path}\"",
+            $"-i {Tools.Quote(path)}",
             // The same streams as transcoded
             "-map 0:V:0",
             "-map 0:a:0?",
@@ -2541,18 +2565,49 @@ namespace Arcadeia
       {
          int timeout = SegmentTimeout(Settings.CurrentValue.FFmpeg.TimeoutMilliseconds, seconds, Resolution);
 
-         try
+         // Take the per-user slot before the global one, so a user waiting for their own ceiling isn't
+         // already holding a shared slot. With authentication off there's one tenant, so it's skipped.
+         bool perUser = Settings.CurrentValue.Security.Authentication.Enabled;
+         string core = MediaLibrary.Core;
+         SemaphoreSlim? gate = null;
+
+         if (perUser)
          {
-            SegmentSlots.Wait(cancellationToken);
+            lock (SegmentGates)
+            {
+               SegmentGates.TryGetValue(core, out var entry);
+
+               // Past the waiter bound the segment is refused rather than queued, the way a timed-out
+               // transcode is: the player already copes with that, and only a flood ever reaches here.
+               if (entry.Waiting >= PerUserSegmentWaiters)
+               {
+                  Logger.LogWarning("Segment {} Of {} Not Generated, Because: Too Many Of This User's Segments Are In Flight", sequence, FullPath);
+
+                  return null;
+               }
+
+               gate = entry.Gate ?? new SemaphoreSlim(PerUserSegmentSlotCount, PerUserSegmentSlotCount);
+
+               SegmentGates[core] = (gate, entry.Waiting + 1);
+            }
          }
-         catch (OperationCanceledException)
-         {
-            Logger.LogDebug("Segment {} Of {} Not Generated, Because: The Request Was Cancelled", sequence, FullPath);
-            return null;
-         }
+
+         bool enteredUser = false;
+         bool enteredGlobal = false;
 
          try
          {
+            if (gate is not null)
+            {
+               gate.Wait(cancellationToken);
+
+               enteredUser = true;
+            }
+
+            SegmentSlots.Wait(cancellationToken);
+
+            enteredGlobal = true;
+
             byte[]? output = FFmpeg(Executable, arguments, timeout, true, Logger, cancellationToken);
 
             if (cancellationToken.IsCancellationRequested)
@@ -2569,6 +2624,11 @@ namespace Arcadeia
 
             return output;
          }
+         catch (OperationCanceledException)
+         {
+            Logger.LogDebug("Segment {} Of {} Not Generated, Because: The Request Was Cancelled", sequence, FullPath);
+            return null;
+         }
          catch (Exception e)
          {
             Logger.LogWarning("Segment {} Of {} Could Not Be Generated, Because: {}", sequence, FullPath, e.Message);
@@ -2576,7 +2636,21 @@ namespace Arcadeia
          }
          finally
          {
-            SegmentSlots.Release();
+            if (enteredGlobal) SegmentSlots.Release();
+
+            if (enteredUser) gate!.Release();
+
+            if (gate is not null)
+            {
+               lock (SegmentGates)
+               {
+                  if (SegmentGates.TryGetValue(core, out var entry))
+                  {
+                     if (entry.Waiting <= 1) SegmentGates.Remove(core);
+                     else SegmentGates[core] = (entry.Gate, entry.Waiting - 1);
+                  }
+               }
+            }
          }
       }
 

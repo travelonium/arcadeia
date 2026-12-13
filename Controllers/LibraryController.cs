@@ -51,6 +51,13 @@ namespace Arcadeia.Controllers
       private readonly NotificationService _notificationService = notificationService;
       private readonly ILogger<MediaContainer> _logger = logger;
 
+      // A URL download runs for its whole duration (it deliberately outlives an abandoned request so a
+      // reloaded page can rejoin it), so these bound how many run at once: a small number across all
+      // users, and fewer per user so one user can't take them all. A full gate refuses rather than
+      // queues. Keyed by library core, which is the user.
+      private static int _downloads;
+      private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> _downloadsPerUser = new();
+
       public record CreateFolderRequest(string? Name);
 
       private static async Task WriteAsync(HttpResponse response, string text)
@@ -171,6 +178,13 @@ namespace Arcadeia.Controllers
       /// <param name="stored">The file or the folder as it's stored.</param>
       public static void KeepStored(Models.MediaContainer modified, Models.MediaContainer stored)
       {
+         // Read from the file itself by the server, never the client's to set: the checksum keys the
+         // shared thumbnails store, and the duration sizes the generated playlist.
+         modified.Size = stored.Size;
+         modified.Checksum = stored.Checksum;
+         modified.Duration = stored.Duration;
+         modified.Width = stored.Width;
+         modified.Height = stored.Height;
          modified.Views = stored.Views;
          modified.Transcript = stored.Transcript;
          modified.TranscriptLanguage = stored.TranscriptLanguage;
@@ -216,21 +230,33 @@ namespace Arcadeia.Controllers
                });
             }
 
-            var type = modified.Type.ToEnum<MediaContainerType>().ToType();
-
-            if (type == null) return StatusCode((int)HttpStatusCode.InternalServerError, new
-            {
-               message = "Failed to instantiate the MediaContainer instance."
-            });
-
             // It's of the library of whoever asks, and not hidden from them, whatever the path says
-            if (_mediaLibrary.Find(modified.Id) is null)
+            var stored = _mediaLibrary.Find(modified.Id);
+
+            if (stored is null)
             {
                return NotFound(new
                {
                   message = "File or folder not found."
                });
             }
+
+            // It is what it's stored as, which no request changes: a folder told to be a file, or
+            // spelled in a way of its own, would have been taken to be somewhere else than it is.
+            if (!Enum.TryParse<MediaContainerType>(modified.Type, true, out var kind) || !Enum.IsDefined(kind) ||
+                !Enum.TryParse<MediaContainerType>(stored.Type, true, out var storedKind) || kind != storedKind)
+            {
+               return Problem(title: "Bad Request", detail: "The type can't be changed.", statusCode: 400);
+            }
+
+            modified.Type = kind.ToString();
+
+            var type = kind.ToType();
+
+            if (type == null) return StatusCode((int)HttpStatusCode.InternalServerError, new
+            {
+               message = "Failed to instantiate the MediaContainer instance."
+            });
 
             // Create the parent container of the right type.
             using IMediaContainer? mediaContainer = Activator.CreateInstance(type, _logger, _services, _settings, _thumbnailsDatabase, _mediaLibrary, modified.Id, null, null) as IMediaContainer;
@@ -241,7 +267,9 @@ namespace Arcadeia.Controllers
             });
 
             // Validate the destination of a possible rename before the container acts upon it.
-            if (modified.Name != mediaContainer.Name || modified.Path != mediaContainer.Path)
+            var moved = modified.Name != mediaContainer.Name || modified.Path != mediaContainer.Path;
+
+            if (moved)
             {
                // It's the file or the folder itself that's renamed or moved, wherever the request says it is
                if (string.IsNullOrEmpty(mediaContainer.FullPath) || !IsPathAllowed(mediaContainer.FullPath))
@@ -271,8 +299,9 @@ namespace Arcadeia.Controllers
             // Update the container with the modified version.
             mediaContainer.Model = modified;
 
-            // What's hidden of it from the users stays hidden where it has gone
-            if (!string.IsNullOrEmpty(before) && !string.IsNullOrEmpty(mediaContainer.FullPath) &&
+            // What's hidden of it from the users stays hidden where it has gone, which is somewhere
+            // else only when it was renamed or moved, and that was checked above
+            if (moved && !string.IsNullOrEmpty(before) && !string.IsNullOrEmpty(mediaContainer.FullPath) &&
                 LibraryPaths.Normalize(before) != LibraryPaths.Normalize(mediaContainer.FullPath))
             {
                _services.GetService<Services.RestrictionService>()?.MoveAsync(before, mediaContainer.FullPath).GetAwaiter().GetResult();
@@ -400,8 +429,32 @@ namespace Arcadeia.Controllers
 
          foreach (var file in files)
          {
-            var name = Path.GetFileName(file.FileName);
-            var fullPath = Path.Combine(path, file.FileName);
+            // The name is what the client says it is, so only the last part of it is taken, and
+            // what's written is to be in the folder that's been checked and nowhere else. A backslash
+            // is a name character where it isn't a separator, so a name with one is refused below
+            // rather than cut down to a different name that could replace an unrelated file.
+            var name = Path.GetFileName(file.FileName ?? string.Empty);
+
+            if (!IsNameValid(name))
+            {
+               if (files.Count == 1)
+               {
+                  return Problem(title: "Bad Request", detail: "The file name is invalid.", statusCode: 400);
+               }
+               else continue;
+            }
+
+            var fullPath = Path.Combine(path, name);
+
+            if (!IsPathAllowed(fullPath))
+            {
+               if (files.Count == 1)
+               {
+                  return Problem(title: "Bad Request", detail: "The path is invalid or inaccessible.", statusCode: 400);
+               }
+               else continue;
+            }
+
             var patterns = _settings.CurrentValue.Scanner.IgnoredPatterns.Select(pattern => new Regex(pattern, RegexOptions.IgnoreCase)).ToList<Regex>();
 
             if (System.IO.File.Exists(fullPath))
@@ -412,7 +465,7 @@ namespace Arcadeia.Controllers
                }
                else if (conflict == UploadConflict.Rename)
                {
-                  fullPath = GetUniqueFileName(path, file.FileName);
+                  fullPath = GetUniqueFileName(path, name);
                }
                else
                {
@@ -448,15 +501,35 @@ namespace Arcadeia.Controllers
                else continue;
             }
 
+            // Write to a temporary file in the destination folder and move it over the target once
+            // it is complete, so an existing file is replaced atomically rather than truncated in
+            // place. Truncating a file while a native reader has it memory-mapped (image decoding,
+            // the scanner, a thumbnail read) faults the whole process with SIGBUS, which managed
+            // code can't catch. The name starts with a dot so the scanner and the watcher ignore it.
+            var temporary = Path.Combine(path, "." + Guid.NewGuid().ToString("N") + ".upload");
+
             try
             {
-               using var stream = System.IO.File.Create(fullPath);
-               await file.CopyToAsync(stream);
+               using (var stream = System.IO.File.Create(temporary))
+               {
+                  await file.CopyToAsync(stream);
+               }
+
+               System.IO.File.Move(temporary, fullPath, overwrite: true);
 
                _logger.LogInformation("File Uploaded: {}", fullPath);
             }
             catch (Exception ex)
             {
+               try
+               {
+                  if (System.IO.File.Exists(temporary)) System.IO.File.Delete(temporary);
+               }
+               catch (Exception cleanup)
+               {
+                  _logger.LogDebug("Failed To Remove A Temporary Upload: {}, Because: {}", temporary, cleanup.Message);
+               }
+
                _logger.LogWarning("Failed To Copy: {}, Because: {}", file, ex.Message);
                _logger.LogDebug("{}", ex.ToString());
 
@@ -468,9 +541,17 @@ namespace Arcadeia.Controllers
             }
 
             // Process uploaded file...
-            // FIXME: Don't rely on or trust the FileName property without validation.
 
-            Progress<float> processingProgress = new(async value => await _notificationService.ShowUploadProgressAsync(Caller, Path.Combine(path, file.FileName), fullPath, value));
+            // Serialise the notifications and swallow a failed send: the callbacks run outside the
+            // request's flow, so an async void (as Progress<float> posts) throwing on the thread pool
+            // would end the process. A captured copy of the paths keeps late callbacks correct.
+            var reportedPath = Path.Combine(path, name);
+            var reportedFullPath = fullPath;
+            OrderedAsyncProgress<float> processingProgress = new(async value =>
+            {
+               try { await _notificationService.ShowUploadProgressAsync(Caller, reportedPath, reportedFullPath, value); }
+               catch (Exception ex) { _logger.LogDebug("Dropped An Upload Progress Notification: {}", ex.Message); }
+            });
 
             try
             {
@@ -699,6 +780,17 @@ namespace Arcadeia.Controllers
             return;
          }
 
+         // The URL is handed to yt-dlp, which would fetch whatever it names, the server's own
+         // network included. Only http and https to a global address are allowed, so a signed-in
+         // user can't turn the download into a request to an internal service.
+         var (urlAllowed, urlReason) = await Security.UrlGuard.CheckAsync(url, _settings.CurrentValue.YtDlp.AllowPrivateNetworkTargets, HttpContext.RequestAborted);
+
+         if (!urlAllowed)
+         {
+            await WriteAsync(Response, $"Failed: {urlReason}\n");
+            return;
+         }
+
          if (!IsPathAllowed(path)) {
             await WriteAsync(Response, "Failed: The destination path is inaccessible.\n");
             return;
@@ -712,14 +804,49 @@ namespace Arcadeia.Controllers
             return;
          }
 
-         Response.ContentType = "text/event-stream";
+         // Take a download slot before anything is written, so a full gate can still answer 429. The
+         // slot is held for the whole action -- look-up and download -- and released in the finally.
+         var ytDlp = _settings.CurrentValue.YtDlp;
+         string downloadCore = _mediaLibrary.Core;
 
-         OrderedAsyncProgress<string> downloadingProgress = new(async value => await WriteAsync(Response, value));
+         if (System.Threading.Interlocked.Increment(ref _downloads) > Math.Max(1, ytDlp.MaxConcurrentDownloads))
+         {
+            System.Threading.Interlocked.Decrement(ref _downloads);
+            Response.StatusCode = 429;
+            await WriteAsync(Response, "Failed: Too many downloads are in progress. Try again shortly.\n");
+            return;
+         }
 
-         Progress<float> processingProgress = new(async value => await WriteAsync(Response, $"Processing: {value:0.000}\n"));
+         if (_downloadsPerUser.AddOrUpdate(downloadCore, 1, (_, count) => count + 1) > Math.Max(1, ytDlp.MaxConcurrentDownloadsPerUser))
+         {
+            _downloadsPerUser.AddOrUpdate(downloadCore, 0, (_, count) => count - 1);
+            System.Threading.Interlocked.Decrement(ref _downloads);
+            Response.StatusCode = 429;
+            await WriteAsync(Response, "Failed: Too many of your downloads are in progress. Try again shortly.\n");
+            return;
+         }
 
          try
          {
+            Response.ContentType = "text/event-stream";
+
+            // Both reporters serialise their writes and swallow a write that loses the response: the
+            // callbacks run outside the request's own flow (OrderedAsyncProgress queues them, and a
+            // report can arrive after the request has ended), so an unguarded write to a disposed
+            // response would throw with nothing to catch it and end the process. Progress<float>, used
+            // here before, was worse still: it posts each callback to the thread pool as an async void.
+            OrderedAsyncProgress<string> downloadingProgress = new(async value =>
+            {
+               try { await WriteAsync(Response, value); }
+               catch (Exception ex) { _logger.LogDebug("Dropped A Download Progress Write: {}", ex.Message); }
+            });
+
+            OrderedAsyncProgress<float> processingProgress = new(async value =>
+            {
+               try { await WriteAsync(Response, $"Processing: {value:0.000}\n"); }
+               catch (Exception ex) { _logger.LogDebug("Dropped A Processing Progress Write: {}", ex.Message); }
+            });
+
             // A URL a file of the library was downloaded from isn't downloaded again only to be found so.
             Models.MediaContainer? downloaded = reupload ? null : FindExistingUrl(url);
 
@@ -824,6 +951,11 @@ namespace Arcadeia.Controllers
             _logger.LogError("Failed To Download URL: {}, Because: {}", url, ex.Message);
             _logger.LogDebug("{Exception}", ex.ToString());
             throw;
+         }
+         finally
+         {
+            _downloadsPerUser.AddOrUpdate(downloadCore, 0, (_, count) => count - 1);
+            System.Threading.Interlocked.Decrement(ref _downloads);
          }
       }
 

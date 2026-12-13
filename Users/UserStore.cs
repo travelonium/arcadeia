@@ -350,5 +350,39 @@ namespace Arcadeia.Users
             return Update(user) ? _users[id].Clone() : null;
          }
       }
+
+      public User? SetNickname(string id, string? nickname)
+      {
+         nickname = Nicknames.Normalize(nickname);
+
+         if (!Nicknames.IsValid(nickname)) throw new ArgumentException(Nicknames.Rule);
+
+         lock (_lock)
+         {
+            // Re-read the stored record under the lock and change only the nickname, so whatever an
+            // admin changed on this account since the caller read their copy (role, disabled, folders,
+            // password) is carried forward rather than reverted by a whole-record write.
+            if (!_users.TryGetValue(id, out var existing)) return null;
+
+            var user = existing.Clone();
+            user.Nickname = nickname;
+
+            return Update(user) ? _users[id].Clone() : null;
+         }
+      }
+
+      public User? AddFolders(string id, IEnumerable<string> folders)
+      {
+         lock (_lock)
+         {
+            // Re-read under the lock, like SetNickname, so only the folders change
+            if (!_users.TryGetValue(id, out var existing)) return null;
+
+            var user = existing.Clone();
+            user.Folders = user.Folders.Concat(folders).Distinct().ToList();
+
+            return Update(user) ? _users[id].Clone() : null;
+         }
+      }
    }
 }

@@ -188,7 +188,7 @@ namespace Arcadeia
             "-show_format",
             "-show_streams",
             "-show_chapters",
-            $"\"{path}\"",
+            $"{Tools.Quote(path)}",
          ];
 
          byte[]? output;
@@ -228,7 +228,7 @@ namespace Arcadeia
          string[] arguments =
          [
             "-v error",
-            $"-i \"{path}\"",
+            $"-i {Tools.Quote(path)}",
             // The first frame of the video, as it is
             "-map 0:v:0",
             "-c copy",
@@ -492,6 +492,14 @@ namespace Arcadeia
          if ((subtitle == null) || (folder == null)) return null;
 
          string full = Path.Combine(folder, file);
+
+         // A subtitle is a real file beside its video, never a link or a name that reaches out of the
+         // video's own folder. Follow the links on both and keep only what stays inside it.
+         var resolved = LibraryPaths.ResolveLinks(full);
+         var within = LibraryPaths.ResolveLinks(folder);
+
+         if (resolved is null || within is null || !LibraryPaths.IsWithin(resolved, within)) return null;
+
          byte[] bytes;
 
          try
@@ -520,7 +528,7 @@ namespace Arcadeia
          string[] arguments =
          [
             unicode ? "" : "-sub_charenc CP1252",
-            $"-i \"{full}\"",
+            $"-i {Tools.Quote(full)}",
             "-map 0:s:0",
             "-c:s webvtt",
             "-f webvtt",

@@ -74,6 +74,85 @@ namespace Arcadeia
 
          return folders.Any(folder => IsWithin(fullPath, folder)) ? fullPath : null;
       }
+
+      /// <summary>The most links one path is followed through before it's taken for a loop.</summary>
+      private const int MaxLinkHops = 40;
+
+      /// <summary>
+      /// Where a path leads once every symbolic link along it, at any level, is followed to its
+      /// target: the real file or folder the system would open. A link lets its target stand in a
+      /// folder it isn't really in, so the lexical full path isn't enough to tell what a path
+      /// belongs to; this is tested as well. A component that isn't there yet (an upload or a new
+      /// folder) is kept as it's written, since it can hold no link. It returns null, so the caller
+      /// fails closed, when a link can't be read or the path turns back on itself.
+      /// </summary>
+      public static string? ResolveLinks(string? path)
+      {
+         var current = Normalize(path);
+
+         if (current is null) return null;
+
+         for (var hops = 0; hops <= MaxLinkHops; )
+         {
+            var root = Path.GetPathRoot(current) ?? "";
+            var segments = current[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
+            var built = root;
+            var followed = false;
+
+            for (var index = 0; index < segments.Length; index++)
+            {
+               built = Path.Combine(built, segments[index]);
+
+               string? linkTarget;
+
+               try
+               {
+                  // LinkTarget reads the link itself, not where it points, so a link is seen even
+                  // when its target is missing; a real file or folder gives null here.
+                  linkTarget = new DirectoryInfo(built).LinkTarget ?? new FileInfo(built).LinkTarget;
+               }
+               catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+               {
+                  return null;
+               }
+
+               if (linkTarget is null)
+               {
+                  // Not a link. If it isn't there at all, nothing below it can be a link either, so
+                  // this component and the rest are kept as written; otherwise it's a real folder
+                  // and we go deeper.
+                  if (!File.Exists(built) && !Directory.Exists(built))
+                  {
+                     var rest = segments[(index + 1)..];
+
+                     return Normalize(rest.Length == 0 ? built : Path.Combine([built, .. rest]));
+                  }
+
+                  continue;
+               }
+
+               // A link: put its target (resolved against the link's own folder when it's relative)
+               // in its place, keep what came after it, and start again so a target that is itself
+               // reached through a link is followed too.
+               var parent = Path.GetDirectoryName(built) ?? root;
+               var absolute = Path.IsPathRooted(linkTarget) ? linkTarget : Path.Combine(parent, linkTarget);
+               var remainder = segments[(index + 1)..];
+               var next = Normalize(remainder.Length == 0 ? absolute : Path.Combine([absolute, .. remainder]));
+
+               if (next is null) return null;
+
+               current = next;
+               followed = true;
+               hops++;
+               break;
+            }
+
+            if (!followed) return current;
+         }
+
+         // More hops than allowed: the links lead in a circle (or close enough), so fail closed.
+         return null;
+      }
    }
 
    /// <summary>
@@ -105,14 +184,44 @@ namespace Arcadeia
 
          if (fullPath is null) return false;
 
+         if (!Within(fullPath)) return false;
+
+         // A symbolic link along the path can make its target stand in a folder it isn't really in,
+         // so the lexical test above isn't enough. When the path leads somewhere else through a
+         // link, test where it really leads too, against the folders resolved the same way (a
+         // library folder may itself be reached through a link). A link that stays inside the
+         // library still passes; one that reaches out, into a hidden path or another home, doesn't.
+         var resolved = LibraryPaths.ResolveLinks(path);
+
+         if (resolved is null) return false;
+
+         return resolved == fullPath || Within(resolved, resolve: true);
+      }
+
+      /// <summary>
+      /// Whether a full path is in a library folder, past every hidden path, and not in another
+      /// user's home. With <paramref name="resolve"/> the folders, hidden paths and homes are
+      /// followed through their own links first, so both sides are compared the same way.
+      /// </summary>
+      private bool Within(string fullPath, bool resolve = false)
+      {
+         string? Through(string? folder) => resolve ? LibraryPaths.ResolveLinks(folder) : folder;
+
+         if (!All.Any(folder => LibraryPaths.IsWithin(fullPath, Through(folder)))) return false;
+
          foreach (var hidden in Hidden)
          {
-            if (LibraryPaths.IsWithinWhateverTheCase(fullPath, hidden)) return false;
+            if (LibraryPaths.IsWithinWhateverTheCase(fullPath, Through(hidden))) return false;
          }
 
-         if (HomeRoot is not null && LibraryPaths.IsWithin(fullPath, HomeRoot) && LibraryPaths.Normalize(HomeRoot) != fullPath)
+         // Normalized either way, so a root set with a trailing separator or relatively still equals the full path
+         var homeRoot = LibraryPaths.Normalize(Through(HomeRoot));
+
+         if (homeRoot is not null && LibraryPaths.IsWithin(fullPath, homeRoot) && homeRoot != fullPath)
          {
-            return Home is not null && LibraryPaths.IsWithin(fullPath, Home);
+            var home = Through(Home);
+
+            return home is not null && LibraryPaths.IsWithin(fullPath, home);
          }
 
          return true;
@@ -123,7 +232,19 @@ namespace Arcadeia
       {
          var fullPath = LibraryPaths.Normalize(path);
 
-         return fullPath is not null && Home is not null && LibraryPaths.IsWithin(fullPath, Home);
+         if (!(fullPath is not null && Home is not null && LibraryPaths.IsWithin(fullPath, Home))) return false;
+
+         // A link in the home that points at an assigned folder outside it would pass the test
+         // above, so follow it and keep only what really stays in the home.
+         var resolved = LibraryPaths.ResolveLinks(path);
+
+         if (resolved is null) return false;
+
+         if (resolved == fullPath) return true;
+
+         var home = LibraryPaths.ResolveLinks(Home);
+
+         return home is not null && LibraryPaths.IsWithin(resolved, home);
       }
    }
 }

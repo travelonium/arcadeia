@@ -261,6 +261,13 @@ namespace Arcadeia.Tests
         }
 
         [Fact]
+        public void APicture_IsNotMade_OfAnImageWiderThanTheLimit()
+        {
+            // A small file can carry a large canvas; one past the dimension limit is refused before it's decoded.
+            Assert.Null(ProfilePicture.Make(Image(ImageMagick.MagickFormat.Png, ProfilePicture.MaximumDimension + 1, 8)));
+        }
+
+        [Fact]
         public void APicture_IsNotMade_OfWhatIsNotOneOfTheImagesTaken()
         {
             Assert.Null(ProfilePicture.Make([]));

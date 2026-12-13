@@ -129,6 +129,7 @@ docker compose -f docker-compose.yml -f docker-compose-production.yml logs --tai
 | Compose rejects `!override` | Upgrade to Compose 2.24.4 or later and use `docker compose`, with a space. |
 | Cannot connect to Docker | Start Docker Desktop or the Docker daemon; check your user's Docker permissions. |
 | A port is already allocated | Check whether another service is using port 80 or 443. |
+| `Pool overlaps with other one on this address space` | The internal network uses `172.29.0.0/16`, and something on the host already does. Set `ARCADEIA_INTERNAL_SUBNET` to a free range in `.env`, for example `ARCADEIA_INTERNAL_SUBNET=10.213.0.0/16`, then run `docker compose down` and start again. |
 | The page is not ready | Check whether `app`, `solr` and `apache` are running and inspect their logs. |
 | Thumbnails are missing | Allow processing to finish; check application logs for FFmpeg errors. |
 | Deleted files are still listed | Scan the folder with **Scan This Folder**, or run **Start Now** under **Settings**, **Media Scanner**. An automatic scan may have [held the removal back](/docs/settings.html#what-a-scan-removes). |

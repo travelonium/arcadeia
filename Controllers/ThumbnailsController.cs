@@ -59,16 +59,28 @@ namespace Arcadeia.Controllers
       {
          var cache = _services.GetService<IMemoryCache>();
          var version = _services.GetService<Users.IRestrictionStore>()?.Version ?? 0;
-         // What's hidden follows the role of the user as well, which doesn't change the version
-         var entry = (typeof(ThumbnailsController), _mediaLibrary.Core, version, string.Join('\n', _mediaLibrary.Folders.Hidden), key);
+         var folders = _mediaLibrary.Folders;
+         // What's remembered is of the assigned folders and of what's hidden as they were when it was
+         // looked up, so a positive answer can't outlive a change to either.
+         var entry = (typeof(ThumbnailsController), _mediaLibrary.Core, version,
+                      string.Join('\n', folders.All), string.Join('\n', folders.Hidden), key);
 
          if (cache is not null && cache.TryGetValue(entry, out _)) return true;
 
          try
          {
-            var index = _mediaLibrary.Index;
+            // The same decision Find makes: a document of this id that the library still contains, or,
+            // for a content-derived key, any document whose thumbnailsId is this key and that it
+            // contains. The default library holds everything, so it skips the containment test.
+            bool isDefault = _services.GetService<IMediaLibraryProvider>() is IMediaLibraryProvider libraries &&
+                             ReferenceEquals(libraries.Default, _mediaLibrary);
 
-            if (index.Count("thumbnailsId", key) <= 0 && index.Count("id", key) <= 0) return false;
+            if (_mediaLibrary.Find(key) is null)
+            {
+               var owners = _mediaLibrary.Index.Get("thumbnailsId", key);
+
+               if (!owners.Any(owner => isDefault || _mediaLibrary.Contains(owner.FullPath))) return false;
+            }
          }
          catch (Exception e)
          {

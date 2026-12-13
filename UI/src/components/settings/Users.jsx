@@ -38,7 +38,10 @@ async function request(url, method = "GET", body = undefined) {
     if (!response.ok) {
         let error = null;
         try { error = await response.json(); } catch { /* an answer with nothing in it */ }
-        throw new Error(error?.message ?? error?.detail ?? error?.title ?? response.statusText ?? "The request failed.");
+        const failure = new Error(error?.message ?? error?.detail ?? error?.title ?? response.statusText ?? "The request failed.");
+        failure.code = error?.code;
+        failure.status = response.status;
+        throw failure;
     }
     const text = await response.text();
     return text ? JSON.parse(text) : null;
@@ -71,6 +74,8 @@ function UserDialog({ user, show, onHide, onSaved }) {
     const [disabled, setDisabled] = useState(user?.disabled ?? false);
     const [error, setError] = useState(null);
     const [busy, setBusy] = useState(false);
+    // a home folder of that name already holds files; the admin confirms reusing it before it's handed over
+    const [confirmReuseHome, setConfirmReuseHome] = useState(false);
 
     const incomplete = creating && (!username.trim() || password.length < 8);
 
@@ -88,18 +93,21 @@ function UserDialog({ user, show, onHide, onSaved }) {
         }
     };
 
-    const onSubmit = async (event) => {
-        event.preventDefault();
+    const onSubmit = async (event, reuseExistingHome = false) => {
+        event?.preventDefault();
         if (incomplete || busy) return;
         setBusy(true);
         setError(null);
+        setConfirmReuseHome(false);
         try {
             const saved = creating
-                ? await request("/api/users", "POST", { username: username.trim(), password, role, nickname: nickname.trim() })
+                ? await request("/api/users", "POST", { username: username.trim(), password, role, nickname: nickname.trim(), reuseExistingHome })
                 : await request(`/api/users/${user.id}`, "PATCH", { role, disabled, folders: [...mounted.filter((folder) => ticked.includes(folder)), ...lines(folders)], nickname: nickname.trim() });
             onSaved?.(saved, creating);
             onHide?.();
         } catch (error) {
+            // A home folder of that name already has files in it; let the admin confirm reusing it.
+            if (creating && error.code === "home-folder-exists") setConfirmReuseHome(true);
             setError(error.message);
             setBusy(false);
         }
@@ -115,7 +123,7 @@ function UserDialog({ user, show, onHide, onSaved }) {
                     {creating ? <>
                         <Form.Group className="mb-3" controlId="user-username">
                             <Form.Label>Username</Form.Label>
-                            <Form.Control autoComplete="off" autoFocus value={username} onChange={(event) => setUsername(event.target.value)} disabled={busy} />
+                            <Form.Control autoComplete="off" autoFocus value={username} onChange={(event) => { setUsername(event.target.value); setConfirmReuseHome(false); }} disabled={busy} />
                             <Form.Text>Lowercase letters, digits, dots, dashes and underscores. It names the home folder of the user.</Form.Text>
                         </Form.Group>
                         <Form.Group className="mb-3" controlId="user-password">
@@ -169,7 +177,9 @@ function UserDialog({ user, show, onHide, onSaved }) {
                 </Modal.Body>
                 <Modal.Footer>
                     <Button variant="outline-secondary" onClick={onHide} disabled={busy}>Cancel</Button>
-                    <Button variant="primary" type="submit" disabled={incomplete || busy}>{creating ? "Add User" : "Save"}</Button>
+                    {confirmReuseHome
+                        ? <Button variant="warning" disabled={busy} onClick={() => onSubmit(null, true)}>Reuse Existing Folder</Button>
+                        : <Button variant="primary" type="submit" disabled={incomplete || busy}>{creating ? "Add User" : "Save"}</Button>}
                 </Modal.Footer>
             </Form>
         </Modal>

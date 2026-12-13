@@ -33,19 +33,22 @@ export default function SignIn({ setup = false }) {
     const [username, setUsername] = useState("");
     const [password, setPassword] = useState("");
     const [confirmation, setConfirmation] = useState("");
+    const [token, setToken] = useState("");
     const [remember, setRemember] = useState(true);
     const [error, setError] = useState(null);
     const [busy, setBusy] = useState(false);
 
     const mismatch = setup && confirmation.length > 0 && confirmation !== password;
-    const incomplete = !username.trim() || !password || (setup && (password.length < 8 || confirmation !== password));
+    const incomplete = !username.trim() || !password || (setup && (password.length < 8 || confirmation !== password || !token.trim()));
 
     const onSubmit = async (event) => {
         event.preventDefault();
         if (incomplete || busy) return;
         setBusy(true);
         setError(null);
-        const credentials = { username: username.trim(), password, remember };
+        const credentials = setup
+            ? { username: username.trim(), password, remember, token: token.trim() }
+            : { username: username.trim(), password, remember };
         const result = await dispatch(setup ? setUp(credentials) : signIn(credentials));
         if (result.error) {
             setError(result.payload ?? "The request failed.");
@@ -80,6 +83,15 @@ export default function SignIn({ setup = false }) {
                         <Form.Label>Confirm password</Form.Label>
                         <Form.Control type="password" name="confirmation" autoComplete="new-password" value={confirmation} isInvalid={mismatch} onChange={(event) => setConfirmation(event.target.value)} disabled={busy} />
                         <Form.Control.Feedback type="invalid">The passwords don&apos;t match.</Form.Control.Feedback>
+                    </Form.Group>
+                    : <></>
+                }
+                {
+                    setup ?
+                    <Form.Group className="mb-3" controlId="sign-in-token">
+                        <Form.Label>Setup token</Form.Label>
+                        <Form.Control type="text" name="token" autoComplete="off" autoCapitalize="none" spellCheck={false} value={token} onChange={(event) => setToken(event.target.value)} disabled={busy} />
+                        <Form.Text>Printed in the application log at startup (docker compose logs app) and saved to the setup.token file in the data directory.</Form.Text>
                     </Form.Group>
                     : <></>
                 }

@@ -48,7 +48,7 @@ namespace Arcadeia.Controllers
    {
       private bool Enabled => settings.CurrentValue.Security.Authentication.Enabled;
 
-      public record NewUser(string? Username, string? Password, string? Role, string? Nickname = null);
+      public record NewUser(string? Username, string? Password, string? Role, string? Nickname = null, bool ReuseExistingHome = false);
 
       public record UserChanges(string? Role, bool? Disabled, List<string>? Folders, string? Nickname = null);
 
@@ -149,6 +149,25 @@ namespace Arcadeia.Controllers
 
          if (!Nicknames.IsValid(nickname)) return BadRequest(new { message = Nicknames.Rule });
 
+         // A home folder is named after the username, which becomes free again once a user is deleted
+         // while their home is left on the disk. Creating a user of that name would silently hand the
+         // old home and everything in it to the new account. A deliberate reuse (for example recovering
+         // after the user store was lost while the data remains) is allowed once it is acknowledged.
+         var home = Path.Combine(settings.CurrentValue.Users.HomeRoot, username);
+
+         // A taken name is said as such first, so the home of a live user is never offered for reuse
+         // (Create still checks it, atomically, in case one is created in between).
+         if (users.Find(username) is not null) return Conflict(new { message = "The username is taken." });
+
+         if (!request.ReuseExistingHome && Directory.Exists(home) && Directory.EnumerateFileSystemEntries(home).Any())
+         {
+            return Conflict(new
+            {
+               code = "home-folder-exists",
+               message = $"A home folder named \"{username}\" already exists and is not empty. Creating the user will give them that folder and everything in it. Confirm to reuse it."
+            });
+         }
+
          var user = users.Create(username, request.Password!, role, core: SolrCores.NewName());
 
          if (user is null) return Conflict(new { message = "The username is taken." });
@@ -244,14 +263,25 @@ namespace Arcadeia.Controllers
          // What was granted on what they were no longer holds
          if (updated.Stamp != user.Stamp) connections.Drop(id);
 
+         var failed = new List<string>();
+
          if (changes.Folders is not null && libraries.For(updated.Core) is IMediaLibrary library)
          {
-            // A folder that's no longer of the library is taken out of its index, and left on the disk
+            // A folder that's no longer of the library is taken out of its index, and left on the disk.
+            // The index delete can fail (a Solr error), and nothing sweeps a folder that's no longer
+            // among the library's roots, so the caller is told when it didn't fully take, to retry.
             foreach (var folder in before.Except(updated.Folders).Where(folder => !library.Contains(folder)))
             {
-               library.Index.DeleteUnder(folder);
+               if (library.Index.DeleteUnder(folder))
+               {
+                  logger.LogInformation("Folder Taken Out Of The Library Of {}: {}", updated.Username, folder);
+               }
+               else
+               {
+                  failed.Add(folder);
 
-               logger.LogInformation("Folder Taken Out Of The Library Of {}: {}", updated.Username, folder);
+                  logger.LogError("Failed To Take The Folder Out Of The Library Of {}: {}", updated.Username, folder);
+               }
             }
 
             scanner.Refresh();
@@ -260,6 +290,19 @@ namespace Arcadeia.Controllers
             {
                scanner.QueueScan(library, folder);
             }
+         }
+
+         if (failed.Count > 0)
+         {
+            // Keep the folders whose entries couldn't be taken out assigned to the user, so the index
+            // still matches the assignment and a retry of this request actually re-attempts the delete
+            // (otherwise the folder is already gone from the record and nothing would retry it).
+            // Only the folders are written, so a change made to the account meanwhile isn't reverted.
+            users.AddFolders(id, failed);
+
+            return Problem(title: "Not Fully Taken Out",
+                           detail: "The folder's entries couldn't all be taken out of the index right now, so it's kept assigned. Try again.",
+                           statusCode: 503);
          }
 
          return Ok(Describe(updated));

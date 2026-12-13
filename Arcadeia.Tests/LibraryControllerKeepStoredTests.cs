@@ -34,6 +34,11 @@ namespace Arcadeia.Tests
             Id = "clip",
             Name = "clip.mp4",
             Description = "Before",
+            Size = 4096,
+            Checksum = "6ff79c5a47e86e6c",
+            Duration = 30.0,
+            Width = 1920,
+            Height = 1080,
             Views = 7,
             Transcript = "Hello there.",
             TranscriptLanguage = "en",
@@ -104,6 +109,30 @@ namespace Arcadeia.Tests
             Assert.Equal("ef7f1f43c1f1f0f0", modified.Fingerprint);
             Assert.Equal(84.25, modified.Sharpness);
             Assert.Equal("https://example.com/clip", modified.Url);
+        }
+
+        [Fact]
+        public void KeepStored_RestoresTheServerOwnedFieldsReadFromTheFile()
+        {
+            // The checksum keys the shared thumbnails store and the duration sizes the playlist, so a
+            // client must not be able to overwrite either (or the size and dimensions) through a PATCH.
+            var modified = new Models.MediaContainer
+            {
+                Id = "clip",
+                Size = 1,
+                Checksum = "442a53423288851d",
+                Duration = 5_000_000.0,
+                Width = 2,
+                Height = 3,
+            };
+
+            LibraryController.KeepStored(modified, Stored());
+
+            Assert.Equal(4096, modified.Size);
+            Assert.Equal("6ff79c5a47e86e6c", modified.Checksum);
+            Assert.Equal(30.0, modified.Duration);
+            Assert.Equal(1920, modified.Width);
+            Assert.Equal(1080, modified.Height);
         }
 
         [Fact]

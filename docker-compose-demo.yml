@@ -1,9 +1,14 @@
 services:
   app:
     environment:
-      # The demo is public: there are no users and nobody signs in. What a visitor may change
-      # is told by Security.Library.ReadOnly and Security.Settings.ReadOnly alone.
+      # The demo is public: there are no users and nobody signs in. With authentication off every
+      # authorization succeeds, so the admin-only routes (settings, cleanup) answer anyone who can
+      # reach the instance. What a visitor may change is then told by the read-only flags alone, so
+      # they are set here rather than left to the mounted settings file: the demo serves to look at,
+      # not to write to or administer. Override them for a deployment that means to allow it.
       - Security__Authentication__Enabled=false
+      - Security__Library__ReadOnly=true
+      - Security__Settings__ReadOnly=true
     volumes: !override
       - data:/var/lib/app/data
       - uploads:/Uploads

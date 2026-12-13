@@ -18,6 +18,7 @@
  *
  */
 
+using System.Text;
 using System.Diagnostics;
 using System.Text.RegularExpressions;
 
@@ -68,6 +69,70 @@ namespace Arcadeia
          }
 
          return file;
+      }
+
+      /// <summary>
+      /// Quotes one command-line argument so it survives <see cref="ProcessStartInfo.Arguments"/> as
+      /// exactly one argument whatever it holds — spaces, double quotes or backslashes — and can't end
+      /// its own quoting to add further arguments. It mirrors the rules .NET uses to build Arguments
+      /// from ArgumentList and to parse it back into argv (the same on Linux as on Windows), and always
+      /// wraps the value in quotes, so an ordinary path with no special character reads exactly as a
+      /// plain "path" did before.
+      /// </summary>
+      public static string Quote(string argument)
+      {
+         var builder = new StringBuilder();
+
+         builder.Append('"');
+
+         int i = 0;
+
+         while (i < argument.Length)
+         {
+            char c = argument[i++];
+
+            if (c == '\\')
+            {
+               int backslashes = 1;
+
+               while (i < argument.Length && argument[i] == '\\')
+               {
+                  i++;
+                  backslashes++;
+               }
+
+               if (i == argument.Length)
+               {
+                  // At the end, double the backslashes so the closing quote stays the delimiter.
+                  builder.Append('\\', backslashes * 2);
+               }
+               else if (argument[i] == '"')
+               {
+                  // Double the backslashes and escape the quote they precede.
+                  builder.Append('\\', backslashes * 2 + 1);
+                  builder.Append('"');
+                  i++;
+               }
+               else
+               {
+                  // Backslashes not before a quote are literal.
+                  builder.Append('\\', backslashes);
+               }
+            }
+            else if (c == '"')
+            {
+               builder.Append('\\');
+               builder.Append('"');
+            }
+            else
+            {
+               builder.Append(c);
+            }
+         }
+
+         builder.Append('"');
+
+         return builder.ToString();
       }
 
       /// <summary>

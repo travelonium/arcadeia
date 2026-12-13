@@ -18,6 +18,7 @@
  *
  */
 
+using System.Threading;
 using ImageMagick;
 
 namespace Arcadeia.Users
@@ -36,7 +37,17 @@ namespace Arcadeia.Users
       public const long MaximumLength = 8 * 1024 * 1024;
 
       /// <summary>How wide or tall an uploaded image may be in pixels, as it's all held in memory.</summary>
-      public const uint MaximumDimension = 12000;
+      public const uint MaximumDimension = 8000;
+
+      /// <summary>How many pixels an uploaded image may hold. A small, highly compressible file can
+      /// decode to an enormous canvas (a 12000×12000 PNG is well under a megabyte but ~0.5 GiB of
+      /// pixels); the count is read from the header before the image is decoded, and admits an
+      /// ordinary phone photo (a 4032×3024 frame is about 12 megapixels) with room to spare.</summary>
+      public const long MaximumPixels = 30_000_000;
+
+      /// <summary>Bounds how many uploads are decoded into memory at once, so a burst of large but
+      /// valid images can't add up to far more memory than one decode. Awaited by the upload action.</summary>
+      public static readonly SemaphoreSlim DecodeGate = new(4, 4);
 
       public const string ContentType = "image/jpeg";
 
@@ -58,6 +69,10 @@ namespace Arcadeia.Users
             if (info.Format is not (MagickFormat.Jpeg or MagickFormat.Jpg or MagickFormat.Png or MagickFormat.WebP or MagickFormat.Gif)) return null;
 
             if (info.Width == 0 || info.Height == 0 || info.Width > MaximumDimension || info.Height > MaximumDimension) return null;
+
+            // The canvas is bounded by its total pixels too, read here from the header, before the
+            // decode below allocates memory in proportion to it.
+            if ((long)info.Width * info.Height > MaximumPixels) return null;
 
             // The first frame alone of one that moves
             using var image = new MagickImage(data, new MagickReadSettings { Format = info.Format, FrameIndex = 0, FrameCount = 1 });

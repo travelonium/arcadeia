@@ -117,10 +117,10 @@ Each category has a severity dropdown. Selecting a level saves immediately. Leve
 
 Shown to admins when authentication is enabled. It lists every account with its role, its home folder and the additional folders assigned to it.
 
-- **Add User** creates an account with a username, a password and a role. The user gets an empty library of their own and a home folder named after them under `Users.HomeRoot`.
+- **Add User** creates an account with a username, a password and a role. The user gets an empty library of their own and a home folder named after them under `Users.HomeRoot`. If a home folder of that name already exists and is not empty (for example a deleted user's, left on disk), creation asks you to confirm before the new account is given that folder and everything in it.
 - **Edit** changes the role, assigns or removes additional folders (a tick box for each network mount, and full paths, one per line, for any other folder) and disables the account. An assigned folder is scanned into that user's library; a removed one is taken out of their library and left on disk. Disabling signs the user out at once and keeps their library.
 - **Reset Password** sets a new password and signs the user out everywhere.
-- **Delete** removes the account and its library (favorites, views, history). The files in the home folder stay on disk. Your own account, the last admin and the account that holds the original library cannot be deleted; the latter can be disabled.
+- **Delete** removes the account and its library (favorites, views, history). The files in the home folder stay on disk; if a later account is created with the same username, **Add User** asks before handing it that folder. Your own account, the last admin and the account that holds the original library cannot be deleted; the latter can be disabled.
 
 See [Users](#users) for how libraries, folders and roles work.
 
@@ -183,7 +183,7 @@ The API permits these top-level sections: `Thumbnails`, `Streaming`, `SupportedE
 | `Transcription.ParallelTasks`, `CatchUpOnStartup` | Used when workers start; disable and re-enable transcription, or restart, to apply changes to an existing worker pool. |
 | Transcription model, language, paths and timeouts; FFmpeg, yt-dlp, extensions and security flags | Read by subsequent operations; an operation already running may retain previous values. |
 | Thumbnail dimensions and fields | Used during subsequent thumbnail generation; existing images are not automatically rebuilt. |
-| Thumbnail database path/name | Database operations read current settings, but changing the location is not a migration. Stop the application and move/back up the database before switching. |
+| Thumbnail database path/name | Changing the location through the settings API is refused, because it also relocates the user store and would reopen the first-admin setup. It is not a migration: stop the application and move/back up the database (and `Users.sqlite` and `keys/` beside it) before switching. |
 | `Solr.URL`, session timeout and proxy pipeline | Restart the application to reliably update services configured at startup. |
 | Logging | Configuration-driven filters can reload; restart after changing console formatter setup if output does not change. |
 | Streaming segment duration | Used for subsequent streaming work; restart playback after changing it. |
@@ -256,7 +256,7 @@ For example, this override connects an NFS share:
 }
 ```
 
-Mounting requires suitable container privileges, filesystem tools and network access. Mount errors and availability are reported in the settings screen. Mount options are returned by the settings API without password masking: do not expose this endpoint or share its output if options contain credentials.
+Mounting requires suitable container privileges, filesystem tools and network access. Mount errors and availability are reported in the settings screen. Passwords in the mount options are masked before the settings API returns them, and a mask sent back in an update stands for the stored password.
 
 Replace the example address and share with your own. `Folder` is the path inside the application container. A folder under `/Network/` is included in the default scanner configuration.
 
@@ -395,7 +395,13 @@ An accepted extension does not guarantee that every codec inside that format wil
 
 Dropping a supported media URL into the upload area uses **yt-dlp** to download and index the video. `YtDlp.Path` defaults to `null` for executable discovery, which finds the one [updated from the About tab](#updating-components) if there is one and otherwise the one on the process search path, and `YtDlp.Options` accepts additional command-line options.
 
-`YtDlp.Path` is the directory containing `yt-dlp`. `Options` defaults to `[]`; entries are joined with spaces into its argument string, so preserve any quoting needed for values containing spaces. Extra options can conflict with the application’s own download arguments.
+`YtDlp.Path` is the directory containing `yt-dlp`. `Options` defaults to `[]`. Each entry is split on whitespace into separate arguments, and a double-quoted span stays one argument, so quote any value that contains spaces. Extra options can conflict with the application’s own download arguments.
+
+yt-dlp runs with `--ignore-config`, so it reads none of its configuration files: not the system `/etc/yt-dlp.conf`, the user `~/.config/yt-dlp/config`, the portable one next to the executable, or one in the folder it downloads to, which users can write to. Put the options you need, such as `--cookies`, in `YtDlp.Options`. To keep using a configuration file that only you control, add `--config-locations /path/to/yt-dlp.conf` there.
+
+A signed-in user can only import from the public internet. `YtDlp.AllowPrivateNetworkTargets` (default `false`) controls this. A URL that names a loopback, private, link-local or other non-public address is refused straight away. yt-dlp, and the ffmpeg it starts, then reach the network only through a proxy that Arcadeia runs on the loopback interface. That proxy checks every connection the same way, including redirects, the media URLs a page points to, and names whose DNS answer changes. This means an import can't reach Solr, other containers on the internal network, or a cloud metadata endpoint. Set `AllowPrivateNetworkTargets` to `true` only if you deliberately import from your own network; that turns off both checks.
+
+A `--proxy` of your own in `YtDlp.Options` replaces Arcadeia's proxy, and a warning is logged. Your proxy is then responsible for blocking internal addresses. Streams over rtmp don't pass through an HTTP proxy. yt-dlp downloads them with `rtmpdump`, which the Docker image doesn't include, so they fail there. If you install `rtmpdump`, or add `--downloader ffmpeg` to `YtDlp.Options`, an rtmp stream can reach an internal address. Current yt-dlp versions have no downloader for rtsp or mms, so those fail. Plain ftp links go through Arcadeia's proxy, which refuses them.
 
 Downloads can fail when a source restricts access or changes its site. Import only media you have permission to download and store.
 
@@ -409,7 +415,9 @@ The browser no longer reaches Solr directly. It searches through `/api/solr/sele
 
 ## Users
 
-Authentication is on by default (`Security.Authentication.Enabled`). The first visit to an instance without accounts shows a one-time screen that creates the first admin. Complete it before exposing the instance: until then anyone who can reach it can create that account. Further accounts are created by admins in the **Users** tab; there is no self-registration.
+Authentication is on by default (`Security.Authentication.Enabled`). The first visit to an instance without accounts shows a one-time screen that creates the first admin. That screen asks for a **setup token**: at any start with no users the application prints one to its log (`docker compose logs app`) and writes it to a `setup.token` file in the `data` directory, readable only by its owner. This proves whoever creates the admin can reach the host, not merely the web port. Further accounts are created by admins in the **Users** tab; there is no self-registration.
+
+An empty user store is not only a fresh install: it also happens if the `data` directory is lost, not persisted, or its path changed without moving `Users.sqlite` (see **Sessions** below). In every such case the setup screen opens again and asks for the token from that start's log or `setup.token` file, so a lost data directory cannot let a passer-by claim the existing library. Moving the database through the settings API is refused for this reason; stop the application and move the directory instead.
 
 On an existing installation the first admin takes over the library as it is, with its favorites, views, transcripts and thumbnails. Nothing is rescanned.
 
@@ -428,7 +436,7 @@ On an existing installation the first admin takes over the library as it is, wit
 
 **Thumbnails.** The thumbnails database is shared. Thumbnails are stored by the content of a file (its checksum and size), so a file that several users have, or that sits in several places, has its thumbnails generated and stored once. Thumbnails created before this are moved to that scheme the next time a scan reaches their file; nothing is regenerated. They are removed only when no library has the file any more.
 
-**Sessions.** Signing in sets an `HttpOnly`, `SameSite=Strict` cookie that lasts `Security.Authentication.ExpirationDays` (default `30`) when **Keep me signed in** is ticked, and the browser session otherwise. Disabling or deleting a user, changing their role or resetting their password ends their sessions immediately. Accounts are kept in `Users.sqlite` and the keys that protect the cookies in `keys/`, both in the application's `data` directory; keep that directory on a volume or users are lost when the container is recreated.
+**Sessions.** Signing in sets an `HttpOnly`, `SameSite=Strict` cookie that lasts `Security.Authentication.ExpirationDays` (default `30`) when **Keep me signed in** is ticked, and the browser session otherwise. Disabling or deleting a user, changing their role or resetting their password ends their sessions immediately. Accounts are kept in `Users.sqlite` and the keys that protect the cookies in `keys/`, both in the application's `data` directory; keep that directory on a volume or users are lost when the container is recreated. If it is lost, the instance starts with no users and reopens the first-admin setup, which then requires the setup token from the new start's log or `setup.token` file, so the library cannot be claimed by whoever reaches it first.
 
 ### Permissions
 

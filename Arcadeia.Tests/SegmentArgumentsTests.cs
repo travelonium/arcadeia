@@ -393,6 +393,14 @@ namespace Arcadeia.Tests
         }
 
         [Fact]
+        public void Durations_OfAnInflatedLength_AreCapped()
+        {
+            // 5,000,000 s over 10 s segments is 500,000 entries; the cap bounds the list and the
+            // playlist string built from it, so a declared or probed duration can't exhaust memory.
+            Assert.Equal(VideoFile.MaximumSegments, VideoFile.SegmentDurations(5_000_000.0, 10).Count);
+        }
+
+        [Fact]
         public void LastSegment_AlsoTranscodesATooShortRest()
         {
             string[] arguments = Build(sequence: 5, duration: 10, count: 1, length: 60.006);

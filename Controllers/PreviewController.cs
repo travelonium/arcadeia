@@ -127,6 +127,11 @@ namespace Arcadeia.Controllers
             _ => "image/jpeg"
          };
 
+         // This is a per-caller response (the id is resolved in the caller's own library), so it must
+         // not be stored by a shared cache or reused for another person on the same browser. Without
+         // this the bundled proxy's by-type expiry would mark it fresh for a year.
+         Response.Headers.CacheControl = "private, no-cache";
+
          return File(fileContents, contentType);
       }
 

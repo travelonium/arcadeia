@@ -33,7 +33,7 @@ namespace Arcadeia.Controllers
 {
    [ApiController]
    [Route("api/[controller]")]
-   public class AuthController(IUserStore users, IOptions<Settings> settings, HubConnections connections, IMediaLibraryProvider libraries, Services.IScannerService scanner, ILogger<AuthController> logger) : Controller
+   public class AuthController(IUserStore users, IOptions<Settings> settings, HubConnections connections, IMediaLibraryProvider libraries, Services.IScannerService scanner, ISetupToken setupToken, ILogger<AuthController> logger) : Controller
    {
       public const string Scheme = CookieAuthenticationDefaults.AuthenticationScheme;
 
@@ -42,7 +42,7 @@ namespace Arcadeia.Controllers
 
       private bool Enabled => settings.Value.Security.Authentication.Enabled;
 
-      public record Credentials(string? Username, string? Password, bool Remember = false);
+      public record Credentials(string? Username, string? Password, bool Remember = false, string? Token = null);
 
       public record PasswordChange(string? Current, string? Password);
 
@@ -103,6 +103,16 @@ namespace Arcadeia.Controllers
 
          if (users.Any) return Conflict(new { message = "The setup has already been completed." });
 
+         // An empty user store also happens when the data directory is lost or moved while a library
+         // and its index remain, so the empty store alone can't be the gate: a token made at start
+         // and readable only by someone with access to the host is asked for as proof of that access.
+         // With no token (none was made, as after the last admin is removed while running) this fails
+         // closed too, since Matches is false.
+         if (!setupToken.Matches(credentials.Token))
+         {
+            return Unauthorized(new { message = "The setup token is missing or wrong. It's in the application log of the first start and in the setup.token file beside the data." });
+         }
+
          if (!Usernames.IsValid(Usernames.Normalize(credentials.Username))) return BadRequest(new { message = Usernames.Rule });
          if (!Passwords.IsValid(credentials.Password)) return BadRequest(new { message = Passwords.Rule });
 
@@ -110,6 +120,9 @@ namespace Arcadeia.Controllers
          var user = users.Create(credentials.Username!, credentials.Password!, UserRoles.Admin, core: null, first: true);
 
          if (user is null) return Conflict(new { message = "The setup has already been completed." });
+
+         // The token has served its purpose; it's forgotten and its file removed so it can't be reused.
+         setupToken.Consume();
 
          logger.LogInformation("Setup Completed By: {}", user.Username);
 
@@ -210,11 +223,14 @@ namespace Arcadeia.Controllers
 
          if (!Nicknames.IsValid(nickname)) return BadRequest(new { message = Nicknames.Rule });
 
-         user.Nickname = nickname;
+         // Change the nickname alone through a narrow store mutation that re-reads under the lock,
+         // so a profile request in flight can't write back a whole stale record and undo an admin's
+         // disable, demotion, password reset or folder change to this account.
+         var updated = users.SetNickname(user.Id, nickname);
 
-         if (!users.Update(user)) return NotFound(new { message = "There's no such user." });
+         if (updated is null) return NotFound(new { message = "There's no such user." });
 
-         return Ok(Describe(users.Get(user.Id)!));
+         return Ok(Describe(updated));
       }
 
       // GET: /api/auth/picture
@@ -245,7 +261,20 @@ namespace Arcadeia.Controllers
 
          await picture.CopyToAsync(stream, cancellationToken);
 
-         var made = ProfilePicture.Make(stream.ToArray());
+         // Decoding the image allocates memory in proportion to its pixels, so only a few run at once.
+         // This is a wait, not a refusal: an ordinary upload is admitted, a burst is merely serialised.
+         byte[]? made;
+
+         await ProfilePicture.DecodeGate.WaitAsync(cancellationToken);
+
+         try
+         {
+            made = ProfilePicture.Make(stream.ToArray());
+         }
+         finally
+         {
+            ProfilePicture.DecodeGate.Release();
+         }
 
          if (made is null) return BadRequest(new { message = ProfilePicture.Rule });
 

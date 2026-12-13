@@ -268,37 +268,30 @@ namespace Arcadeia
 
             do
             {
-               switch (container.Type)
+               // The type is told by what it is and not by how it's spelled, so that one stored as
+               // "folder" is still a folder and takes its place in the path.
+               switch (Enum.TryParse<MediaContainerType>(container.Type, true, out var type) && Enum.IsDefined(type) ? type : (MediaContainerType?)null)
                {
-                  case "Library":
+                  case MediaContainerType.Library:
                      path = Platform.Separator.Root + path;
                      break;
 
-                  case "Drive":
+                  case MediaContainerType.Drive:
                      path = container.Name + ":\\" + path;
                      break;
 
-                  case "Server":
+                  case MediaContainerType.Server:
                      path = "\\\\" + container.Name + "\\" + path;
                      break;
 
-                  case "Folder":
+                  case MediaContainerType.Folder:
                      path = container.Name + Platform.Separator.Path + path;
                      break;
 
-                  case "Audio":
-                     path += container.Name;
-                     break;
-
-                  case "Video":
-                     path += container.Name;
-                     break;
-
-                  case "Photo":
-                     path += container.Name;
-                     break;
-
-                  case "Unknown":
+                  case MediaContainerType.Audio:
+                  case MediaContainerType.Video:
+                  case MediaContainerType.Photo:
+                  case MediaContainerType.Unknown:
                      path += container.Name;
                      break;
                }

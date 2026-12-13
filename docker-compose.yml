@@ -54,6 +54,13 @@ services:
       # destination instead of leaving them idle.
       - net.ipv4.tcp_tw_reuse=1
       - net.ipv4.tcp_fin_timeout=15
+    environment:
+      # Apache reaches the app from the internal network's pinned subnet, so the app trusts the
+      # X-Forwarded-For it sets and rate-limits sign-ins by the real client address rather than
+      # treating every request as coming from the proxy (one shared bucket). The subnet is fixed
+      # below because a container's address is otherwise assigned dynamically. Set
+      # ARCADEIA_INTERNAL_SUBNET (in .env, say) when 172.29.0.0/16 is already in use on the host.
+      - KnownNetworks__0=${ARCADEIA_INTERNAL_SUBNET:-172.29.0.0/16}
     depends_on:
       - solr
     privileged: true
@@ -93,6 +100,10 @@ services:
         read_only: true
 networks:
   internal:
+    ipam:
+      config:
+        # Pinned so the app can trust this subnet for forwarded headers (see KnownNetworks on app).
+        - subnet: ${ARCADEIA_INTERNAL_SUBNET:-172.29.0.0/16}
 volumes:
   uploads:
   homes:
