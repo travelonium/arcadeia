@@ -152,7 +152,7 @@ Opening **About** asks where each tool is published for its latest version, at m
 - **yt-dlp** is updated with its standalone release executable, which includes what it depends on.
 - **whisper.cpp** is compiled as the Docker image is built, so a newer version is only shown; it comes with a newer image.
 
-An update is kept in the `tools` directory beside the thumbnails database (`Thumbnails.Database.Path`), so it survives the container being recreated when that directory is on a volume. The tool the image came with is never overwritten: delete the files of a tool from `tools` to go back to it. At startup, an update that no longer runs, or that is not newer than the tool of the image, is removed, so a newer image takes over by itself.
+An update is kept in the `tools` directory beside the thumbnails database (`Thumbnails.Database.Path`), so it survives the container being recreated when that directory is on a volume. In the Docker setup that is `/var/lib/app/data/tools`, on the `data` volume: redeploying or upgrading the image keeps it, while removing the volume removes it along with the thumbnails and the users. The tool the image came with is never overwritten: delete the files of a tool from `tools` to go back to it. At startup, an update that no longer runs, or that is not newer than the tool of the image, is removed, so a newer image takes over by itself.
 
 A tool with a configured directory (`FFmpeg.Path`, `YtDlp.Path`) is not offered an update, and neither is any while the settings are read-only (`Security.Settings.ReadOnly`).
 
