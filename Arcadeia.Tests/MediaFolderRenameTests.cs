@@ -98,6 +98,8 @@ namespace Arcadeia.Tests
             _mediaLibrary.Setup(m => m.Folders).Returns(folders);
             _mediaLibrary.Setup(m => m.Contains(It.IsAny<string?>())).Returns((string? path) => folders.Contains(path));
             _mediaLibrary.Setup(m => m.IsWritable(It.IsAny<string?>(), It.IsAny<bool>())).Returns((string? path, bool _) => folders.Contains(path));
+            _mediaLibrary.Setup(m => m.Find(It.IsAny<string?>())).Returns((string? id) =>
+                (id is not null && _index.TryGetValue(id, out var doc) && folders.Contains(doc.FullPath)) ? doc : null);
             _mediaLibrary.Setup(m => m.Id).Returns("library");
             _mediaLibrary.Setup(m => m.Type).Returns("Library");
             _mediaLibrary.Setup(m => m.LockPaths(It.IsAny<string[]>())).Returns((string[] paths) => _locks.Lock(paths));

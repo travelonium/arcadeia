@@ -38,6 +38,7 @@ namespace Arcadeia
       private readonly ISolrIndexFactory _indexes;
       private readonly ISolrCores _cores;
       private readonly IUserStore _users;
+      private readonly IRestrictionStore _restrictions;
       private readonly bool _enabled;
 
       private readonly ConcurrentDictionary<string, IMediaLibrary> _libraries = new(StringComparer.Ordinal);
@@ -56,8 +57,10 @@ namespace Arcadeia
                                   IThumbnailsDatabase thumbnailsDatabase,
                                   ISolrIndexFactory indexes,
                                   ISolrCores cores,
-                                  IUserStore users)
+                                  IUserStore users,
+                                  IRestrictionStore restrictions)
       {
+         _restrictions = restrictions;
          _services = services;
          _logger = logger;
          _containerLogger = containerLogger;
@@ -164,7 +167,12 @@ namespace Arcadeia
 
          return new LibraryFolders(owner?.Id, home, settings.Users.HomeRoot,
                                    [.. scanned.Distinct(StringComparer.Ordinal)],
-                                   [.. watched.Distinct(StringComparer.Ordinal)]);
+                                   [.. watched.Distinct(StringComparer.Ordinal)])
+         {
+            // Nothing is hidden from the one who has the library there was before the users, so
+            // that nothing is ever removed from it for that.
+            Hidden = (owner is null || core == _indexes.DefaultCore) ? [] : _restrictions.HiddenFrom(owner)
+         };
       }
 
       public IMediaLibrary? For(ClaimsPrincipal? principal)

@@ -693,6 +693,27 @@ namespace Arcadeia.Solr
          }
       }
 
+      public bool DeleteAt(string path)
+      {
+         try
+         {
+            var file = Path.TrimEndingDirectorySeparator(path);
+            var folder = file + Path.DirectorySeparatorChar;
+
+            // A file is at its very path, and a folder has a separator at the end of its
+            Solr.Delete(new SolrQueryByField("fullPath", file) || new SolrQueryByField("fullPath", folder) || new SolrQuery("{!prefix f=fullPath}" + folder));
+            Solr.Commit();
+
+            return true;
+         }
+         catch (SolrNetException e)
+         {
+            Logger.LogError("Failed To Delete What's At: {}, Because: {}", path, e.Message);
+
+            return false;
+         }
+      }
+
       public bool Clear()
       {
          try

@@ -223,6 +223,15 @@ namespace Arcadeia.Controllers
                message = "Failed to instantiate the MediaContainer instance."
             });
 
+            // It's of the library of whoever asks, and not hidden from them, whatever the path says
+            if (_mediaLibrary.Find(modified.Id) is null)
+            {
+               return NotFound(new
+               {
+                  message = "File or folder not found."
+               });
+            }
+
             // Create the parent container of the right type.
             using IMediaContainer? mediaContainer = Activator.CreateInstance(type, _logger, _services, _settings, _thumbnailsDatabase, _mediaLibrary, modified.Id, null, null) as IMediaContainer;
 
@@ -257,8 +266,17 @@ namespace Arcadeia.Controllers
             // Reset what the UI is not allowed to update to its currently stored value.
             KeepStored(modified, mediaContainer.Model);
 
+            var before = mediaContainer.FullPath;
+
             // Update the container with the modified version.
             mediaContainer.Model = modified;
+
+            // What's hidden of it from the users stays hidden where it has gone
+            if (!string.IsNullOrEmpty(before) && !string.IsNullOrEmpty(mediaContainer.FullPath) &&
+                LibraryPaths.Normalize(before) != LibraryPaths.Normalize(mediaContainer.FullPath))
+            {
+               _services.GetService<Services.RestrictionService>()?.MoveAsync(before, mediaContainer.FullPath).GetAwaiter().GetResult();
+            }
 
             return Ok(mediaContainer?.Model);
          }
@@ -316,7 +334,13 @@ namespace Arcadeia.Controllers
 
             mediaFile.Delete(permanent);
 
-            if (!System.IO.File.Exists(path)) return NoContent();
+            if (!System.IO.File.Exists(path))
+            {
+               // What was set on it is of no use once it's gone
+               _services.GetService<Users.IRestrictionStore>()?.RemoveUnder(path);
+
+               return NoContent();
+            }
          }
          catch (UnauthorizedAccessException)
          {
@@ -611,7 +635,7 @@ namespace Arcadeia.Controllers
                checksum = MediaFile.CalculateChecksum(stream);
             }
 
-            var existing = FindExisting(solrIndexService.Get("checksum", checksum), fullPath);
+            var existing = FindExisting(solrIndexService.Get("checksum", checksum).Where(candidate => _mediaLibrary.Contains(candidate.FullPath)), fullPath);
 
             // The index may be behind the disk, so make sure the file is still there to stand in for the new one.
             return ((existing?.FullPath != null) && System.IO.File.Exists(existing.FullPath)) ? existing : null;
@@ -637,7 +661,7 @@ namespace Arcadeia.Controllers
             var solrIndexService = _mediaLibrary.Index;
 
             // The index may be behind the disk, so only a file that's still there stands in for the URL.
-            var candidates = solrIndexService.Get("url", url).Where(candidate => (candidate.FullPath != null) && System.IO.File.Exists(candidate.FullPath));
+            var candidates = solrIndexService.Get("url", url).Where(candidate => (candidate.FullPath != null) && _mediaLibrary.Contains(candidate.FullPath) && System.IO.File.Exists(candidate.FullPath));
 
             return FindExisting(candidates, string.Empty);
          }

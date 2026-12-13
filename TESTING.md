@@ -33,7 +33,8 @@ dotnet test --logger "junit;LogFilePath=test-results/dotnet-junit.xml"
 | `UserStoreTests` | 25 | Accounts — first admin created once, usernames, passwords, roles, security stamps |
 | `ThumbnailsDatabaseTests` | 8 | Thumbnail rows — atomic upsert, non-destructive sharing by content key, parameterized ids |
 | `MediaFolderRenameTests` (thumbnails) | 5 | Shared thumbnails — moved only once the index is told, kept while another file or an unopened library may have them |
-| **Total** | **128** | |
+| `RestrictionTests` | 11 | Permissions — hidden paths left out of a library, rules kept, moved and removed, only the targeted indexes purged and never the original one |
+| **Total** | **139** | |
 
 ### Adding Tests
 

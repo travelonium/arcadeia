@@ -26,6 +26,7 @@ const help = {
     transcoding: ['Choose how FFmpeg processes video and audio for browser playback. Changes save automatically and apply to new processing work; restart playback to try them.', 'playback-and-ffmpeg'],
     transcription: ['Make spoken words searchable with local speech recognition. Changes save automatically. Transcription runs in the background and can use significant CPU and disk space.', 'transcription'],
     logging: ['Control which messages appear in the application logs. Changes save automatically. More detailed logging can expose media paths and produce large logs.', 'logging'],
+    permissions: ['Files and folders hidden from users. What is hidden is left out of the libraries of those it is hidden from, with all there is in it, and nothing changes on the disk. Admins always see everything. A rename outside the application leaves what was set on the old path behind.', 'permissions', true],
     users: ['Give each person an account with a library of their own. Every user has a home folder that is theirs alone, and an admin can assign additional folders. Thumbnails of identical files are stored once for everyone.', 'users', true],
     account: ['Your account on this instance, and the folders that make up your library.', 'users', true],
     // kept in the browser rather than on the server, so a read-only instance doesn't lock them

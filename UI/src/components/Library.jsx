@@ -36,6 +36,9 @@ import Modal from 'react-bootstrap/Modal';
 import Button from 'react-bootstrap/Button';
 import MediaContainer from './MediaContainer';
 import Details from './Details';
+import AccessDialog from './AccessDialog';
+import { readRestrictions } from '../features/restrictions/slice';
+import { selectIsAdmin, selectUser } from '../features/auth/slice';
 import Container from 'react-bootstrap/Container';
 import Breadcrumb from 'react-bootstrap/Breadcrumb';
 import Sized from './Sized';
@@ -177,6 +180,8 @@ export class Library extends Component {
 
     componentDidMount() {
         console.debug("componentDidMount()");
+        // what's hidden from the users is shown to the admins where they browse
+        if (this.props.admin) this.props.dispatch(readRestrictions());
         // install the event handler for keydown keyboard events
         document.addEventListener('keydown', this.onKeyDown);
         // the page is what scrolls when the library does as one, and is told so for the stylesheet to go by
@@ -302,6 +307,8 @@ export class Library extends Component {
 
     componentDidUpdate(prevProps) {
         console.debug("componentDidUpdate()");
+        // who's signed in may be known only after the library is there
+        if (this.props.admin && !prevProps.admin) this.props.dispatch(readRestrictions());
         // the details are of a file of the folder they were opened in
         if ((this.state.details !== null) && (this.getPath(prevProps.location?.pathname) !== this.path)) {
             this.setState({ details: null });
@@ -1771,7 +1778,7 @@ export class Library extends Component {
         const entering = ((Date.now() - this.entered) < ENTRANCE_WINDOW) && this.atRest;
         return (
             <div {...ariaAttributes} className={cx("grid-item", band && ["band", band.odd ? "band-odd" : "band-even", { "band-first": band.first, "band-last": band.last }])} style={entering ? { ...style, '--i': Math.min(rowIndex + columnIndex, ENTRANCE_STEPS), '--rise': '0.75rem' } : style}>
-                <MediaContainer ref={this.mediaContainers[index]} library={this.props.forwardedRef} view={view} located={located} source={source} index={index} selected={this.selected.has(source.id)} detailed={this.state.details === source.id} onDetails={this.toggleDetails.bind(this)} onSelect={this.toggleSelect.bind(this)} onOpen={this.open.bind(this)} onLocate={this.locate.bind(this)} onView={this.view.bind(this)} onUpdate={this.update.bind(this)} />
+                <MediaContainer ref={this.mediaContainers[index]} library={this.props.forwardedRef} view={view} located={located} source={source} index={index} selected={this.selected.has(source.id)} detailed={this.state.details === source.id} onDetails={this.toggleDetails.bind(this)} onAccess={(item) => this.setState({ access: item })} onSelect={this.toggleSelect.bind(this)} onOpen={this.open.bind(this)} onLocate={this.locate.bind(this)} onView={this.view.bind(this)} onUpdate={this.update.bind(this)} />
             </div>
         );
     }
@@ -1923,6 +1930,8 @@ export class Library extends Component {
                                     </div>
                                 </Modal.Body>
                             </Modal>
+                            {/* made anew for what it's opened for, so nothing is left in it of the one before */}
+                            <AccessDialog key={this.state.access?.id ?? "none"} item={this.state.access ?? null} show={!!this.state.access} onHide={() => this.setState({ access: null })} />
                             <Uploads ref={this.uploads} onShow={this.onUploadsShow.bind(this)} onHide={this.onUploadsHide.bind(this)} onUpload={() => this.uploadZone.current?.upload(null, true)} onOpen={this.onUploadsOpen.bind(this)} />
                         </UploadZone>
                         <Details source={details} map={this.props.ui?.map} signalRConnection={this.props.signalRConnection} onClose={() => this.setState({ details: null })} onLocate={this.locate.bind(this)} onSeek={this.seek.bind(this)} />
@@ -1945,7 +1954,9 @@ const mapStateToProps = (state) => ({
     search: {
         sort: state.search.sort
     },
-    settings: state.settings.current
+    settings: state.settings.current,
+    // the admins of an instance with users are shown what's hidden from them
+    admin: selectIsAdmin(state) && !!selectUser(state),
 });
 
 export default connect(mapStateToProps, null, null, { forwardRef: true })(

@@ -18,6 +18,7 @@
  *
  */
 
+using Microsoft.Extensions.Caching.Memory;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc;
@@ -49,10 +50,44 @@ namespace Arcadeia.Controllers
       private readonly IThumbnailsDatabase _thumbnailsDatabase = thumbnailsDatabase;
       private readonly CancellationToken _cancellationToken = applicationLifetime.ApplicationStopping;
 
+      /// <summary>
+      /// Whether the library of whoever asks has anything the thumbnails of a key are of. The
+      /// thumbnails are shared by all the libraries, so the key alone doesn't tell whose they are.
+      /// It's remembered for a while, as a page asks for many of them over and over.
+      /// </summary>
+      private bool Has(string key)
+      {
+         var cache = _services.GetService<IMemoryCache>();
+         var version = _services.GetService<Users.IRestrictionStore>()?.Version ?? 0;
+         // What's hidden follows the role of the user as well, which doesn't change the version
+         var entry = (typeof(ThumbnailsController), _mediaLibrary.Core, version, string.Join('\n', _mediaLibrary.Folders.Hidden), key);
+
+         if (cache is not null && cache.TryGetValue(entry, out _)) return true;
+
+         try
+         {
+            var index = _mediaLibrary.Index;
+
+            if (index.Count("thumbnailsId", key) <= 0 && index.Count("id", key) <= 0) return false;
+         }
+         catch (Exception e)
+         {
+            _logger.LogWarning("Failed To Look Up The Thumbnails Of: {}, Because: {}", key, e.Message);
+
+            return false;
+         }
+
+         cache?.Set(entry, true, TimeSpan.FromMinutes(5));
+
+         return true;
+      }
+
       // GET: /api/thumbnails/{key}/{index}.jpg, the key being what the thumbnails are stored by
       [Route("{id}/{label}.jpg")]
       public async Task<IActionResult> Index(string id, string label)
       {
+         if (!Has(id)) return NotFound();
+
          byte[] thumbnail;
          var pattern = new Regex("^\\d*$", RegexOptions.IgnoreCase);
 

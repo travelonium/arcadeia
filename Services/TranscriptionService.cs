@@ -194,7 +194,8 @@ namespace Arcadeia.Services
 
          var (library, id) = Resolve(key);
 
-         if (library is null) return TranscriptOutcome.Failed;
+         // Gone with its user, or hidden from them since it was asked for
+         if (library is null || library.Find(id) is null) return TranscriptOutcome.Failed;
 
          using (var container = library.UpdateMediaContainer(id: id, type: "Video"))
          {
@@ -202,6 +203,9 @@ namespace Arcadeia.Services
 
             outcome = video.Transcribe(out transcript, out language, out segments);
          }
+
+         // It may have been hidden from the user while it was listened to, which is long
+         if (library.Find(id) is null) return TranscriptOutcome.Failed;
 
          using (var container = library.UpdateMediaContainer(id: id, type: "Video"))
          {
@@ -310,7 +314,7 @@ namespace Arcadeia.Services
                   var (library, video_id) = Resolve(id);
 
                   // the library of a user who's been deleted since
-                  if (library is null) continue;
+                  if (library is null || library.Find(video_id) is null) continue;
 
                   using var container = library.UpdateMediaContainer(id: video_id, type: "Video");
 

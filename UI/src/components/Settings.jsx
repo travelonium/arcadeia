@@ -21,6 +21,7 @@
 import { toast } from 'react-toastify';
 import About from './settings/About';
 import Users from './settings/Users';
+import Permissions from './settings/Permissions';
 import Account from './settings/Account';
 import Mounts from './settings/Mounts';
 import Logging from './settings/Logging';
@@ -58,6 +59,7 @@ export default function Settings() {
         ["interface", "bi-window", "Interface", Interface],
         admin && ["logging", "bi-file-earmark-text", "Logging", Logging],
         admin && user && ["users", "bi-people", "Users", Users],
+        admin && user && ["permissions", "bi-shield-lock", "Permissions", Permissions],
         user && ["account", "bi-person-circle", "Account", Account],
         ["about", "bi-info-circle", "About", About],
     ].filter(Boolean);

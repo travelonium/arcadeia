@@ -25,6 +25,8 @@ import { connect } from "react-redux";
 import Card from 'react-bootstrap/Card';
 import { Thumbnail } from './Thumbnail';
 import { isEqual } from 'lodash';
+import { hiding } from '../features/restrictions/slice';
+import { selectIsAdmin, selectUser } from '../features/auth/slice';
 import update from 'immutability-helper';
 import Popover from 'react-bootstrap/Popover';
 import { EditableText } from './EditableText';
@@ -52,7 +54,7 @@ export class MediaContainer extends Component {
         const currentState = this.state;
 
         // check if significant differences exist in props or state, excluding specific keys
-        const havePropsChanged = !isEqualExcluding(currentProps, nextProps, 'ref', 'forwardedRef', 'library', 'onOpen', 'onLocate', 'onView', 'onUpdate', 'onSelect', 'onDetails');
+        const havePropsChanged = !isEqualExcluding(currentProps, nextProps, 'ref', 'forwardedRef', 'library', 'onOpen', 'onLocate', 'onView', 'onUpdate', 'onSelect', 'onDetails', 'onAccess');
         const hasStateChanged = !isEqualExcluding(currentState, nextState);
 
         // calculate the differences in state and props
@@ -205,6 +207,13 @@ export class MediaContainer extends Component {
         );
     }
 
+    onAccess(event) {
+        // choosing whom it's hidden from doesn't open the item
+        event.preventDefault();
+        event.stopPropagation();
+        this.props.onAccess?.(this.state.current);
+    }
+
     onDetails(event) {
         // showing the details doesn't open the item
         event.preventDefault();
@@ -329,6 +338,13 @@ export class MediaContainer extends Component {
                             <span className="spacer"></span>
                             <Flag name="favorite" tooltip={(favorite ? "Unflag" : "Flag") + " Favorite"} value={favorite} set="bi-star-fill" unset="bi-star" onChange={this.onToggleFavorite.bind(this)} />
                             {
+                                // an admin's alone, where there are users to hide it from
+                                this.props.admin ?
+                                <button type="button" className={cx("details", "access", { "set": this.props.restricted })} aria-label="Choose whom it's hidden from" title={this.props.restricted ? "Hidden from some users" : "Hide from users"} onClick={this.onAccess.bind(this)}>
+                                    <i className={cx("bi", this.props.restricted ? "bi-shield-lock-fill" : "bi-shield-lock")}></i>
+                                </button> : <></>
+                            }
+                            {
                                 (source.type !== "Folder") ?
                                 <button type="button" className={cx("details", { "open": this.props.detailed })} aria-label={this.props.detailed ? "Hide the details" : "Show the details"} aria-pressed={this.props.detailed ?? false} title={this.props.detailed ? "Hide the details" : "Details"} onClick={this.onDetails.bind(this)}>
                                     <i className={cx("bi", this.props.detailed ? "bi-info-circle-fill" : "bi-info-circle")}></i>
@@ -377,7 +393,14 @@ export class MediaContainer extends Component {
     }
 }
 
-const mapStateToProps = (state) => ({});
+const mapStateToProps = (state, props) => {
+    // the admins of an instance with users are the ones who hide things from them
+    const admin = selectIsAdmin(state) && !!selectUser(state);
+    return {
+        admin,
+        restricted: admin && (hiding(state.restrictions?.list, props.source?.fullPath).length > 0),
+    };
+};
 
 export default connect(mapStateToProps, null, null, { forwardRef: true })(
     withRouter(MediaContainer)

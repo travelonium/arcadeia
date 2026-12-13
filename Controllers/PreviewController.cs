@@ -55,6 +55,9 @@ namespace Arcadeia.Controllers
       [Route("video/{id}/{name}")]
       public IActionResult Video(string id, string name)
       {
+         // What's hidden from the user, or left in their index of a folder that's no longer theirs, isn't served
+         if (_mediaLibrary.Find(id) is null) return NotFound();
+
          using VideoFile videoFile = new(_logger, _services, _settings, _thumbnailsDatabase, _mediaLibrary, id: id);
 
          // Increment the Views only if this is the first ranged request or not ranged at all
@@ -88,6 +91,9 @@ namespace Arcadeia.Controllers
       [Route("photo/{id}/{name}")]
       public IActionResult Photo(string id, string name, [FromQuery] int width = 0, [FromQuery] int height = 0)
       {
+         // What's hidden from the user, or left in their index of a folder that's no longer theirs, isn't served
+         if (_mediaLibrary.Find(id) is null) return NotFound();
+
          using PhotoFile photoFile = new(_logger, _services, _settings, _thumbnailsDatabase, _mediaLibrary, id: id);
 
          if ((photoFile.Name != name) || (!photoFile.Exists()))
@@ -134,6 +140,9 @@ namespace Arcadeia.Controllers
       [Route("video/{id}/{quality}.m3u8")]
       public IActionResult Stream(string id, string quality, [FromQuery] double? start = null)
       {
+         // What's hidden from the user, or left in their index of a folder that's no longer theirs, isn't served
+         if (_mediaLibrary.Find(id) is null) return NotFound();
+
          using VideoFile videoFile = new(_logger, _services, _settings, _thumbnailsDatabase, _mediaLibrary, id: id);
 
          // A video is opened with its master playlist, then the playlist of each quality it's
@@ -164,6 +173,9 @@ namespace Arcadeia.Controllers
       [Route("video/{id}/subtitles.vtt")]
       public IActionResult Subtitles(string id)
       {
+         // What's hidden from the user, or left in their index of a folder that's no longer theirs, isn't served
+         if (_mediaLibrary.Find(id) is null) return NotFound();
+
          using VideoFile videoFile = new(_logger, _services, _settings, _thumbnailsDatabase, _mediaLibrary, id: id);
 
          string? subtitles = videoFile.GenerateSubtitles();
@@ -220,8 +232,7 @@ namespace Arcadeia.Controllers
       /// </summary>
       private string? VideoPath(string id)
       {
-         var solrIndexService = _mediaLibrary.Index;
-         var container = solrIndexService.Get("id", id).FirstOrDefault();
+         var container = _mediaLibrary.Find(id);
 
          if ((container?.Type != MediaContainerType.Video.ToString()) || (container.FullPath == null) || !System.IO.File.Exists(container.FullPath)) return null;
 
@@ -269,6 +280,9 @@ namespace Arcadeia.Controllers
       [Route("video/{id}/{sequence}.ts")]
       public IActionResult Segment(string id, int sequence)
       {
+         // What's hidden from the user, or left in their index of a folder that's no longer theirs, isn't served
+         if (_mediaLibrary.Find(id) is null) return NotFound();
+
          using VideoFile videoFile = new(_logger, _services, _settings, _thumbnailsDatabase, _mediaLibrary, id: id);
 
          if (!videoFile.Exists())
@@ -288,6 +302,9 @@ namespace Arcadeia.Controllers
       [Route("video/{id}/{quality}/{sequence}.ts")]
       public IActionResult Segment(string id, string quality, int sequence)
       {
+         // What's hidden from the user, or left in their index of a folder that's no longer theirs, isn't served
+         if (_mediaLibrary.Find(id) is null) return NotFound();
+
          using VideoFile videoFile = new(_logger, _services, _settings, _thumbnailsDatabase, _mediaLibrary, id: id);
 
          if (!videoFile.Exists())

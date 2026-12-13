@@ -42,14 +42,23 @@ namespace Arcadeia
       }
 
       /// <summary>Whether a full path is a folder or in it, which is past a separator: /Network2 is not in /Network.</summary>
-      public static bool IsWithin(string fullPath, string? folder)
+      public static bool IsWithin(string fullPath, string? folder) => IsWithin(fullPath, folder, StringComparison.Ordinal);
+
+      /// <summary>
+      /// Whether a full path is a folder or in it, whatever its letters are, small or capital. It's
+      /// how what's hidden is told: a disk that takes the two for one would otherwise let it be
+      /// reached by another spelling, and hiding a little more is the safe way to be wrong.
+      /// </summary>
+      public static bool IsWithinWhateverTheCase(string fullPath, string? folder) => IsWithin(fullPath, folder, StringComparison.OrdinalIgnoreCase);
+
+      private static bool IsWithin(string fullPath, string? folder, StringComparison comparison)
       {
          var root = Normalize(folder);
 
          if (root is null) return false;
 
-         return fullPath.Equals(root, StringComparison.Ordinal) ||
-                fullPath.StartsWith(root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+         return fullPath.Equals(root, comparison) ||
+                fullPath.StartsWith(root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar, comparison);
       }
 
       /// <summary>
@@ -78,20 +87,28 @@ namespace Arcadeia
    /// <param name="Watched">The folders that are watched for changes, and scanned as well.</param>
    public record LibraryFolders(string? Owner, string? Home, string? HomeRoot, IReadOnlyList<string> Scanned, IReadOnlyList<string> Watched)
    {
+      /// <summary>The files and folders in those that an admin has hidden from the user, which aren't in the library.</summary>
+      public IReadOnlyList<string> Hidden { get; init; } = [];
+
       public static readonly LibraryFolders None = new(null, null, null, [], []);
 
       /// <summary>All the folders of the library.</summary>
       public IReadOnlyList<string> All => [.. Scanned.Concat(Watched).Distinct(StringComparer.Ordinal)];
 
       /// <summary>
-      /// Whether a path is in the library: in one of its folders, and not in the home of
-      /// another user even when one of its folders holds the homes.
+      /// Whether a path is in the library: in one of its folders, not hidden from its user, and
+      /// not in the home of another user even when one of its folders holds the homes.
       /// </summary>
       public bool Contains(string? path)
       {
          var fullPath = LibraryPaths.Resolve(path, All);
 
          if (fullPath is null) return false;
+
+         foreach (var hidden in Hidden)
+         {
+            if (LibraryPaths.IsWithinWhateverTheCase(fullPath, hidden)) return false;
+         }
 
          if (HomeRoot is not null && LibraryPaths.IsWithin(fullPath, HomeRoot) && LibraryPaths.Normalize(HomeRoot) != fullPath)
          {

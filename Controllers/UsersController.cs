@@ -41,6 +41,8 @@ namespace Arcadeia.Controllers
                                 IMediaLibraryProvider libraries,
                                 IScannerService scanner,
                                 HubConnections connections,
+                                IRestrictionStore restrictions,
+                                RestrictionService restricted,
                                 IOptionsMonitor<Settings> settings,
                                 ILogger<UsersController> logger) : Controller
    {
@@ -179,7 +181,7 @@ namespace Arcadeia.Controllers
       // PATCH: /api/users/{id}
       [HttpPatch("{id}")]
       [Produces("application/json")]
-      public IActionResult Patch(string id, [FromBody] UserChanges changes)
+      public async Task<IActionResult> Patch(string id, [FromBody] UserChanges changes)
       {
          if (!Enabled) return Disabled();
 
@@ -230,9 +232,14 @@ namespace Arcadeia.Controllers
             user.Folders = folders;
          }
 
+         // What's hidden from the users isn't from the admins, so it follows the role
+         var hidden = restricted.Snapshot();
+
          if (!users.Update(user)) return NotFound(new { message = "There's no such user." });
 
          var updated = users.Get(id)!;
+
+         if (changes.Role is not null) await restricted.ApplyAsync(hidden);
 
          // What was granted on what they were no longer holds
          if (updated.Stamp != user.Stamp) connections.Drop(id);
@@ -302,6 +309,7 @@ namespace Arcadeia.Controllers
          // Signed out first, and gone from the store, so that nothing of theirs is started anew
          users.Delete(user.Id);
          connections.Drop(user.Id);
+         restrictions.RemoveUser(user.Id);
 
          try
          {

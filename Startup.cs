@@ -241,6 +241,9 @@ namespace Arcadeia
          var days = Configuration.GetValue<int?>("Security:Authentication:ExpirationDays") ?? 30;
 
          services.AddSingleton<IUserStore, UserStore>();
+         services.AddSingleton<IRestrictionStore, RestrictionStore>();
+         services.AddSingleton<RestrictionService>();
+         services.AddMemoryCache();
 
          // The keys the cookies are protected with are kept with the data, or everyone would be
          // signed out whenever the container is recreated.

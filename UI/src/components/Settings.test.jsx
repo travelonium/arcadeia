@@ -65,7 +65,7 @@ const active = () => container.querySelector('.sidebar .nav-link.active')?.textC
 describe('the tabs of the settings', () => {
     it('are all there for an admin, along with the users and their account', async () => {
         await render({ enabled: true, user: { id: '1', username: 'admin', role: 'Admin' } });
-        expect(tabs()).toEqual(['Media Scanner', 'Network Mounts', 'Transcoding', 'Transcription', 'Interface', 'Logging', 'Users', 'Account', 'About']);
+        expect(tabs()).toEqual(['Media Scanner', 'Network Mounts', 'Transcoding', 'Transcription', 'Interface', 'Logging', 'Users', 'Permissions', 'Account', 'About']);
         expect(active()).toBe('Media Scanner');
     });
 

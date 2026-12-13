@@ -37,13 +37,14 @@ import uiInitialState from './features/ui/initialState';
 import { migrateUploadSettings, migrateSimilarSensitivity } from './features/ui/migrations';
 import settingsReducer from './features/settings/slice';
 import authReducer from './features/auth/slice';
+import restrictionsReducer from './features/restrictions/slice';
 import createMigrate from 'redux-persist/es/createMigrate';
 import searchInitialState from './features/search/initialState';
 
 const persistConfig = {
     key: 'root',
     // the jobs of the activity panel are only meaningful while the page that reported them is open
-    blacklist: ['search', 'settings', 'activity', 'auth'],
+    blacklist: ['search', 'settings', 'activity', 'auth', 'restrictions'],
     version: 13,
     storage,
     migrate: createMigrate({
@@ -197,6 +198,7 @@ const persistedReducer = persistReducer(persistConfig, combineReducers({
     settings: settingsReducer,
     activity: activityReducer,
     auth: authReducer,
+    restrictions: restrictionsReducer,
 }));
 
 export const store = configureStore({

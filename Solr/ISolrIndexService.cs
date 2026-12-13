@@ -60,6 +60,9 @@ namespace Arcadeia.Solr
       /// are on the disk. It's for a folder that's no longer of the library.
       /// </summary>
       bool DeleteUnder(string folder);
+
+      /// <summary>Deletes what's at a path, be it a file or a folder with all there is in it.</summary>
+      bool DeleteAt(string path);
       bool Clear();
       bool ClearHistory();
 

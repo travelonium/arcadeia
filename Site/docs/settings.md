@@ -124,6 +124,10 @@ Shown to admins when authentication is enabled. It lists every account with its 
 
 See [Users](#users) for how libraries, folders and roles work.
 
+### Permissions tab
+
+Shown to admins on an instance with users. It lists every file and folder that is hidden from users, with whom it is hidden from. **Edit** changes that, and **Remove** shows it to everyone again. A rule whose file or folder is no longer on disk is marked **Missing on disk**. See [Permissions](#permissions).
+
 ### Account tab
 
 Shown to every signed-in user: the username and role, **Change Password**, **Sign Out**, the folders that make up the library and **Scan Now**, which queues a scan of them.
@@ -425,6 +429,18 @@ On an existing installation the first admin takes over the library as it is, wit
 **Thumbnails.** The thumbnails database is shared. Thumbnails are stored by the content of a file (its checksum and size), so a file that several users have, or that sits in several places, has its thumbnails generated and stored once. Thumbnails created before this are moved to that scheme the next time a scan reaches their file; nothing is regenerated. They are removed only when no library has the file any more.
 
 **Sessions.** Signing in sets an `HttpOnly`, `SameSite=Strict` cookie that lasts `Security.Authentication.ExpirationDays` (default `30`) when **Keep me signed in** is ticked, and the browser session otherwise. Disabling or deleting a user, changing their role or resetting their password ends their sessions immediately. Accounts are kept in `Users.sqlite` and the keys that protect the cookies in `keys/`, both in the application's `data` directory; keep that directory on a volume or users are lost when the container is recreated.
+
+### Permissions
+
+An admin can hide a file or a folder from users without changing its permissions on disk. In the library, the shield button on a file or folder opens a dialog to hide it from **All users** (everyone with the User role, including users added later) or from the users ticked.
+
+- **What hiding does:** the item, with everything inside it when it is a folder, is left out of the libraries of the users it is hidden from. It does not appear in listings or searches, and it cannot be opened, played or downloaded, and its thumbnails are refused. It is removed from those users' indexes only; nothing changes on disk or for anyone else.
+- **Admins:** nothing is hidden from an admin. Making a user an admin shows them what was hidden, and making an admin a user hides it. The account that holds the original library is never affected by a rule, whatever its role.
+- **Showing it again:** removing a rule scans the item back into the libraries it was hidden from. The favorites, views and transcripts those users had for it start again; thumbnails are kept.
+- **Folders:** a rule on a folder covers everything in it. There are no exceptions inside a hidden folder.
+- **Renaming and moving:** a rule follows its file or folder when it is renamed or moved in Arcadeia, and is removed when the file is deleted there. A rename or move made directly on disk leaves the rule on the old path, so the item becomes visible again until it is hidden anew.
+- **Home folders:** nothing in the home folders can be hidden.
+- **Public instances:** there are no users, so there are no permissions.
 
 ### Public instances
 

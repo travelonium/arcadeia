@@ -1370,6 +1370,12 @@ h1, .h1, h2, .h2, h3, .h3, h4, .h4, h5, .h5, h6, .h6 {
                 background: radial-gradient(circle, #ffffff 34%, transparent 37%);
             }
 
+            // what's hidden from users shows that it is without being hovered
+            &.access.set {
+                display: inline-flex;
+                opacity: 1;
+            }
+
             // touch devices not supporting a real hover effect
             @media not all and (hover: hover) {
                 display: inline-flex;

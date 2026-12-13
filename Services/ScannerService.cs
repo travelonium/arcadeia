@@ -418,6 +418,9 @@ namespace Arcadeia.Services
 
                      try
                      {
+                        // It may have been hidden from the user since the scan started
+                        if (!library.Contains(file)) return;
+
                         _logger.LogDebug("Processing File {} / {}: {}", currentIndex + 1, total, file);
 
                         // Add the file to the MediaLibrary
@@ -445,6 +448,14 @@ namespace Arcadeia.Services
 
             // Only a folder that was gone through to its end is cleared of what's gone from it
             await RemoveAsync(library, removals, item => _notificationService.ShowScanProgressAsync(owner, uuid, $"{type} Scanning", path, item, Interlocked.Increment(ref index), total), cancellationToken);
+
+            // What's hidden from the user is taken out once more, should any of it have been left
+            // in or have found its way back: a file that was being added as it was hidden, or an
+            // index that couldn't be reached then.
+            foreach (var hidden in library.Folders.Hidden)
+            {
+               library.Index.DeleteAt(hidden);
+            }
 
             library.ClearCache();
 
