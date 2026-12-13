@@ -28,6 +28,7 @@ import Settings from './components/Settings';
 import { Route, Routes } from 'react-router';
 import { setTheme } from './features/ui/slice';
 import { reportJob } from './features/activity/slice';
+import { sample, estimate } from './features/activity/estimate';
 import { readSettings } from './features/settings/slice';
 import { MessagePackHubProtocol } from '@microsoft/signalr-protocol-msgpack';
 import { HubConnectionBuilder, HttpTransportType, LogLevel } from '@microsoft/signalr';
@@ -41,6 +42,8 @@ export class App extends Component {
         this.library = React.createRef();
         // when the progress of each job of the server was last reported to the activity panel
         this.reported = {};
+        // how far each job of the server was at the times it was reported, which its speed is told of
+        this.samples = {};
         // initialize the theme setting it to dark/light mode
         this.onSelectMode();
     }
@@ -111,6 +114,8 @@ export class App extends Component {
         // the progress is reported for every single item, which is far more often than it's worth rendering
         if (!finished && (uuid in this.reported) && (now - this.reported[uuid] < interval)) return;
         this.reported[uuid] = now;
+        this.samples[uuid] = sample(this.samples[uuid], now, index);
+        const estimated = finished ? null : estimate(this.samples[uuid], total);
         this.props.dispatch(reportJob({
             id: uuid,
             kind: kind,
@@ -118,19 +123,27 @@ export class App extends Component {
             // once finished, what was gone through instead of the last item of it
             detail: finished ? [path, `${total} ${(total === 1) ? "item" : "items"}`].filter(Boolean).join(" · ") : item,
             progress: (total > 0) ? Math.min(1, (index + 1) / total) : null,
+            rate: estimated?.rate ?? null,
+            eta: estimated?.eta ?? null,
             state: finished ? 'succeeded' : 'active',
         }));
-        if (finished) delete this.reported[uuid];
+        if (finished) {
+            delete this.reported[uuid];
+            delete this.samples[uuid];
+        }
     }
 
     reportCancelled(kind, uuid, title) {
         if ([uuid, title].some(value => value == null)) return;
         delete this.reported[uuid];
+        delete this.samples[uuid];
         this.props.dispatch(reportJob({
             id: uuid,
             kind: kind,
             title: title,
             detail: null,
+            rate: null,
+            eta: null,
             state: 'cancelled',
         }));
         toast.warn(title);

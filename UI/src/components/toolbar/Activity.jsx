@@ -30,6 +30,7 @@ import OverlayTrigger from 'react-bootstrap/OverlayTrigger';
 import { useDispatch, useSelector, useStore } from 'react-redux';
 import { selectActive, selectProgress } from '../../features/ui/selectors';
 import { selectActiveJobs, selectFinishedJobs, removeJob, clearJobs } from '../../features/activity/slice';
+import { formatRate, formatEta } from '../../features/activity/estimate';
 
 // how long to wait for the rest of a batch to be queued before announcing it
 const BATCH_DELAY = 400;
@@ -112,8 +113,9 @@ function useUploadToasts(pending, onShow, onLocate) {
     }, []);
 }
 
-function Row({ icon, state, title, detail, hint, status, progress, onDismiss }) {
+function Row({ icon, state, title, detail, hint, status, progress, rate, eta, onDismiss }) {
     const value = (progress == null) ? null : Math.min(1, Math.max(0, progress));
+    const estimate = [(rate != null) ? formatRate(rate) : null, (eta != null) ? formatEta(eta) : null].filter(Boolean).join(" · ");
     return (
         <li className={cx("activity-row", state)}>
             <i className={cx("kind bi", STATES[state]?.icon ?? icon)} title={STATES[state]?.label} />
@@ -134,6 +136,9 @@ function Row({ icon, state, title, detail, hint, status, progress, onDismiss }) 
                         }
                     </div>
                     : <></>
+                }
+                {
+                    ((state === 'active') && estimate) ? <div className="estimate">{estimate}</div> : <></>
                 }
             </div>
             {
@@ -190,7 +195,7 @@ function Panel({ library, onShowUploads }) {
             <ul className="activity-list">
             {
                 jobs.map(job => (
-                    <Row key={job.id} icon={ICONS[job.kind] ?? 'bi-gear'} state="active" title={job.title} detail={job.detail ? pb.basename(job.detail) : null} hint={job.detail} progress={job.progress} onDismiss={() => dispatch(removeJob(job.id))} />
+                    <Row key={job.id} icon={ICONS[job.kind] ?? 'bi-gear'} state="active" title={job.title} detail={job.detail ? pb.basename(job.detail) : null} hint={job.detail} progress={job.progress} rate={job.rate} eta={job.eta} onDismiss={() => dispatch(removeJob(job.id))} />
                 ))
             }
             {

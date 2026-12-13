@@ -2348,6 +2348,14 @@ h1, .h1, h2, .h2, h3, .h3, h4, .h4, h5, .h5, h6, .h6 {
                 font-variant-numeric: tabular-nums;
             }
         }
+
+        // how fast a job goes and how long it has left
+        .estimate {
+            margin-top: 0.15rem;
+            font-size: 0.6875rem;
+            color: var(--arc-muted);
+            font-variant-numeric: tabular-nums;
+        }
     }
 }
 

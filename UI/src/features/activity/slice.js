@@ -34,6 +34,8 @@ const initialState = {
             title: what the job is doing
             detail: the item the job is currently processing or a summary once it has finished
             progress: the progress of the job from 0.0 to 1.0 or null when it's not known
+            rate: the items it goes through a second, or null as long as that's not known
+            eta: the seconds it has left, or null as long as that's not known
             state: 'active' | 'succeeded' | 'failed' | 'cancelled'
             timestamp: unix epoch when the job was last reported
         }
@@ -59,7 +61,7 @@ export const activitySlice = createSlice({
                 // arrive after the one that finished it
                 return;
             }
-            const job = { kind: 'job', title: null, detail: null, progress: null, ...existing, ...value, id, state: next, timestamp: Date.now() };
+            const job = { kind: 'job', title: null, detail: null, progress: null, rate: null, eta: null, ...existing, ...value, id, state: next, timestamp: Date.now() };
             if (existing && (next === 'active') && (existing.progress != null) && (job.progress != null)) {
                 // for the same reason, the progress of an active job never goes back
                 job.progress = Math.max(existing.progress, job.progress);

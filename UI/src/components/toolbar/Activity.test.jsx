@@ -114,6 +114,17 @@ describe('the panel', () => {
         expect(row.querySelector('.percentage').textContent).toBe('42%');
     });
 
+    it('tells how fast a running job goes and how long it has left once that is known', async () => {
+        await render();
+        await dispatch(reportJob({ id: 'scan', kind: 'scan', title: 'Scanning', progress: 0.1 }));
+        await toggle();
+        expect(document.querySelector('.activity-row.active .estimate')).toBeNull();
+        await dispatch(reportJob({ id: 'scan', progress: 0.2, rate: 42, eta: 180 }));
+        expect(document.querySelector('.activity-row.active .estimate').textContent).toBe('42 items/s · about 3 min left');
+        await dispatch(reportJob({ id: 'scan', state: 'succeeded', rate: null, eta: null }));
+        expect(document.querySelector('.estimate')).toBeNull();
+    });
+
     it('lists the active uploads and sums up the rest', async () => {
         await render();
         await dispatch(upload('a'), upload('b'), upload('c'));

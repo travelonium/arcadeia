@@ -130,6 +130,30 @@ describe('reporting the jobs of the server', () => {
         expect(jobs(instance)[1]).toMatchObject({ state: 'succeeded', progress: 1, detail: '/a/ · 2 items' });
     });
 
+    it('tells the speed and the time left once the job has been followed for a while', () => {
+        const instance = makeInstance();
+        instance.reportProgress('scan', 'id', 'Scanning', '/a/1.mp4', 0, 1001, '/a/');
+        expect(jobs(instance)[0]).toMatchObject({ rate: null, eta: null });
+        vi.advanceTimersByTime(2000);
+        instance.reportProgress('scan', 'id', 'Scanning', '/a/2.mp4', 20, 1001, '/a/');
+        expect(jobs(instance)[1]).toMatchObject({ rate: null, eta: null });
+        vi.advanceTimersByTime(8000);
+        instance.reportProgress('scan', 'id', 'Scanning', '/a/3.mp4', 100, 1001, '/a/');
+        expect(jobs(instance)[2]).toMatchObject({ rate: 10, eta: 90 });
+        vi.advanceTimersByTime(1000);
+        instance.reportProgress('scan', 'id', 'Scanning', '/a/4.mp4', 1000, 1001, '/a/');
+        expect(jobs(instance)[3]).toMatchObject({ state: 'succeeded', rate: null, eta: null });
+        expect(instance.samples).toEqual({});
+    });
+
+    it('forgets what it knew of a job that is cancelled', () => {
+        const instance = makeInstance();
+        instance.reportProgress('scan', 'id', 'Scanning', '/a/1.mp4', 0, 10);
+        instance.reportCancelled('scan', 'id', 'Scanning Cancelled');
+        expect(instance.samples).toEqual({});
+        expect(jobs(instance).at(-1)).toMatchObject({ rate: null, eta: null });
+    });
+
     it('throttles each job on its own', () => {
         const instance = makeInstance();
         instance.reportProgress('scan', 'one', 'Scanning', '/a/1.mp4', 0, 10);
