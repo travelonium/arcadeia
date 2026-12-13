@@ -26,7 +26,7 @@ docker compose version
 Docker must be running before you start Arcadeia. Docker Desktop includes Compose; Linux users can install the [Compose plugin](https://docs.docker.com/compose/install/linux/).
 
 ::: warning Deployment status
-Arcadeia does not include built-in authentication. Start on a local or trusted network and review the [deployment guidance](/docs/index.html#deployment-status) before making an instance accessible from the internet.
+The first person to open a new instance creates its admin account, so open it yourself right after starting it. Arcadeia has not been fully tested for public deployment: start on a local or trusted network and review the [deployment guidance](/docs/index.html#deployment-status) before making an instance accessible from the internet.
 :::
 
 ## Install with Docker
@@ -58,6 +58,8 @@ The script downloads the container images, creates `appsettings.Production.json`
 ### 3. Open your library
 
 Open [http://localhost/](http://localhost/) when your browser is on the same machine. From another device on your trusted network, use `http://YOUR-SERVER-IP/`.
+
+The first visit asks you to create the admin account. After that, everyone signs in, and you can add accounts for others under **Settings → Users**. See [Users](/docs/settings.html#users) for accounts, folders and permissions, or for running an instance without sign-in.
 
 ## Add your first media
 

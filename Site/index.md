@@ -71,6 +71,12 @@ highlights:
     icon: hdd-network
     link: /docs/getting-started.html
 
+  - title: Share it with the people you choose
+    details: Give each person an account with a library and a home folder of their own, assign them the folders they may see, and hide single files or folders from them. Thumbnails of the same file are stored once for everyone.
+    icon: people
+    size: wide
+    link: /docs/settings.html#users
+
   - title: Open source
     details: Explore the source, report issues and contribute improvements. Licensed under AGPL-3.0.
     icon: code-slash
@@ -80,7 +86,7 @@ highlights:
 
 <div class="home-notice">
 
-Arcadeia is intended for local or trusted network use. It does not include built-in authentication for public deployment. Read the [deployment guidance](/docs/index.html) before exposing an instance to the internet.
+Arcadeia is intended for local or trusted network use. It has user accounts and sign-in, but it has not been fully tested for public deployment. Read the [deployment guidance](/docs/index.html) before exposing an instance to the internet.
 
 </div>
 
@@ -124,7 +130,7 @@ Yes. The Duplicates filter lists files with identical content, and the Similar f
 
 ### Can I use Arcadeia as a public media server?
 
-Arcadeia is intended for local or trusted network use and has no built-in user authentication. Review the [deployment guidance](/docs/#deployment-status) before making an instance accessible over the internet.
+Arcadeia has user accounts with sign-in, but it is intended for local or trusted network use and has not been fully tested for public deployment. Review the [deployment guidance](/docs/#deployment-status) before making an instance accessible over the internet.
 
 </div>
 

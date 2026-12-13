@@ -16,6 +16,7 @@ Arcadeia is an open-source, self-hosted media library for browsing, searching an
 - **Clear out the copies:** find duplicate files and photos or videos that look alike, and skip uploads that are already in your library.
 - **Keep favorites close:** mark files and filter your library by favorites.
 - **Play videos in the browser:** transcode into web-friendly formats on the fly.
+- **Share with others:** give each person an account with a library of their own, assign them folders, and hide single files or folders from them.
 - **Connect network storage:** bring media from network locations into your library.
 - **Keep up with your folders:** scans pick up new and changed files and drop the entries of the ones you deleted, for the whole library or one folder.
 
@@ -38,7 +39,7 @@ Contributions to setup documentation, media browsing and thumbnail behavior are 
 > [!WARNING]
 > **Arcadeia** is not yet fully tested or optimized for deployment on publicly accessible networks. Users are advised to take the following precautions if considering internet-facing deployments:
 >
-> - **Authentication and Security**: Ensure that adequate authentication mechanisms are in place to restrict unauthorized access. **Arcadeia** does not include built-in security features for public deployment.
+> - **Authentication and Security**: **Arcadeia** has built-in user accounts and sign-in, which are on by default. Create the first admin account before the instance can be reached by others, and do not run it with authentication turned off on a network you do not trust. It has not been audited for public deployment.
 > - **Network Configuration**: Use a reverse proxy (e.g., Apache or NGINX) with SSL/TLS encryption for secure connections. A reverse proxy is already employed but does not provide security or encryption out of the box.
 > - **Firewall and IP Restrictions**: Limit access to trusted IP addresses using a firewall or VPN.
 > - **Data Sensitivity**: Avoid storing sensitive or personally identifiable information in the system until it is deemed secure.
