@@ -46,6 +46,13 @@ namespace Arcadeia.Security
          {
             context.Succeed(requirement);
          }
+         else if (!requirement.Admin && context.Resource is HttpContext { } http && http.GetEndpoint() is null)
+         {
+            // Nothing of the application answers this: what's left to is the interface itself,
+            // which is the same for everyone and is where one signs in. Whatever it then asks
+            // for is an endpoint, and is refused to one who hasn't.
+            context.Succeed(requirement);
+         }
          else if (context.User.Identity?.IsAuthenticated == true && (!requirement.Admin || context.User.IsInRole(UserRoles.Admin)))
          {
             context.Succeed(requirement);

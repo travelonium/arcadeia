@@ -346,5 +346,62 @@ namespace Arcadeia.Tests
             Assert.True(store.Update(user));
             Assert.Equal("Old Timer", CreateStore().Get("1")!.Nickname);
         }
+
+        private static async Task<bool> Passes(bool enabled, object? resource, bool admin = false, string? role = null)
+        {
+            var settings = Activator.CreateInstance<Arcadeia.Configuration.Settings>();
+            settings.Security = new Arcadeia.Configuration.SecuritySettings
+            {
+                Library = new Arcadeia.Configuration.SecurityLibrarySettings { ReadOnly = false },
+                Settings = new Arcadeia.Configuration.SecuritySettingsSettings { ReadOnly = false },
+                Authentication = new Arcadeia.Configuration.SecurityAuthenticationSettings { Enabled = enabled },
+            };
+
+            var user = role is null
+                ? new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity())
+                : new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity([new(System.Security.Claims.ClaimTypes.Role, role)], "test"));
+
+            var requirement = new AccessRequirement(admin);
+            var context = new Microsoft.AspNetCore.Authorization.AuthorizationHandlerContext([requirement], user, resource);
+
+            await new AccessHandler(Microsoft.Extensions.Options.Options.Create(settings)).HandleAsync(context);
+
+            return context.HasSucceeded;
+        }
+
+        private static Microsoft.AspNetCore.Http.HttpContext Request(bool endpoint)
+        {
+            var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+
+            if (endpoint) Microsoft.AspNetCore.Http.EndpointHttpContextExtensions.SetEndpoint(context, new Microsoft.AspNetCore.Http.Endpoint(_ => Task.CompletedTask, null, "test"));
+
+            return context;
+        }
+
+        [Fact]
+        public async Task TheInterface_IsServedToOneWhoHasNotSignedIn_AndNothingElseIs()
+        {
+            // What no endpoint answers is the interface itself, where one signs in
+            Assert.True(await Passes(enabled: true, Request(endpoint: false)));
+
+            // What it asks for is of the endpoints, and so is what a hub is asked
+            Assert.False(await Passes(enabled: true, Request(endpoint: true)));
+            Assert.False(await Passes(enabled: true, resource: new object()));
+            Assert.False(await Passes(enabled: true, resource: null));
+
+            // Nor is what's an admin's alone, whatever answers it
+            Assert.False(await Passes(enabled: true, Request(endpoint: false), admin: true));
+        }
+
+        [Fact]
+        public async Task AnEndpoint_IsForThoseSignedIn_AndAnAdminsForAnAdmin()
+        {
+            Assert.True(await Passes(enabled: true, Request(endpoint: true), role: UserRoles.User));
+            Assert.False(await Passes(enabled: true, Request(endpoint: true), admin: true, role: UserRoles.User));
+            Assert.True(await Passes(enabled: true, Request(endpoint: true), admin: true, role: UserRoles.Admin));
+
+            // Everyone passes on a public instance
+            Assert.True(await Passes(enabled: false, Request(endpoint: true), admin: true));
+        }
     }
 }
