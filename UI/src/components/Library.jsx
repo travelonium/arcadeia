@@ -1932,7 +1932,7 @@ export class Library extends Component {
                             </Modal>
                             {/* made anew for what it's opened for, so nothing is left in it of the one before */}
                             <AccessDialog key={this.state.access?.id ?? "none"} item={this.state.access ?? null} show={!!this.state.access} onHide={() => this.setState({ access: null })} />
-                            <Uploads ref={this.uploads} onShow={this.onUploadsShow.bind(this)} onHide={this.onUploadsHide.bind(this)} onUpload={() => this.uploadZone.current?.upload(null, true)} onOpen={this.onUploadsOpen.bind(this)} />
+                            <Uploads ref={this.uploads} onShow={this.onUploadsShow.bind(this)} onHide={this.onUploadsHide.bind(this)} onUpload={() => this.uploadZone.current?.upload(null, true)} onCancel={(key) => this.uploadZone.current?.cancel(key)} onDismiss={(key) => this.uploadZone.current?.dismiss(key)} onCancelAll={() => this.uploadZone.current?.cancelAll()} onOpen={this.onUploadsOpen.bind(this)} />
                         </UploadZone>
                         <Details source={details} map={this.props.ui?.map} signalRConnection={this.props.signalRConnection} onClose={() => this.setState({ details: null })} onLocate={this.locate.bind(this)} onSeek={this.seek.bind(this)} />
                     </div>

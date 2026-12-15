@@ -22,6 +22,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { toast } from 'react-toastify';
+import axios from 'axios';
 import { UploadZone } from './UploadZone';
 
 vi.mock('react-toastify', () => ({
@@ -255,7 +256,7 @@ describe('onUploadProgress', () => {
 
     it('records the status, the name and the progress of the upload', () => {
         const instance = makeInstance();
-        instance.onUploadProgress('a', 1, 'Processing...', 'clip.mp4', 0.5);
+        instance.onUploadProgress('a', 'Processing...', 'clip.mp4', 0.5);
         expect(instance.props.dispatch).toHaveBeenCalledTimes(1);
         const action = instance.props.dispatch.mock.calls[0][0];
         expect(action.type).toBe('ui/updateUpload');
@@ -263,15 +264,40 @@ describe('onUploadProgress', () => {
     });
 
     it('leaves showing the progress to the activity panel instead of a toast', () => {
-        makeInstance().onUploadProgress('a', 1, 'Uploading...', 'clip.mp4', 0.5);
+        makeInstance().onUploadProgress('a', 'Uploading...', 'clip.mp4', 0.5);
         expect(toast.info).not.toHaveBeenCalled();
         expect(toast.update).not.toHaveBeenCalled();
     });
 
     it('turns the end of a file transfer into the start of the processing', () => {
         const instance = makeInstance();
-        instance.onUploadFileProgress('a', 1, 'Uploading...', 'clip.mp4', { progress: 1.0 });
+        instance.onUploadFileProgress('a', 'Uploading...', 'clip.mp4', { progress: 1.0 });
         const action = instance.props.dispatch.mock.calls[0][0];
         expect(action.payload).toEqual({ key: 'a', progress: 0.0, value: { status: 'Processing...', name: 'clip.mp4' } });
+    });
+});
+
+
+describe('file upload progress listener lifetime', () => {
+    it('removes the exact callback from the connection used at registration', async () => {
+        const connection = { on: vi.fn(), off: vi.fn() };
+        const replacement = { on: vi.fn(), off: vi.fn() };
+        const instance = new UploadZone({
+            location: { pathname: '/photos/' }, dispatch: vi.fn(), signalRConnection: connection,
+            ui: { uploads: { all: [], conflict: 'reject' } },
+        });
+        vi.spyOn(instance, 'upload').mockImplementation(() => {});
+        let respond;
+        vi.spyOn(axios, 'post').mockImplementation(() => new Promise(resolve => { respond = resolve; }));
+        try {
+            const pending = instance.sendFile(new File(['x'], 'clip.mp4'), '/photos/clip.mp4', '/photos/');
+            instance.props = { ...instance.props, signalRConnection: replacement };
+            respond({ data: [{ name: 'clip.mp4', fullPath: '/photos/clip.mp4' }] });
+            await pending;
+            expect(connection.off).toHaveBeenCalledWith('ShowUploadProgress', connection.on.mock.calls[0][1]);
+            expect(replacement.off).not.toHaveBeenCalled();
+        } finally {
+            vi.restoreAllMocks();
+        }
     });
 });

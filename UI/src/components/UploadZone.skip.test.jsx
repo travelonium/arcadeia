@@ -125,10 +125,33 @@ describe('skipping the files that are in the library already', () => {
     });
 
     it('uploads only the first of the files of the same content dropped together', async () => {
+        let complete;
+        vi.mocked(axios.post).mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
         await upload(file('a.jpg', 'same'), file('b.jpg', 'same'), file('c.jpg', 'else'));
+        expect(item('b.jpg').state).toBe('active');
+        await act(async () => complete({ data: [{ name: 'a.jpg', path: '/photos/', fullPath: '/photos/a.jpg' }] }));
+        await settle();
         expect(posted().sort()).toEqual(['/photos/a.jpg', '/photos/c.jpg']);
         expect(item('b.jpg').state).toBe('skipped');
         expect(item('b.jpg').existing.fullPath).toBe('/photos/a.jpg');
+    });
+
+    it('uploads the waiting duplicate when the first upload fails later', async () => {
+        let fail;
+        vi.mocked(axios.post).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+        await upload(file('a.jpg', 'same'), file('b.jpg', 'same'));
+        expect(posted()).toEqual(['/photos/a.jpg']);
+        expect(item('b.jpg').state).toBe('active');
+        await act(async () => fail(new Error('disk full')));
+        await settle();
+        expect(posted()).toEqual(['/photos/a.jpg', '/photos/b.jpg']);
+        expect(item('b.jpg').state).toBe('active');
+    });
+
+    it('does not report an empty successful response as an uploaded file', async () => {
+        vi.mocked(axios.post).mockResolvedValueOnce({ data: [] });
+        await upload(file('a.jpg', 'same'));
+        expect(item('a.jpg').state).toBe('failed');
     });
 
     it('goes on with the queue after leaving one out', async () => {

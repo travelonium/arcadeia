@@ -19,7 +19,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { uiSlice, setSimilarSensitivity, setMap, setPlayerSound, setReupload, setConflict, queueUpload, pauseUploads, removeUploads, updateUpload, switchUploadState } from './slice';
+import { uiSlice, setSimilarSensitivity, setMap, setPlayerSound, setReupload, setConflict, queueUpload, pauseUploads, removeUploads, updateUpload, clearUploadProgress, switchUploadState } from './slice';
 
 const reducer = uiSlice.reducer;
 
@@ -172,6 +172,15 @@ describe('updateUpload – progress', () => {
         const item = makeItem(URL, PATH_A, 'active');
         const next = reducer(makeState([item]), updateUpload({ key: item.key, progress: 0 }));
         expect(next.uploads.progress[item.key].value).toBe(0);
+    });
+
+    it('is cleared when it is no longer known, leaving the upload as it is', () => {
+        const item = makeItem(URL, PATH_A, 'active');
+        const state = makeState([item]);
+        state.uploads.progress[item.key] = { value: 0.18, timestamp: 0 };
+        const next = reducer(state, clearUploadProgress({ key: item.key }));
+        expect(next.uploads.progress[item.key]).toBeUndefined();
+        expect(next.uploads.items[0].state).toBe('active');
     });
 
     it('rejects an update with neither a value nor a progress', () => {

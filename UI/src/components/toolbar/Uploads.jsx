@@ -39,8 +39,20 @@ import { selectAll, selectActive, selectQueued, selectSucceeded, selectFailed, s
 // the row heights fit up to two lines of name, the path and, for active uploads, the status row
 const ITEM_HEIGHT = 90;
 const ACTIVE_ITEM_HEIGHT = 120;
+// and for failed ones, the reason they failed
+const FAILED_ITEM_HEIGHT = 110;
 
-const Upload = React.memo(({ upload, progress, style, onOpen, onRetry, onForce, onRemove, ...aria }) => {
+/** Whether an upload can be started again: a URL, or a file this page still has, which it doesn't once it's been reloaded. */
+function resendable(upload) {
+    return !!upload.url || (upload.file instanceof File);
+}
+
+/** Whether an active upload can still be stopped, which it can't once it's being added to the library. */
+function cancellable(upload) {
+    return !upload.status?.startsWith("Processing");
+}
+
+const Upload = React.memo(({ upload, progress, style, onOpen, onRetry, onForce, onRemove, onCancel, onDismiss, ...aria }) => {
     // guard against out of range progress reports
     const value = Math.min(1, Math.max(0, progress?.value ?? 0));
     let icon = null;
@@ -103,6 +115,11 @@ const Upload = React.memo(({ upload, progress, style, onOpen, onRetry, onForce, 
                                     (!upload.url && upload.path && upload.state !== 'skipped') ? upload.path : <></>
                                 }
                                 </Col>
+                                {
+                                    (upload.state === 'failed' && upload.error) ?
+                                        <Col className="error gx-0 small text-danger text-truncate" xs={12} title={upload.error}>{upload.error}</Col>
+                                        : <></>
+                                }
                             </Row>
                             {
                                 (upload.state === 'active') ?
@@ -131,6 +148,26 @@ const Upload = React.memo(({ upload, progress, style, onOpen, onRetry, onForce, 
                     <Col className="d-flex align-items-center gx-0" xs="auto">
                         <Container className="justify-content-center pe-0" fluid>
                         {
+                            // an upload can be stopped until it's being added to the library, which isn't stopped half-way
+                            (upload.state === 'active' && onCancel && cancellable(upload)) ?
+                            <Row className={cx("flex-grow-1", onDismiss ? "mb-2" : null)}>
+                                <Col className="d-flex flex-grow-1 justify-content-center" xs="auto">
+                                    <Button className="flex-grow-1" variant="outline-danger" size="sm" title={upload.url ? "Stop downloading it, on the server too" : "Stop uploading it"} onClick={() => onCancel(upload.key)}>Cancel</Button>
+                                </Col>
+                            </Row>
+                            : <></>
+                        }
+                        {
+                            // one nothing more is heard of, or that the server won't cancel, would otherwise stay for good
+                            (upload.state === 'active' && onDismiss) ?
+                            <Row className="flex-grow-1">
+                                <Col className="d-flex flex-grow-1 justify-content-center" xs="auto">
+                                    <Button className="flex-grow-1" variant="outline-secondary" size="sm" title={(upload.url || !cancellable(upload)) ? "Take it off the list, the server carries on with it" : "Stop uploading it and take it off the list"} onClick={() => onDismiss(upload.key)}>Remove</Button>
+                                </Col>
+                            </Row>
+                            : <></>
+                        }
+                        {
                             (upload.url && upload.state === 'failed') ?
                             <Row className="flex-grow-1 mb-2">
                                 <Col className="d-flex flex-grow-1 justify-content-center" xs="auto">
@@ -141,7 +178,7 @@ const Upload = React.memo(({ upload, progress, style, onOpen, onRetry, onForce, 
                         }
                         {
                             // the file itself is gone once the page has been reloaded, unlike a URL
-                            (upload.state === 'skipped' && (upload.file || upload.url)) ?
+                            (upload.state === 'skipped' && resendable(upload)) ?
                             <Row className="flex-grow-1 mb-2">
                                 <Col className="d-flex flex-grow-1 justify-content-center" xs="auto">
                                     <Button className="flex-grow-1 text-nowrap" variant="outline-info" size="sm" title="Upload it even though its content is in the library already" onClick={() => onForce(upload.key)}>Upload Anyway</Button>
@@ -174,14 +211,17 @@ const Upload = React.memo(({ upload, progress, style, onOpen, onRetry, onForce, 
 Upload.displayName = "Upload";
 
 // defined once so that the list keeps its rows, and with them its scroll position, across updates
-function UploadRow({ ariaAttributes, index, style, uploads, progress, onOpen, onRetry, onForce, onRemove }) {
+function UploadRow({ ariaAttributes, index, style, uploads, progress, onOpen, onRetry, onForce, onRemove, onCancel, onDismiss }) {
     const upload = uploads[index];
-    return <Upload upload={upload} progress={progress[upload.key]} style={style} {...ariaAttributes} onOpen={onOpen} onRetry={onRetry} onForce={onForce} onRemove={onRemove} />;
+    return <Upload upload={upload} progress={progress[upload.key]} style={style} {...ariaAttributes} onOpen={onOpen} onRetry={onRetry} onForce={onForce} onRemove={onRemove} onCancel={onCancel} onDismiss={onDismiss} />;
 }
 
 // the row heights depend on the upload states, which the list works out again as the uploads change
 function uploadRowHeight(index, { uploads }) {
-    return (uploads[index].state === 'active') ? ACTIVE_ITEM_HEIGHT : ITEM_HEIGHT;
+    const upload = uploads[index];
+    if (upload.state === 'active') return ACTIVE_ITEM_HEIGHT;
+    if (upload.state === 'failed' && upload.error) return FAILED_ITEM_HEIGHT;
+    return ITEM_HEIGHT;
 }
 
 function uploadRowKey(index, { uploads }) {
@@ -191,12 +231,12 @@ function uploadRowKey(index, { uploads }) {
 // the list fills the group it's in, which what's in the list has no say in the height of
 const LIST_STYLE = { position: 'absolute', inset: 0 };
 
-const UploadListGroup = React.memo(({ uploads, clear, retry, onOpen, onRetry, onForce, onRemove, onUpload }) => {
+const UploadListGroup = React.memo(({ uploads, clear, retry, cancel, onOpen, onRetry, onForce, onRemove, onCancel, onDismiss, onCancelAll }) => {
     const dispatch = useDispatch();
     // read the progress here rather than in the dialog so its updates only re-render the rows
     const progress = useSelector(selectProgress);
 
-    const data = useMemo(() => ({ uploads, progress, onOpen, onRetry, onForce, onRemove }), [uploads, progress, onOpen, onRetry, onForce, onRemove]);
+    const data = useMemo(() => ({ uploads, progress, onOpen, onRetry, onForce, onRemove, onCancel, onDismiss }), [uploads, progress, onOpen, onRetry, onForce, onRemove, onCancel, onDismiss]);
 
     if (uploads.length === 0) return <></>;
     else return (
@@ -217,13 +257,15 @@ const UploadListGroup = React.memo(({ uploads, clear, retry, onOpen, onRetry, on
                 {
                     (retry) ?
                     <Col className="d-flex align-items-center">
-                        <Button variant="info" className="d-flex flex-grow-1 justify-content-center" onClick={() => {
-                            uploads.forEach(upload => {
-                                dispatch(switchUploadStateThunk(upload.key, 'queued')).then(() => {
-                                    onUpload?.();
-                                });
-                            });
+                        <Button variant="info" className="d-flex flex-grow-1 justify-content-center" disabled={!uploads.some(resendable)} onClick={() => {
+                            uploads.filter(resendable).forEach(upload => onRetry(upload.key));
                         }}>Retry</Button>
+                    </Col> : <></>
+                }
+                {
+                    (cancel && onCancelAll) ?
+                    <Col className="d-flex align-items-center">
+                        <Button variant="danger" className="d-flex flex-grow-1 justify-content-center" title="Stop all of them that are not being added to the library already, the downloads on the server too" disabled={!uploads.some(cancellable)} onClick={() => onCancelAll()}>Cancel All</Button>
                     </Col> : <></>
                 }
                 {
@@ -243,6 +285,16 @@ const UploadListGroup = React.memo(({ uploads, clear, retry, onOpen, onRetry, on
 });
 
 UploadListGroup.displayName = "UploadListGroup";
+
+// the tabs of the dialog by the state of their uploads, each with what can be done to all of them
+const TABS = [
+    { key: 'all', title: "All", clear: ["queued", "succeeded", "failed", "skipped"] },
+    { key: 'queued', title: "Queued", icon: "bi-circle text-secondary", clear: ["queued"] },
+    { key: 'active', title: "Active", icon: "bi-circle-fill text-info", cancel: true },
+    { key: 'succeeded', title: "Succeeded", icon: "bi-check-circle text-success", clear: ["succeeded"] },
+    { key: 'failed', title: "Failed", icon: "bi-check-circle text-danger", clear: ["failed"], retry: true },
+    { key: 'skipped', title: "Skipped", icon: "bi-files text-warning", clear: ["skipped"] },
+];
 
 const Uploads = forwardRef((props, ref) => {
     const dispatch = useDispatch();
@@ -313,7 +365,12 @@ const Uploads = forwardRef((props, ref) => {
         }
     }, [onOpenItem]);
 
-    const handlers = { onOpen, onRetry, onForce, onRemove, onUpload };
+    const onCancel = props.onCancel;
+    const onCancelAll = props.onCancelAll;
+    const onDismiss = props.onDismiss;
+
+    const lists = { all, queued, active, succeeded, failed, skipped };
+    const handlers = { onOpen, onRetry, onForce, onRemove, onCancel, onDismiss, onCancelAll };
 
     return (
         <Modal className="uploads" show={state} onShow={onShow} onHide={onHide} backdrop={true} animation={props.animation ?? true} size={"lg"} aria-labelledby="contained-modal-title-vcenter" centered>
@@ -332,54 +389,18 @@ const Uploads = forwardRef((props, ref) => {
             </Modal.Header>
             <Modal.Body className="d-flex flex-column p-0">
                 <Tabs id="uploads-tabs" className="flex-row mb-2 px-2 pt-2" activeKey={tab} onSelect={(tab) => setTab(tab)} variant="tabs" navbar justify>
-                    <Tab id="tab-all" className="flex-column flex-grow-1" eventKey="all" title={
-                        <>
-                            <p className="mb-1 text-nowrap">All</p>
-                            <span>{`(${all.length})`}</span>
-                        </>
-                    }>
-                        <UploadListGroup clear={["queued", "succeeded", "failed", "skipped"]} uploads={all} {...handlers} />
-                    </Tab>
-                    <Tab id="tab-queued" className="flex-column flex-grow-1" eventKey="queued" title={
-                        <>
-                            <p className="mb-1 text-nowrap"><i className="bi bi-circle text-secondary pe-2"/>Queued</p>
-                            <span>{`(${queued.length})`}</span>
-                        </>
-                    }>
-                        <UploadListGroup clear={["queued"]} uploads={queued} {...handlers} />
-                    </Tab>
-                    <Tab id="tab-active" className="flex-column flex-grow-1" eventKey="active" title={
-                        <>
-                            <p className="mb-1 text-nowrap"><i className="bi bi-circle-fill text-info pe-2"/>Active</p>
-                            <span>{`(${active.length})`}</span>
-                        </>
-                    }>
-                        <UploadListGroup clear={["active"]} uploads={active} {...handlers} />
-                    </Tab>
-                    <Tab id="tab-succeeded" className="flex-column flex-grow-1" eventKey="succeeded" title={
-                        <>
-                            <p className="mb-1 text-nowrap"><i className="bi bi-check-circle text-success pe-2"/>Succeeded</p>
-                            <span>{`(${succeeded.length})`}</span>
-                        </>
-                    }>
-                        <UploadListGroup clear={["succeeded"]} uploads={succeeded} {...handlers} />
-                    </Tab>
-                    <Tab id="tab-failed" className="flex-column flex-grow-1" eventKey="failed" title={
-                        <>
-                            <p className="mb-1 text-nowrap"><i className="bi bi-check-circle text-danger pe-2"/>Failed</p>
-                            <span>{`(${failed.length})`}</span>
-                        </>
-                    }>
-                        <UploadListGroup clear={["failed"]} retry={true} uploads={failed} {...handlers} />
-                    </Tab>
-                    <Tab id="tab-skipped" className="flex-column flex-grow-1" eventKey="skipped" title={
-                        <>
-                            <p className="mb-1 text-nowrap"><i className="bi bi-files text-warning pe-2"/>Skipped</p>
-                            <span>{`(${skipped.length})`}</span>
-                        </>
-                    }>
-                        <UploadListGroup clear={["skipped"]} uploads={skipped} {...handlers} />
-                    </Tab>
+                {
+                    TABS.map(({ key, title, icon, ...actions }) => (
+                        <Tab key={key} id={`tab-${key}`} className="flex-column flex-grow-1" eventKey={key} title={
+                            <>
+                                <p className="mb-1 text-nowrap">{icon ? <i className={cx("bi pe-2", icon)}/> : null}{title}</p>
+                                <span>{`(${lists[key].length})`}</span>
+                            </>
+                        }>
+                            <UploadListGroup uploads={lists[key]} {...actions} {...handlers} />
+                        </Tab>
+                    ))
+                }
                 </Tabs>
             </Modal.Body>
         </Modal>

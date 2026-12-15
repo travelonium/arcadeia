@@ -31,6 +31,22 @@ namespace Arcadeia.Tests
         }
 
         [Fact]
+        public void TheLookUpOfAFileByItsFullPath_IsPassedOn()
+        {
+            // as the upload zone finds a file upload lost with the page
+            var output = Build(out var error,
+                ("q", "*:*"),
+                ("fq", "{!term f=fullPath}/photos/a clip (1).mp4"),
+                ("fq", "-flags:Deleted"),
+                ("fl", "id,name,path,fullPath,dateModified"),
+                ("rows", "1"));
+
+            Assert.Null(error);
+            Assert.NotNull(output);
+            Assert.Contains(new KeyValuePair<string, string>("fq", "{!term f=fullPath}/photos/a clip (1).mp4"), output!);
+        }
+
+        [Fact]
         public void TheSearchOfTheLibrary_IsPassedOn()
         {
             var output = Build(out var error,

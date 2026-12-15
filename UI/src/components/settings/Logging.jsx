@@ -22,7 +22,7 @@ import SettingsHelp from './SettingsHelp';
 import cx from 'classnames';
 import Form from 'react-bootstrap/Form';
 import Card from 'react-bootstrap/Card';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { writeSettings } from '../../features/settings/slice';
 import { Container, Row, Col, ListGroup, Spinner, Badge } from 'react-bootstrap';
@@ -44,6 +44,8 @@ export default function Logging() {
     const [logLevel, setLogLevel] = useState(null);
     const [autoScroll, setAutoScroll] = useState(true);
     const recentLogsRef = useRef(null);
+    // where the recent logs were last scrolled to, to tell a scroll up from the logs growing
+    const scrolledToRef = useRef(0);
 
     useEffect(() => {
         setLogLevel(settings?.Logging?.LogLevel);
@@ -84,10 +86,12 @@ export default function Logging() {
 
     }, [settings]);
 
-    useEffect(() => {
+    // before it's painted, so the new lines aren't seen for a moment above where they're scrolled to
+    useLayoutEffect(() => {
         if (autoScroll && recentLogsRef.current) {
             const el = recentLogsRef.current;
             el.scrollTop = el.scrollHeight;
+            scrolledToRef.current = el.scrollTop;
         }
     }, [logs, autoScroll]);
 
@@ -95,7 +99,12 @@ export default function Logging() {
         if (!recentLogsRef.current) return;
         const el = recentLogsRef.current;
         const isAtBottom = el.scrollHeight - el.scrollTop <= el.clientHeight + 5;
-        setAutoScroll(isAtBottom);
+        // Only scrolling up stops the logs from being followed. Not being at the end doesn't: the
+        // list tells of a scroll after the fact, by when more lines may have come that have yet to be
+        // scrolled to, which left the logs unfollowed for good when they came quickly.
+        if (isAtBottom) setAutoScroll(true);
+        else if (el.scrollTop < scrolledToRef.current) setAutoScroll(false);
+        scrolledToRef.current = el.scrollTop;
     }
 
     function getBadgeVariant(level) {

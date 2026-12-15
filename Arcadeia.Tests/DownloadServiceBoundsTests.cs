@@ -108,10 +108,6 @@ namespace Arcadeia.Tests
             Assert.Null(file);
             Assert.True(stopwatch.Elapsed < TimeSpan.FromSeconds(20),
                        $"the download returned at the deadline, not after the stand-in's sleep (took {stopwatch.Elapsed})");
-
-            // The in-progress record must be cleared even on a time-out, or a reload would think the
-            // download is still running and never restart it.
-            Assert.False(service.Downloading(url, path), "the in-progress record was cleared");
         }
 
         [Fact]

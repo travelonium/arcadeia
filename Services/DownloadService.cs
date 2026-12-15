@@ -35,7 +35,10 @@ namespace Arcadeia.Services
 
       private readonly IOptionsMonitor<Settings> _settings = settings;
 
-      private readonly ConcurrentDictionary<string, bool> _downloading = new();
+      // The files being downloaded to, by their full path, and the pages being downloaded, by their
+      // address, each claimed by one download at a time
+      private readonly ConcurrentDictionary<string, byte> _files = new(StringComparer.Ordinal);
+      private readonly ConcurrentDictionary<string, byte> _pages = new(StringComparer.Ordinal);
 
       [GeneratedRegex(@"\[download\]\s+([\d\.]+)% of")]
       private static partial Regex ProgressRegex();
@@ -49,24 +52,199 @@ namespace Arcadeia.Services
       [GeneratedRegex(@"\[MoveFiles\] Moving file \"".*\/(.+)\"" to \"".*\/(.+)\""")]
       private static partial Regex MovingFileNameRegex();
 
-      [GeneratedRegex(@"\[download\] .*\/(.+) has already been downloaded")]
-      private static partial Regex AlreadyDownloadedRegex();
-
       [GeneratedRegex(@"ERROR:\s*(?:\[\w+\])?\s*(.+)")]
       private static partial Regex ErrorRegex();
 
-      public class FileAlreadyDownloadedException : Exception
+      // The downloads that can be cancelled, each as it's tracked
+      private readonly ConcurrentDictionary<Tracking, byte> _trackings = new();
+
+      /// <summary>
+      /// A download told of for the whole of it, which its owner can cancel until it's disposed of.
+      /// </summary>
+      public sealed class Tracking : IDisposable
       {
-         public FileAlreadyDownloadedException() : base() { }
+         private readonly CancellationTokenSource _cancellation = new();
+         private readonly Lock _lock = new();
+         private bool _sealed;
+         private Action? _end;
 
-         public FileAlreadyDownloadedException(string message) : base(message) { }
+         internal Tracking(string owner, string key, Action end)
+         {
+            Owner = owner;
+            Key = key;
+            _end = end;
+         }
 
-         public FileAlreadyDownloadedException(string message, Exception innerException) : base(message, innerException) { }
+         internal string Owner { get; }
+
+         internal string Key { get; }
+
+         /// <summary>Cancelled when its owner cancels the download.</summary>
+         public CancellationToken Token => _cancellation.Token;
+
+         /// <summary>Cancels it, unless it can't be any longer.</summary>
+         internal bool Cancel()
+         {
+            lock (_lock)
+            {
+               if (_sealed) return false;
+
+               try { _cancellation.Cancel(); } catch (ObjectDisposedException) { /* it's over already */ }
+
+               return true;
+            }
+         }
+
+         /// <summary>
+         /// Has it no longer be cancelled, such as once its file has arrived and is being added to the
+         /// library, which isn't stopped half-way. False when it was cancelled before.
+         /// </summary>
+         public bool Seal()
+         {
+            lock (_lock)
+            {
+               if (_cancellation.IsCancellationRequested) return false;
+
+               _sealed = true;
+
+               return true;
+            }
+         }
+
+         public void Dispose()
+         {
+            if (Interlocked.Exchange(ref _end, null) is not { } end) return;
+
+            end();
+            _cancellation.Dispose();
+         }
       }
 
-      public bool Downloading(string url, string path)
+      public Tracking Track(string owner, string url, string path)
       {
-         return _downloading.ContainsKey(path + url);
+         var key = path + url;
+
+         // How an earlier attempt ended isn't how this one does
+         _outcomes.TryRemove(OutcomeKey(owner, url, path), out _);
+
+         Tracking? tracking = null;
+
+         tracking = new Tracking(owner, key, () => _trackings.TryRemove(tracking!, out _));
+
+         _trackings.TryAdd(tracking, 0);
+
+         return tracking;
+      }
+
+      /// <summary>How a download ended, as its owner is told when the page that started it lost its progress.</summary>
+      /// <param name="State">One of <see cref="Succeeded"/>, <see cref="Skipped"/>, <see cref="Failed"/> or <see cref="Cancelled"/>.</param>
+      /// <param name="Reason">Why it failed.</param>
+      /// <param name="Name">The name of the file it's in the library as, when it succeeded or was skipped.</param>
+      /// <param name="Path">The folder of that file.</param>
+      /// <param name="FullPath">That file.</param>
+      /// <param name="EndedAt">When it ended, for a page to tell it from how an earlier attempt ended.</param>
+      public record Outcome(string State, string? Reason = null, string? Name = null, string? Path = null, string? FullPath = null, DateTime? EndedAt = null)
+      {
+         public const string Succeeded = "succeeded";
+         public const string Skipped = "skipped";
+         public const string Failed = "failed";
+         public const string Cancelled = "cancelled";
+      }
+
+      /// <summary>How long it's remembered how a download ended.</summary>
+      internal static readonly TimeSpan OutcomeLifetime = TimeSpan.FromDays(1);
+
+      /// <summary>How many outcomes are remembered at most, the oldest let go of first.</summary>
+      internal const int MaxOutcomes = 10000;
+
+      private readonly ConcurrentDictionary<string, (Outcome Outcome, DateTime At)> _outcomes = new(StringComparer.Ordinal);
+
+      private static string OutcomeKey(string owner, string url, string path) => owner + "\n" + path + url;
+
+      public void Remember(string owner, string url, string path, Outcome outcome)
+      {
+         var now = DateTime.UtcNow;
+
+         _outcomes[OutcomeKey(owner, url, path)] = (outcome with { EndedAt = now }, now);
+
+         foreach (var stale in _outcomes.Where(entry => now - entry.Value.At > OutcomeLifetime).Select(entry => entry.Key).ToList())
+         {
+            _outcomes.TryRemove(stale, out _);
+         }
+
+         if (_outcomes.Count > MaxOutcomes)
+         {
+            foreach (var oldest in _outcomes.OrderBy(entry => entry.Value.At).Take(_outcomes.Count - MaxOutcomes).Select(entry => entry.Key).ToList())
+            {
+               _outcomes.TryRemove(oldest, out _);
+            }
+         }
+      }
+
+      public Outcome? Recall(string owner, string url, string path)
+      {
+         return _outcomes.TryGetValue(OutcomeKey(owner, url, path), out var entry) && (DateTime.UtcNow - entry.At <= OutcomeLifetime) ? entry.Outcome : null;
+      }
+
+      /// <summary>The owner's downloads of the URL into the path that are going on, which are several when it's downloaded again.</summary>
+      private IEnumerable<Tracking> Trackings(string owner, string url, string path)
+      {
+         var key = path + url;
+
+         return _trackings.Keys.Where(tracking => tracking.Owner == owner && tracking.Key == key);
+      }
+
+      /// <summary>Whether a download of the owner's of the URL into the path is going on.</summary>
+      public bool Running(string owner, string url, string path) => Trackings(owner, url, path).Any();
+
+      public enum Cancellation
+      {
+         /// <summary>None of the owner's downloads is of the URL into the path.</summary>
+         NotFound,
+         /// <summary>It was cancelled.</summary>
+         Cancelled,
+         /// <summary>Its file is being added to the library, which isn't stopped half-way.</summary>
+         TooLate,
+      }
+
+      public Cancellation Cancel(string owner, string url, string path)
+      {
+         var result = Cancellation.NotFound;
+
+         foreach (var tracking in Trackings(owner, url, path))
+         {
+            if (tracking.Cancel()) result = Cancellation.Cancelled;
+            else if (result == Cancellation.NotFound) result = Cancellation.TooLate;
+         }
+
+         if (result == Cancellation.Cancelled) _logger.LogInformation("Download Cancelled: {}, Into: {}", url, path);
+
+         return result;
+      }
+
+      public bool IsFileClaimed(string fullPath) => _files.ContainsKey(FileKey(fullPath));
+
+      public IDisposable? ClaimFile(string fullPath) => Claim(_files, FileKey(fullPath));
+
+      // The same file however its path is spelt, such as with a doubled separator, and whatever the
+      // case or the composition of its letters, which are one file to many a file system: Windows, a
+      // Mac or a network share. Where they're two, the one is merely kept from the other's name for
+      // as long as that's being written to.
+      internal static string FileKey(string fullPath) => Path.GetFullPath(fullPath).Normalize(NormalizationForm.FormC).ToUpperInvariant();
+
+      public IDisposable? ClaimPage(string owner, string url) => Claim(_pages, owner + "\n" + url);
+
+      private static IDisposable? Claim(ConcurrentDictionary<string, byte> claims, string key)
+      {
+         return claims.TryAdd(key, 0) ? new Release(() => claims.TryRemove(key, out _)) : null;
+      }
+
+      /// <summary>Runs its action once, when it's disposed of.</summary>
+      private sealed class Release(Action action) : IDisposable
+      {
+         private Action? _action = action;
+
+         public void Dispose() => Interlocked.Exchange(ref _action, null)?.Invoke();
       }
 
       /// <summary>
@@ -76,11 +254,6 @@ namespace Arcadeia.Services
       /// </summary>
       public record MediaInfo(string? WebpageUrl, string? FileName);
 
-      /// <summary>
-      /// Read what yt-dlp prints of a URL, the address of its page and the name of its file on a line
-      /// each. A URL of several, such as a playlist, has neither, as it isn't one file to name or to
-      /// find in the library.
-      /// </summary>
       /// <summary>
       /// The admin-configured yt-dlp options as argv tokens, each option (and its value) its own
       /// entry, so they can be added to ProcessStartInfo.ArgumentList. These are an admin setting,
@@ -159,6 +332,41 @@ namespace Arcadeia.Services
          return true;
       }
 
+      /// <summary>
+      /// What runs yt-dlp on a URL, or null when it's not to run. Its argv is a list, not one joined
+      /// string: the url and each argument, such as the destination path or the output template,
+      /// reach yt-dlp as a single argument whatever characters they hold, and '--' ends the options
+      /// so a caller-chosen path or url can't add further ones. No configuration is read but what's
+      /// set here: yt-dlp would otherwise take one out of the folder it downloads to, which is where
+      /// a user puts their files.
+      /// </summary>
+      /// <param name="arguments">What it's told ahead of the admin-configured options.</param>
+      private ProcessStartInfo? YtDlp(string url, params string[] arguments)
+      {
+         ProcessStartInfo processStartInfo = new()
+         {
+            FileName = Tools.Executable(_settings.CurrentValue.YtDlp.Path, "yt-dlp"),
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true
+         };
+
+         processStartInfo.ArgumentList.Add("--ignore-config");
+         foreach (var argument in arguments) processStartInfo.ArgumentList.Add(argument);
+         foreach (var option in Options(_settings.CurrentValue.YtDlp.Options)) processStartInfo.ArgumentList.Add(option);
+         if (!ThroughEgressProxy(processStartInfo)) return null;
+         processStartInfo.ArgumentList.Add("--");
+         processStartInfo.ArgumentList.Add(url);
+
+         return processStartInfo;
+      }
+
+      /// <summary>
+      /// Read what yt-dlp prints of a URL, the address of its page and the name of its file on a line
+      /// each. A URL of several, such as a playlist, has neither, as it isn't one file to name or to
+      /// find in the library.
+      /// </summary>
       /// <param name="output">What yt-dlp has printed.</param>
       public static MediaInfo ParseMediaInfo(string output)
       {
@@ -169,35 +377,13 @@ namespace Arcadeia.Services
          return new MediaInfo(lines[0], lines[1]);
       }
 
-      public async Task<MediaInfo?> GetMediaInfoAsync(string url, string template = "%(title)s.%(ext)s")
+      public async Task<MediaInfo?> GetMediaInfoAsync(string url, string template = "%(title)s.%(ext)s", CancellationToken cancellationToken = default)
       {
+         cancellationToken.ThrowIfCancellationRequested();
+
          if (string.IsNullOrWhiteSpace(url)) throw new ArgumentException("URL cannot be null or empty.", nameof(url));
 
-         string executable = Tools.Executable(_settings.CurrentValue.YtDlp.Path, "yt-dlp");
-
-         ProcessStartInfo processStartInfo = new()
-         {
-            FileName = executable,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-         };
-
-         // Build argv as a list, not one joined string: the url reaches yt-dlp as a single argument
-         // after '--' whatever characters it holds, so it can't end its own quoting and turn into
-         // further options. The template is one argument too.
-         processStartInfo.ArgumentList.Add("--ignore-config");
-         processStartInfo.ArgumentList.Add("--print");
-         processStartInfo.ArgumentList.Add("webpage_url");
-         processStartInfo.ArgumentList.Add("--print");
-         processStartInfo.ArgumentList.Add("filename");
-         processStartInfo.ArgumentList.Add("-o");
-         processStartInfo.ArgumentList.Add(template);
-         foreach (var option in Options(_settings.CurrentValue.YtDlp.Options)) processStartInfo.ArgumentList.Add(option);
-         if (!ThroughEgressProxy(processStartInfo)) return null;
-         processStartInfo.ArgumentList.Add("--");
-         processStartInfo.ArgumentList.Add(url);
+         if (YtDlp(url, "--print", "webpage_url", "--print", "filename", "-o", template) is not { } processStartInfo) return null;
 
          using Process process = new() { StartInfo = processStartInfo };
          process.Start();
@@ -206,7 +392,8 @@ namespace Arcadeia.Services
 
          // The look-up is bounded: a URL that never answers can't hold a process forever. The deadline
          // is an upper bound against a hung process, generous enough for a slow site or a long playlist.
-         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Max(1, _settings.CurrentValue.YtDlp.LookupTimeoutSeconds)));
+         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+         deadline.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, _settings.CurrentValue.YtDlp.LookupTimeoutSeconds)));
 
          // Both pipes are drained at once: reading one to the end before the other can deadlock if the
          // process fills the one not being read while it waits for the one that is.
@@ -219,9 +406,12 @@ namespace Arcadeia.Services
          }
          catch (OperationCanceledException)
          {
-            _logger.LogWarning("Gave Up Looking Up: {}, After {} s", url, _settings.CurrentValue.YtDlp.LookupTimeoutSeconds);
-
             KillTree(process, url);
+
+            // Cancelled by its owner rather than given up on
+            cancellationToken.ThrowIfCancellationRequested();
+
+            _logger.LogWarning("Gave Up Looking Up: {}, After {} s", url, _settings.CurrentValue.YtDlp.LookupTimeoutSeconds);
 
             return null;
          }
@@ -241,45 +431,20 @@ namespace Arcadeia.Services
          return ParseMediaInfo(output);
       }
 
-      public async Task<string?> DownloadMediaFileAsync(string url, string path, IProgress<string>? progress = null, string template = "%(title)s.%(ext)s", bool overwrite = false)
+      public async Task<string?> DownloadMediaFileAsync(string url, string path, IProgress<string>? progress = null, string template = "%(title)s.%(ext)s", CancellationToken cancellationToken = default)
       {
+         cancellationToken.ThrowIfCancellationRequested();
+
          if (string.IsNullOrWhiteSpace(url)) throw new ArgumentException("URL cannot be null or empty.", nameof(url));
          if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("Path cannot be null or empty.", nameof(path));
 
-         string executable = Tools.Executable(_settings.CurrentValue.YtDlp.Path, "yt-dlp");
+         // Each download is put together in a folder of its own: two of the same name, such as the same
+         // video from two addresses, would otherwise write the same fragment files and break each other.
+         string temp = Path.Combine("/tmp", $"arcadeia-{Guid.NewGuid():N}");
 
-         ProcessStartInfo processStartInfo = new()
-         {
-            FileName = executable,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            RedirectStandardInput = false,
-            UseShellExecute = false,
-            CreateNoWindow = true
-         };
-
-         // Build argv as a list, not one joined string: the url, the destination path and the output
-         // template each reach yt-dlp as a single argument whatever characters they hold, and '--'
-         // ends the options so a caller-chosen path or url can't add further ones. No configuration
-         // is read but what's set here: yt-dlp would otherwise take one out of the folder it
-         // downloads to, which is where a user puts their files.
-         processStartInfo.ArgumentList.Add("--ignore-config");
-         processStartInfo.ArgumentList.Add("-o");
-         processStartInfo.ArgumentList.Add(template);
-         processStartInfo.ArgumentList.Add("--paths");
-         processStartInfo.ArgumentList.Add(path);
-         processStartInfo.ArgumentList.Add("--paths");
-         processStartInfo.ArgumentList.Add("temp:/tmp");
-         if (overwrite) processStartInfo.ArgumentList.Add("--force-overwrites");
-         processStartInfo.ArgumentList.Add("--fixup");
-         processStartInfo.ArgumentList.Add("force");
-         foreach (var option in Options(_settings.CurrentValue.YtDlp.Options)) processStartInfo.ArgumentList.Add(option);
-         if (!ThroughEgressProxy(processStartInfo)) return null;
-         processStartInfo.ArgumentList.Add("--");
-         processStartInfo.ArgumentList.Add(url);
+         if (YtDlp(url, "-o", template, "--paths", path, "--paths", $"temp:{temp}", "--fixup", "force") is not { } processStartInfo) return null;
 
          string fileName = string.Empty;
-         TaskCompletionSource tcs = new();
 
          using Process process = new() { StartInfo = processStartInfo };
 
@@ -316,46 +481,30 @@ namespace Arcadeia.Services
                string error = match.Groups[1].Value;
                progress?.Report($"Error: {error}\n");
             }
-            else if ((match = AlreadyDownloadedRegex().Match(data)).Success)
-            {
-               fileName = match.Groups[1].Value;
-               throw new FileAlreadyDownloadedException("Media file has already been downloaded.");
-            }
 
             return fileName;
          }
 
-         process.OutputDataReceived += (sender, e) =>
-         {
-            try
-            {
-               fileName = ProcessOutput(e.Data) ?? fileName;
-            }
-            catch (Exception ex)
-            {
-               tcs.TrySetException(ex);
-            }
-         };
+         process.OutputDataReceived += (sender, e) => fileName = ProcessOutput(e.Data) ?? fileName;
 
          _logger.LogTrace("{FileName} {Arguments}", process.StartInfo.FileName, string.Join(" ", process.StartInfo.ArgumentList));
 
          // The download is bounded too, but generously: a large file is slow. On the deadline the
          // process tree is killed. The request may already have been abandoned by its caller; the
-         // download is deliberately not cancelled with it, so a reloaded page can rejoin it (the HEAD
-         // status reads _downloading), but it must still be removed from there however this ends.
-         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Max(1, _settings.CurrentValue.YtDlp.DownloadTimeoutSeconds)));
-
-         _downloading.TryAdd(path + url, true);
+         // download is deliberately not cancelled with it, so a reloaded page can ask after it.
+         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+         deadline.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, _settings.CurrentValue.YtDlp.DownloadTimeoutSeconds)));
 
          try
          {
+            Directory.CreateDirectory(temp);
             process.Start();
             process.BeginOutputReadLine();
          }
          catch
          {
-            // It never ran (a missing or non-executable yt-dlp), so it isn't downloading either
-            _downloading.TryRemove(path + url, out _);
+            // It never ran (a missing or non-executable yt-dlp)
+            await RemoveTempAsync(temp).ConfigureAwait(false);
 
             throw;
          }
@@ -364,9 +513,6 @@ namespace Arcadeia.Services
          {
             string error = await process.StandardError.ReadToEndAsync(deadline.Token).ConfigureAwait(false);
             await process.WaitForExitAsync(deadline.Token).ConfigureAwait(false);
-
-            // Check if an exception was set and have the captured exception thrown
-            if (tcs.Task.IsFaulted) await tcs.Task;
 
             if (process.ExitCode != 0)
             {
@@ -387,15 +533,79 @@ namespace Arcadeia.Services
          }
          catch (OperationCanceledException)
          {
-            _logger.LogWarning("Gave Up Downloading URL: {}, After {} s", url, _settings.CurrentValue.YtDlp.DownloadTimeoutSeconds);
-
             KillTree(process, url);
+
+            // What it started is given the time to end, so nothing writes to its folder as it's removed
+            await WaitForExitAsync(process).ConfigureAwait(false);
+
+            // Cancelled by its owner rather than given up on
+            cancellationToken.ThrowIfCancellationRequested();
+
+            _logger.LogWarning("Gave Up Downloading URL: {}, After {} s", url, _settings.CurrentValue.YtDlp.DownloadTimeoutSeconds);
 
             return null;
          }
          finally
          {
-            _downloading.TryRemove(path + url, out _);
+            await RemoveTempAsync(temp).ConfigureAwait(false);
+         }
+      }
+
+      /// <summary>Removes what's left of a download's own temporary folder, such as its fragments after a failure.</summary>
+      /// <remarks>
+      /// Tried a few times, as what a killed download had started, such as ffmpeg, may still be
+      /// writing to it for a moment.
+      /// </remarks>
+      internal async Task RemoveTempAsync(string temp)
+      {
+         for (int attempt = 1; ; attempt++)
+         {
+            try
+            {
+               if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true);
+
+               // Removed while it was still being written to, it's there again
+               if (!Directory.Exists(temp)) return;
+
+               if (attempt >= RemoveTempAttempts) throw new IOException("It's still being written to.");
+            }
+            catch (Exception e) when (attempt >= RemoveTempAttempts)
+            {
+               _logger.LogWarning("Could Not Remove The Temporary Folder: {}, Because: {}", temp, e.Message);
+
+               return;
+            }
+            catch (Exception e)
+            {
+               _logger.LogDebug("Could Not Remove The Temporary Folder Yet: {}, Because: {}", temp, e.Message);
+            }
+
+            await Task.Delay(RemoveTempInterval).ConfigureAwait(false);
+         }
+      }
+
+      /// <summary>How many times the temporary folder of a download is tried to be removed, and how long apart.</summary>
+      internal const int RemoveTempAttempts = 5;
+      internal static readonly TimeSpan RemoveTempInterval = TimeSpan.FromMilliseconds(500);
+
+      /// <summary>How long a killed download and what it started are given to end.</summary>
+      private static readonly TimeSpan ExitTimeout = TimeSpan.FromSeconds(10);
+
+      /// <summary>
+      /// Waits for a killed process to end, and for what it started to let go of its output, but not
+      /// for long: it's the temporary folder being removed that's tried again should they linger.
+      /// </summary>
+      private async Task WaitForExitAsync(Process process)
+      {
+         try
+         {
+            using var timeout = new CancellationTokenSource(ExitTimeout);
+
+            await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+         }
+         catch (Exception e)
+         {
+            _logger.LogDebug("The Download Process Did Not End In Time: {}", e.Message);
          }
       }
 

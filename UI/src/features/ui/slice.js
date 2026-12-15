@@ -24,6 +24,24 @@ import { mapProvider } from '../../maps';
 import { sensitivityLevel } from '../../similar';
 import { createSlice } from '@reduxjs/toolkit';
 
+/**
+ * Insert an upload among the others, which are kept from the newest to the oldest.
+ */
+function insertUpload(items, item) {
+    // binary search for the insertion index
+    let low = 0;
+    let high = items.length;
+    while (low < high) {
+        const mid = (low + high) >> 1;
+        if (items[mid].timestamp > item.timestamp) {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    items.splice(low, 0, item);
+}
+
 export const uiSlice = createSlice({
     name: 'ui',
     initialState: initialState,
@@ -105,19 +123,7 @@ export const uiSlice = createSlice({
                 state: 'queued',
                 timestamp: Date.now()
             });
-            // binary search for the new insertion index
-            let low = 0;
-            let high = state.uploads.items.length;
-            while (low < high) {
-                const mid = (low + high) >> 1;
-                if (state.uploads.items[mid].timestamp > item.timestamp) {
-                    low = mid + 1;
-                } else {
-                    high = mid;
-                }
-            }
-            // insert the item at the found index
-            state.uploads.items.splice(low, 0, item);
+            insertUpload(state.uploads.items, item);
             console.debug("Queued:", item.url ?? item.name);
         },
         startUpload: (state, action) => {
@@ -141,19 +147,7 @@ export const uiSlice = createSlice({
                 delete state.uploads.progress[key];
                 // remove the item from the array
                 state.uploads.items.splice(index, 1);
-                // binary search for the new insertion index
-                let low = 0;
-                let high = state.uploads.items.length;
-                while (low < high) {
-                    const mid = (low + high) >> 1;
-                    if (state.uploads.items[mid].timestamp > item.timestamp) {
-                        low = mid + 1;
-                    } else {
-                        high = mid;
-                    }
-                }
-                // insert the item at the found index
-                state.uploads.items.splice(low, 0, item);
+                insertUpload(state.uploads.items, item);
                 // return the dequeued item through the action payload
                 action.payload = {
                     key: key
@@ -188,13 +182,9 @@ export const uiSlice = createSlice({
                 }
             }
         },
-        updateUploadProgress: (state, action) => {
-            const { key, value } = action.payload;
-            if (!key) return;
-            state.uploads.progress[key] = {
-                value: value,
-                timestamp: Date.now()
-            };
+        clearUploadProgress: (state, action) => {
+            // no longer known, e.g. of an upload this page stopped hearing of, which isn't shown as it was last
+            delete state.uploads.progress[action.payload.key];
         },
         switchUploadState: (state, action) => {
             const { key, to } = action.payload;
@@ -212,19 +202,7 @@ export const uiSlice = createSlice({
                 if (to === 'queued') delete item.status;
                 // remove the item from the array
                 state.uploads.items.splice(index, 1);
-                // binary search for the new insertion index
-                let low = 0;
-                let high = state.uploads.items.length;
-                while (low < high) {
-                    const mid = (low + high) >> 1;
-                    if (state.uploads.items[mid].timestamp > item.timestamp) {
-                        low = mid + 1;
-                    } else {
-                        high = mid;
-                    }
-                }
-                // insert the item at the found index
-                state.uploads.items.splice(low, 0, item);
+                insertUpload(state.uploads.items, item);
             }
         },
         removeUploads: (state, action) => {
@@ -310,7 +288,7 @@ export const {
     queueUpload,
     startUpload,
     updateUpload,
-    updateUploadProgress,
+    clearUploadProgress,
     switchUploadState,
     removeUploads,
     setSimultaneousUploads,

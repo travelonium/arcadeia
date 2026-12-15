@@ -96,11 +96,14 @@ namespace Arcadeia.Controllers
          return $"{name.Trim()}{extension.Trim()}";
       }
 
-      private static string GetUniqueFileName(string path, string fileName, bool absolute = true)
+      /// <param name="taken">Whether a file is taken though it isn't there yet, such as one still being downloaded to.</param>
+      internal static string GetUniqueFileName(string path, string fileName, bool absolute = true, Func<string, bool>? taken = null)
       {
          fileName = RemoveSpaces(RemoveEmojis(fileName));
 
-         if (!System.IO.File.Exists(Path.Combine(path, fileName)))
+         bool Exists(string file) => System.IO.File.Exists(file) || (taken?.Invoke(file) ?? false);
+
+         if (!Exists(Path.Combine(path, fileName)))
          {
             return absolute ? Path.Combine(path, fileName) : fileName;
          }
@@ -122,8 +125,8 @@ namespace Arcadeia.Controllers
          // Find a unique file name by incrementing the index
          for (int i = 1; i < Int32.MaxValue; i++)
          {
-            if (!System.IO.File.Exists(Path.Combine(path, $"{name}({i}){extension}")) &&
-                !System.IO.File.Exists(Path.Combine(path, $"{name} ({i}){extension}")))
+            if (!Exists(Path.Combine(path, $"{name}({i}){extension}")) &&
+                !Exists(Path.Combine(path, $"{name} ({i}){extension}")))
             {
                // Return the unique file name
                return absolute ? Path.Combine(path, $"{name} ({i}){extension}") : $"{name} ({i}){extension}";
@@ -409,8 +412,11 @@ namespace Arcadeia.Controllers
             return Problem(title: "Bad Request", detail: "The path is invalid or inaccessible.", statusCode: 400);
          }
 
-         long size = files.Sum(file => file.Length);
+         if (!Enum.IsDefined(conflict)) return BadRequest("Invalid upload conflict policy.");
          var result = new List<Models.MediaContainer>();
+
+         // The files the URL downloads are being made to aren't there yet, but they're taken
+         IDownloadService? downloads = _services.GetService<IDownloadService>();
 
          if (!System.IO.Directory.Exists(path))
          {
@@ -427,155 +433,167 @@ namespace Arcadeia.Controllers
             }
          }
 
+         var patterns = _settings.CurrentValue.Scanner.IgnoredPatterns.Select(pattern => new Regex(pattern, RegexOptions.IgnoreCase)).ToList<Regex>();
+
          foreach (var file in files)
          {
-            // The name is what the client says it is, so only the last part of it is taken, and
-            // what's written is to be in the folder that's been checked and nowhere else. A backslash
-            // is a name character where it isn't a separator, so a name with one is refused below
-            // rather than cut down to a different name that could replace an unrelated file.
-            var name = Path.GetFileName(file.FileName ?? string.Empty);
+            var (stored, problem) = await Store(file, path, conflict, patterns, downloads);
 
-            if (!IsNameValid(name))
-            {
-               if (files.Count == 1)
-               {
-                  return Problem(title: "Bad Request", detail: "The file name is invalid.", statusCode: 400);
-               }
-               else continue;
-            }
-
-            var fullPath = Path.Combine(path, name);
-
-            if (!IsPathAllowed(fullPath))
-            {
-               if (files.Count == 1)
-               {
-                  return Problem(title: "Bad Request", detail: "The path is invalid or inaccessible.", statusCode: 400);
-               }
-               else continue;
-            }
-
-            var patterns = _settings.CurrentValue.Scanner.IgnoredPatterns.Select(pattern => new Regex(pattern, RegexOptions.IgnoreCase)).ToList<Regex>();
-
-            if (System.IO.File.Exists(fullPath))
-            {
-               if (conflict == UploadConflict.Overwrite)
-               {
-                  // It shall be overwritten then.
-               }
-               else if (conflict == UploadConflict.Rename)
-               {
-                  fullPath = GetUniqueFileName(path, name);
-               }
-               else
-               {
-                  if (files.Count == 1)
-                  {
-                     return Problem(title: "Already Exists", detail: "Destination file already exists.", statusCode: 409);
-                  }
-                  else continue;
-               }
-            }
-
-            // Shouldn't the file name be ignored?
-            if ((file.Length <= 0) || patterns.Any(pattern => pattern.IsMatch(fullPath) || pattern.IsMatch(name)))
-            {
-               _logger.LogDebug("File Ignored: {}", fullPath);
-
-               if (files.Count == 1)
-               {
-                  return Problem(title: "Unsupported Media Type", detail: "Media file type is unsupported.", statusCode: 415);
-               }
-               else continue;
-            }
-
-            // Is the file a recognized media file?
-            if (_mediaLibrary.GetMediaType(fullPath) == MediaContainerType.Unknown)
-            {
-               _logger.LogDebug("Unrecognized Media File Ignored: {}", fullPath);
-
-               if (files.Count == 1)
-               {
-                  return Problem(title: "Unsupported Media Type", detail: "Media file type is unsupported.", statusCode: 415);
-               }
-               else continue;
-            }
-
-            // Write to a temporary file in the destination folder and move it over the target once
-            // it is complete, so an existing file is replaced atomically rather than truncated in
-            // place. Truncating a file while a native reader has it memory-mapped (image decoding,
-            // the scanner, a thumbnail read) faults the whole process with SIGBUS, which managed
-            // code can't catch. The name starts with a dot so the scanner and the watcher ignore it.
-            var temporary = Path.Combine(path, "." + Guid.NewGuid().ToString("N") + ".upload");
-
-            try
-            {
-               using (var stream = System.IO.File.Create(temporary))
-               {
-                  await file.CopyToAsync(stream);
-               }
-
-               System.IO.File.Move(temporary, fullPath, overwrite: true);
-
-               _logger.LogInformation("File Uploaded: {}", fullPath);
-            }
-            catch (Exception ex)
-            {
-               try
-               {
-                  if (System.IO.File.Exists(temporary)) System.IO.File.Delete(temporary);
-               }
-               catch (Exception cleanup)
-               {
-                  _logger.LogDebug("Failed To Remove A Temporary Upload: {}, Because: {}", temporary, cleanup.Message);
-               }
-
-               _logger.LogWarning("Failed To Copy: {}, Because: {}", file, ex.Message);
-               _logger.LogDebug("{}", ex.ToString());
-
-               if (files.Count == 1)
-               {
-                  return Problem(title: "Write Error", detail: "Error writing the file to the disk or network location.", statusCode: 403);
-               }
-               else continue;
-            }
-
-            // Process uploaded file...
-
-            // Serialise the notifications and swallow a failed send: the callbacks run outside the
-            // request's flow, so an async void (as Progress<float> posts) throwing on the thread pool
-            // would end the process. A captured copy of the paths keeps late callbacks correct.
-            var reportedPath = Path.Combine(path, name);
-            var reportedFullPath = fullPath;
-            OrderedAsyncProgress<float> processingProgress = new(async value =>
-            {
-               try { await _notificationService.ShowUploadProgressAsync(Caller, reportedPath, reportedFullPath, value); }
-               catch (Exception ex) { _logger.LogDebug("Dropped An Upload Progress Notification: {}", ex.Message); }
-            });
-
-            try
-            {
-               // Add the file to the MediaLibrary.
-               using MediaFile? newMediaFile = _mediaLibrary.InsertMediaFile(fullPath, processingProgress);
-
-               if (newMediaFile != null) result.Add(newMediaFile.Model);
-               else {
-                  _logger.LogWarning("Failed To Insert: {}", file);
-               }
-            }
-            catch (Exception ex)
-            {
-               _logger.LogWarning("Failed To Insert: {}, Because: {}", file, ex.Message);
-               _logger.LogDebug("{}", ex.ToString());
-
-               if (files.Count == 1)
-               {
-                  return Problem(detail: ex.Message, statusCode: 500);
-               }
-            }
+            // Of several files, the ones that can't be taken are left out; a single one says why
+            if (stored != null) result.Add(stored);
+            else if (files.Count == 1) return problem!;
          }
 
          return Ok(result);
+      }
+
+      /// <summary>
+      /// Takes an uploaded file into a folder of the library.
+      /// </summary>
+      /// <param name="file">The file uploaded.</param>
+      /// <param name="path">The folder it's to go to, which has been checked.</param>
+      /// <param name="conflict">What's done with a file of the name of one already in the folder.</param>
+      /// <param name="patterns">The names that are ignored.</param>
+      /// <param name="downloads">What tells the files the URL downloads are being made to, if it's there.</param>
+      /// <returns>The file as it's in the library, or why it isn't.</returns>
+      private async Task<(Models.MediaContainer? Stored, IActionResult? Refusal)> Store(IFormFile file, string path, UploadConflict conflict, List<Regex> patterns, IDownloadService? downloads)
+      {
+         // The name is what the client says it is, so only the last part of it is taken, and
+         // what's written is to be in the folder that's been checked and nowhere else. A backslash
+         // is a name character where it isn't a separator, so a name with one is refused below
+         // rather than cut down to a different name that could replace an unrelated file.
+         var name = Path.GetFileName(file.FileName ?? string.Empty);
+
+         if (!IsNameValid(name))
+         {
+            return (null, Problem(title: "Bad Request", detail: "The file name is invalid.", statusCode: 400));
+         }
+
+         var fullPath = Path.Combine(path, name);
+
+         if (!IsPathAllowed(fullPath))
+         {
+            return (null, Problem(title: "Bad Request", detail: "The path is invalid or inaccessible.", statusCode: 400));
+         }
+
+         // The file is claimed until it's in the library, so that no URL download is given its name
+         // in the meantime, as it's given none that a download has claimed.
+         IDisposable? held = null;
+
+         if (conflict == UploadConflict.Rename)
+         {
+            // A name is unique of the files there and of those still being downloaded there
+            while (true)
+            {
+               if (System.IO.File.Exists(fullPath) || (downloads?.IsFileClaimed(fullPath) ?? false))
+               {
+                  fullPath = GetUniqueFileName(path, name, true, downloads == null ? null : downloads.IsFileClaimed);
+               }
+
+               if ((downloads == null) || ((held = downloads.ClaimFile(fullPath)) != null)) break;
+            }
+         }
+         else if ((downloads != null) && ((held = downloads.ClaimFile(fullPath)) == null))
+         {
+            // Overwriting or rejecting a file that a download or another upload is still writing would
+            // only break both
+            return (null, Problem(title: "Already Exists", detail: "Destination file is being written to already.", statusCode: 409));
+         }
+
+         using var claim = held;
+
+         if (System.IO.File.Exists(fullPath) && (conflict == UploadConflict.Reject))
+         {
+            return (null, Problem(title: "Already Exists", detail: "Destination file already exists.", statusCode: 409));
+         }
+
+         // Shouldn't the file name be ignored?
+         if ((file.Length <= 0) || patterns.Any(pattern => pattern.IsMatch(fullPath) || pattern.IsMatch(name)))
+         {
+            _logger.LogDebug("File Ignored: {}", fullPath);
+
+            return (null, Problem(title: "Unsupported Media Type", detail: "Media file type is unsupported.", statusCode: 415));
+         }
+
+         // Is the file a recognized media file?
+         if (_mediaLibrary.GetMediaType(fullPath) == MediaContainerType.Unknown)
+         {
+            _logger.LogDebug("Unrecognized Media File Ignored: {}", fullPath);
+
+            return (null, Problem(title: "Unsupported Media Type", detail: "Media file type is unsupported.", statusCode: 415));
+         }
+
+         // Write to a temporary file in the destination folder and move it over the target once
+         // it is complete, so an existing file is replaced atomically rather than truncated in
+         // place. Truncating a file while a native reader has it memory-mapped (image decoding,
+         // the scanner, a thumbnail read) faults the whole process with SIGBUS, which managed
+         // code can't catch. The name starts with a dot so the scanner and the watcher ignore it,
+         // and it's told to be in use so the scanner doesn't take it for one left behind.
+         using var staged = UploadStaging.Create(path, out var temporary);
+
+         try
+         {
+            using (var stream = System.IO.File.Create(temporary))
+            {
+               await file.CopyToAsync(stream, HttpContext.RequestAborted);
+            }
+
+            HttpContext.RequestAborted.ThrowIfCancellationRequested();
+            System.IO.File.Move(temporary, fullPath, overwrite: conflict == UploadConflict.Overwrite);
+
+            _logger.LogInformation("File Uploaded: {}", fullPath);
+         }
+         catch (Exception ex)
+         {
+            try
+            {
+               if (System.IO.File.Exists(temporary)) System.IO.File.Delete(temporary);
+            }
+            catch (Exception cleanup)
+            {
+               _logger.LogDebug("Failed To Remove A Temporary Upload: {}, Because: {}", temporary, cleanup.Message);
+            }
+
+            _logger.LogWarning("Failed To Copy: {}, Because: {}", file, ex.Message);
+            _logger.LogDebug("{}", ex.ToString());
+
+            if (ex is IOException && System.IO.File.Exists(fullPath) && conflict != UploadConflict.Overwrite)
+               return (null, Problem(title: "Already Exists", detail: "Destination file appeared while uploading. Retry the upload.", statusCode: 409));
+
+            return (null, Problem(title: "Write Error", detail: "Error writing the file to the disk or network location.", statusCode: 403));
+         }
+
+         // Process uploaded file...
+
+         // Serialise the notifications and swallow a failed send: the callbacks run outside the
+         // request's flow, so an async void (as Progress<float> posts) throwing on the thread pool
+         // would end the process. A captured copy of the paths keeps late callbacks correct.
+         var reportedPath = Path.Combine(path, name);
+         var reportedFullPath = fullPath;
+         OrderedAsyncProgress<float> processingProgress = new(async value =>
+         {
+            try { await _notificationService.ShowUploadProgressAsync(Caller, reportedPath, reportedFullPath, value); }
+            catch (Exception ex) { _logger.LogDebug("Dropped An Upload Progress Notification: {}", ex.Message); }
+         });
+
+         try
+         {
+            // Add the file to the MediaLibrary.
+            using MediaFile? newMediaFile = _mediaLibrary.InsertMediaFile(fullPath, processingProgress);
+
+            if (newMediaFile != null) return (newMediaFile.Model, null);
+
+            _logger.LogWarning("Failed To Insert: {}", file);
+
+            return (null, Problem(title: "Processing Failed", detail: "The file was saved but could not be added to the library.", statusCode: 422));
+         }
+         catch (Exception ex)
+         {
+            _logger.LogWarning("Failed To Insert: {}, Because: {}", file, ex.Message);
+            _logger.LogDebug("{}", ex.ToString());
+
+            return (null, Problem(detail: ex.Message, statusCode: 500));
+         }
       }
 
       // POST: /api/library/folder/{path}
@@ -671,15 +689,7 @@ namespace Arcadeia.Controllers
       [Produces("application/json")]
       [RequestSizeLimit(10L * 1024 * 1024 * 1024)]
       [RequestFormLimits(MultipartBodyLengthLimit = 10L * 1024 * 1024 * 1024)]
-      public async Task<IActionResult> Put(List<IFormFile> files, string path = "")
-      {
-         if (_settings.CurrentValue.Security.Library.ReadOnly)
-         {
-            return Problem(title: "Permission Denied", detail: "The library is read-only.", statusCode: 403);
-         }
-
-         return await Post(files, path, UploadConflict.Overwrite);
-      }
+      public Task<IActionResult> Put(List<IFormFile> files, string path = "") => Post(files, path, UploadConflict.Overwrite);
 
       /// <summary>
       /// Pick the file a new one is a duplicate of among the files of the index with its checksum,
@@ -735,14 +745,20 @@ namespace Arcadeia.Controllers
       /// any, which spares downloading it only to find its content in the library already.
       /// </summary>
       /// <param name="url">The URL about to be downloaded.</param>
-      private Models.MediaContainer? FindExistingUrl(string url)
+      private Models.MediaContainer? FindExistingUrl(string url) => FindExistingUrl(_mediaLibrary, url, _logger);
+
+      /// <summary>
+      /// Find a file of a library that was downloaded from a URL, if there's any that's still there
+      /// and isn't deleted.
+      /// </summary>
+      internal static Models.MediaContainer? FindExistingUrl(IMediaLibrary library, string url, ILogger _logger)
       {
          try
          {
-            var solrIndexService = _mediaLibrary.Index;
+            var solrIndexService = library.Index;
 
             // The index may be behind the disk, so only a file that's still there stands in for the URL.
-            var candidates = solrIndexService.Get("url", url).Where(candidate => (candidate.FullPath != null) && _mediaLibrary.Contains(candidate.FullPath) && System.IO.File.Exists(candidate.FullPath));
+            var candidates = solrIndexService.Get("url", url).Where(candidate => (candidate.FullPath != null) && library.Contains(candidate.FullPath) && System.IO.File.Exists(candidate.FullPath));
 
             return FindExisting(candidates, string.Empty);
          }
@@ -771,6 +787,13 @@ namespace Arcadeia.Controllers
          {
             Response.StatusCode = 403;
             await WriteAsync(Response, "Failed: The library is read-only.\n");
+            return;
+         }
+
+         if (!Enum.IsDefined(conflict))
+         {
+            Response.StatusCode = 400;
+            await WriteAsync(Response, "Failed: Invalid upload conflict policy.\n");
             return;
          }
 
@@ -826,6 +849,43 @@ namespace Arcadeia.Controllers
             return;
          }
 
+         // Told of as running for the whole of it, the look-up included, so a reloaded page can tell
+         // it's still running; and whatever it claims is let go of however it ends.
+         var tracking = mediaFileDownloadService.Track(downloadCore, url, path);
+         var claims = new List<IDisposable> { tracking };
+
+         // How it ended, for a page that lost its progress to be told, and what went wrong on the way
+         DownloadService.Outcome? outcome = null;
+         string? reason = null;
+
+         // The progress of the download itself, which is queued
+         OrderedAsyncProgress<string>? downloadingProgress = null;
+         string? staging = null;
+
+         // Writes a line of the progress, after what's queued of the download's own, so an error it
+         // told is the reason kept for the failure told after it. With how it ended by the line, which
+         // is kept first: how it's first told to have ended is how it did, should telling the page of
+         // it fail and that failure be told after it.
+         async Task Tell(string line, Func<DownloadService.Outcome>? ended = null)
+         {
+            if (downloadingProgress != null) await downloadingProgress.DrainAsync();
+
+            if (ended != null) outcome ??= ended();
+
+            // Losing the progress stream must not interrupt a job tracked for reconnection.
+            try { await WriteAsync(Response, line); }
+            catch (Exception ex) { _logger.LogDebug("Dropped A Download Status Write: {}", ex.Message); }
+         }
+
+         // Tells it failed, by what went wrong on the way if anything did, which says more
+         Task Fail(string message) =>
+            Tell($"Failed: {message}\n", () => new DownloadService.Outcome(DownloadService.Outcome.Failed, Reason: reason ?? message.Trim()));
+
+         // Tells it's left out for a file of the library
+         Task Skip(Models.MediaContainer existing) =>
+            Tell($"Skipped: {JsonSerializer.Serialize(new { name = existing.Name, path = existing.Path, fullPath = existing.FullPath })}\n",
+               () => new DownloadService.Outcome(DownloadService.Outcome.Skipped, Name: existing.Name, Path: existing.Path, FullPath: existing.FullPath));
+
          try
          {
             Response.ContentType = "text/event-stream";
@@ -835,8 +895,11 @@ namespace Arcadeia.Controllers
             // report can arrive after the request has ended), so an unguarded write to a disposed
             // response would throw with nothing to catch it and end the process. Progress<float>, used
             // here before, was worse still: it posts each callback to the thread pool as an async void.
-            OrderedAsyncProgress<string> downloadingProgress = new(async value =>
+            downloadingProgress = new(async value =>
             {
+               // What went wrong last, as yt-dlp tells it
+               if (value.StartsWith("Error: ", StringComparison.Ordinal)) reason = value["Error: ".Length..].Trim();
+
                try { await WriteAsync(Response, value); }
                catch (Exception ex) { _logger.LogDebug("Dropped A Download Progress Write: {}", ex.Message); }
             });
@@ -854,13 +917,22 @@ namespace Arcadeia.Controllers
             {
                _logger.LogInformation("URL Skipped: {}, Already Downloaded As: {}", url, downloaded.FullPath);
 
-               string downloadedJson = JsonSerializer.Serialize(new { name = downloaded.Name, path = downloaded.Path, fullPath = downloaded.FullPath });
-               await WriteAsync(Response, $"Skipped: {downloadedJson}\n");
+               await Skip(downloaded);
 
                return;
             }
 
-            DownloadService.MediaInfo? info = await mediaFileDownloadService.GetMediaInfoAsync(url);
+            // Nor is one being downloaded already downloaded again alongside it
+            if (!reupload && !Claim(mediaFileDownloadService.ClaimPage(downloadCore, url), claims))
+            {
+               _logger.LogInformation("URL Refused: {}, Being Downloaded Already", url);
+
+               await Fail("The URL is being downloaded already.");
+
+               return;
+            }
+
+            DownloadService.MediaInfo? info = await mediaFileDownloadService.GetMediaInfoAsync(url, cancellationToken: tracking.Token);
             string? fileName = info?.FileName;
 
             // The same page under another address, such as a short link or one with a start time added,
@@ -875,37 +947,141 @@ namespace Arcadeia.Controllers
                {
                   _logger.LogInformation("URL Skipped: {}, Already Downloaded From: {}, As: {}", url, webpageUrl, downloaded.FullPath);
 
-                  string downloadedJson = JsonSerializer.Serialize(new { name = downloaded.Name, path = downloaded.Path, fullPath = downloaded.FullPath });
-                  await WriteAsync(Response, $"Skipped: {downloadedJson}\n");
+                  await Skip(downloaded);
+
+                  return;
+               }
+
+               if (!Claim(mediaFileDownloadService.ClaimPage(downloadCore, webpageUrl), claims))
+               {
+                  _logger.LogInformation("URL Refused: {}, Its Page Is Being Downloaded Already: {}", url, webpageUrl);
+
+                  await Fail("The URL is being downloaded already.");
 
                   return;
                }
             }
 
-            if (fileName != null)
+            // Reserves the name a file is to have in the folder, by what's to be done about one of the
+            // name that's there or being written already, or tells why it can't be had
+            async Task<string?> Reserve(string? name)
             {
-               if (conflict == UploadConflict.Overwrite)
+               // Without one validated output name we cannot reserve a destination or apply its
+               // conflict policy. Playlist imports need separate jobs, one for each media item.
+               if (!IsNameValid(name) || name!.Any(char.IsControl) || !IsPathAllowed(Path.Combine(path, name)))
                {
-                  // It shall be overwritten then.
-               }
-               else if (conflict == UploadConflict.Rename)
-               {
-                  fileName = GetUniqueFileName(path, fileName, false);
+                  await Fail("Could not resolve a single safe media filename. Retry with a URL for one media item.");
+
+                  return null;
                }
 
-               await WriteAsync(Response, $"Name: {fileName}\n");
+               if (conflict == UploadConflict.Rename)
+               {
+                  // A name is unique of the files there and of those still being downloaded there, and it's
+                  // claimed at once so no other download is given it in the meantime.
+                  do
+                  {
+                     name = GetUniqueFileName(path, name, false, mediaFileDownloadService.IsFileClaimed);
+                  }
+                  while (!Claim(mediaFileDownloadService.ClaimFile(Path.Combine(path, name)), claims));
+               }
+               else if (!Claim(mediaFileDownloadService.ClaimFile(Path.Combine(path, name)), claims))
+               {
+                  // Overwriting or rejecting a file that another download is still writing would only break both
+                  _logger.LogInformation("URL Refused: {}, Its File Is Being Downloaded To Already: {}", url, name);
+
+                  await Fail($"{name} is being downloaded already.");
+
+                  return null;
+               }
+
+               if (!IsPathAllowed(Path.Combine(path, name)))
+               {
+                  await Fail("The destination path is inaccessible.");
+
+                  return null;
+               }
+
+               if (conflict == UploadConflict.Reject && System.IO.File.Exists(Path.Combine(path, name)))
+               {
+                  await Fail("Destination file already exists.");
+
+                  return null;
+               }
+
+               return name;
+            }
+
+            // What yt-dlp is to name the file by
+            string template;
+
+            if (info is null)
+            {
+               // Nothing was learnt of the URL ahead of the download, as the look-up failed or gave up,
+               // which still goes ahead: it's named by what arrives, and its name is reserved then.
+               fileName = null;
+               template = "%(title)s.%(ext)s";
+
+               // Kept with the item, and shown should the download fail too
+               reason = "Looking the URL up failed or timed out.";
+               await Tell($"Error: {reason}\n");
+               await Tell($"Starting: {url}\n");
             }
             else
             {
-               fileName = "%(title)s.%(ext)s";
+               // One that was looked up and isn't of a single file, such as a playlist, is refused
+               if ((fileName = await Reserve(fileName)) == null) return;
+
+               template = fileName.Replace("%", "%%");
+
+               await Tell($"Name: {fileName}\n");
             }
 
-            string? file = await mediaFileDownloadService.DownloadMediaFileAsync(url, path, downloadingProgress, fileName, conflict == UploadConflict.Overwrite);
+            // Stage on the destination filesystem so the final rename is atomic. No downloader
+            // process receives the existing destination as its output location.
+            claims.Add(UploadStaging.Create(path, out var created));
+            staging = created;
+            System.IO.Directory.CreateDirectory(staging);
+            string? file = await mediaFileDownloadService.DownloadMediaFileAsync(url, staging, downloadingProgress, template, tracking.Token);
 
             if (file != null)
             {
+               // Only a file of this job's staging directory may be committed: the one the downloader
+               // ended with, which is of another name than it told ahead of the download when an
+               // option of the admin's has it converted, such as --remux-video.
+               var folder = Path.GetFullPath(staging);
+               var arrived = Path.GetFullPath(file);
+               if (Path.GetDirectoryName(arrived) != folder || !System.IO.File.Exists(arrived) ||
+                   new FileInfo(arrived).LinkTarget != null)
+                  throw new IOException("The downloader returned an unexpected output file.");
+
+               // What else it left is to be of the file, named after it, such as its subtitles or its
+               // thumbnail. Anything else is another media file, as of a playlist.
+               var arrivedName = Path.GetFileName(arrived);
+               // Compared as the composition of their letters is the same, which a file system may
+               // have changed of the names it lists.
+               var arrivedStem = Path.GetFileNameWithoutExtension(arrivedName).Normalize(System.Text.NormalizationForm.FormC);
+               var sidecars = System.IO.Directory.EnumerateFileSystemEntries(folder).Where(entry => DownloadService.FileKey(entry) != DownloadService.FileKey(arrived)).ToList();
+               if (sidecars.Any(entry => System.IO.Directory.Exists(entry) || !Path.GetFileName(entry).Normalize(System.Text.NormalizationForm.FormC).StartsWith(arrivedStem + ".", StringComparison.Ordinal)))
+                  throw new IOException("The downloader returned more than one media file. Retry with a URL for one media item.");
+
+               file = arrived;
+               tracking.Token.ThrowIfCancellationRequested();
+
+               // The name it arrived with is reserved when it's not the one that was
+               if ((arrivedName != fileName) && ((fileName = await Reserve(arrivedName)) == null)) return;
+
+               var destination = Path.Combine(path, fileName!);
+
+               // What went wrong on the way didn't keep it from arriving, and isn't why anything after
+               // it fails: neither a look-up that gave up nor an error yt-dlp got past. What's queued
+               // of its progress is seen to first, for none of it to be taken for the reason later.
+               await downloadingProgress.DrainAsync();
+               reason = null;
+
                // The content is only known now that the file is here, unlike that of an uploaded file.
-               Models.MediaContainer? existing = reupload ? null : FindExistingContent(file);
+               Models.MediaContainer? existing = reupload || (conflict == UploadConflict.Overwrite && System.IO.File.Exists(destination))
+                  ? null : FindExistingContent(file);
 
                if (existing != null)
                {
@@ -913,66 +1089,136 @@ namespace Arcadeia.Controllers
 
                   _logger.LogInformation("File Skipped: {}, Already In The Library As: {}", file, existing.FullPath);
 
-                  string existingJson = JsonSerializer.Serialize(new { name = existing.Name, path = existing.Path, fullPath = existing.FullPath });
-                  await WriteAsync(Response, $"Skipped: {existingJson}\n");
+                  await Skip(existing);
 
                   return;
                }
 
-               await WriteAsync(Response, $"Processing: {file}\n");
-               using MediaFile? mediaFile = _mediaLibrary.InsertMediaFile(file, processingProgress);
+               // Cancellation is accepted until this commit boundary; after it the caller gets
+               // TooLate and follows indexing to completion instead of deleting the destination.
+               if (!tracking.Seal()) tracking.Token.ThrowIfCancellationRequested();
+               if (!IsPathAllowed(destination)) throw new IOException("The destination path is inaccessible.");
+               System.IO.File.Move(file, destination, overwrite: conflict == UploadConflict.Overwrite);
+               file = destination;
+
+               // Before it's indexed, as its subtitles are read from beside it
+               MoveSidecars(sidecars, arrivedStem, Path.GetFileNameWithoutExtension(fileName!), path, conflict == UploadConflict.Overwrite);
+
+               await Tell($"Processing: {file}\n");
+               MediaFile? mediaFile = _mediaLibrary.InsertMediaFile(file, processingProgress);
                if (mediaFile != null)
                {
                   // Indexed along with the file when it's disposed of, as it's only known here. The address of
                   // the page is kept rather than the one given, for any other address of it to be found by.
-                  mediaFile.Url = string.IsNullOrEmpty(webpageUrl) ? url : webpageUrl;
-                  string mediaFileJson = JsonSerializer.Serialize(mediaFile.Model);
-                  await WriteAsync(Response, $"Result: {mediaFileJson}\n");
+                  string mediaFileJson;
+                  DownloadService.Outcome completed;
+                  using (mediaFile)
+                  {
+                     mediaFile.Url = string.IsNullOrEmpty(webpageUrl) ? url : webpageUrl;
+                     mediaFileJson = JsonSerializer.Serialize(mediaFile.Model);
+                     completed = new DownloadService.Outcome(DownloadService.Outcome.Succeeded, Name: mediaFile.Model.Name, Path: mediaFile.Model.Path, FullPath: mediaFile.Model.FullPath);
+                  }
+                  // Disposal indexes the file. Only now may success be recorded or sent.
+                  await processingProgress.DrainAsync();
+                  outcome = completed;
+                  await Tell($"Result: {mediaFileJson}\n");
                }
                else
                {
-                  await WriteAsync(Response, "Failed: Failed to process the media file.\n");
+                  await Fail("Failed to process the media file.");
                }
             }
             else
             {
-               await WriteAsync(Response, "Failed: Media file downloading failed.\n");
+               await Fail("Media file downloading failed.");
             }
          }
-         catch (DownloadService.FileAlreadyDownloadedException ex)
+         catch (OperationCanceledException) when (tracking.Token.IsCancellationRequested)
          {
-            await WriteAsync(Response, $"Failed: {ex.Message}\n");
-            _logger.LogError("Failed To Download URL: {}, Because: {}", url, ex.Message);
-            _logger.LogDebug("{Exception}", ex.ToString());
+            _logger.LogInformation("URL Download Cancelled: {}", url);
+
+            outcome = new DownloadService.Outcome(DownloadService.Outcome.Cancelled);
+
+            // The page that cancelled it has usually stopped reading by now
+            try { await WriteAsync(Response, "Failed: The download was cancelled.\n"); }
+            catch (Exception ex) { _logger.LogDebug("Dropped The Cancellation Write: {}", ex.Message); }
          }
          catch (System.Exception ex)
          {
-            await WriteAsync(Response, $"Failed: {ex.Message}\n");
+            await Fail(ex.Message);
             _logger.LogError("Failed To Download URL: {}, Because: {}", url, ex.Message);
             _logger.LogDebug("{Exception}", ex.ToString());
+
             throw;
          }
          finally
          {
+            // Kept before the download stops being told of as running, so a page asking after it
+            // finds one or the other
+            mediaFileDownloadService.Remember(downloadCore, url, path, outcome ?? new DownloadService.Outcome(DownloadService.Outcome.Failed, Reason: reason ?? "The download ended unexpectedly."));
+
+            if (staging != null)
+            {
+               try { System.IO.Directory.Delete(staging, recursive: true); }
+               catch (Exception ex) { _logger.LogWarning("Failed to clean upload staging: {}", ex.Message); }
+            }
+            foreach (var claim in claims) claim.Dispose();
+
             _downloadsPerUser.AddOrUpdate(downloadCore, 0, (_, count) => count - 1);
             System.Threading.Interlocked.Decrement(ref _downloads);
          }
       }
 
-      [HttpHead]
-      [Route("upload")]
-      public IActionResult Uploading([FromQuery] String url, [FromQuery] string path)
+      /// <summary>
+      /// Moves what a URL download left beside its file, such as its subtitles or its thumbnail, to
+      /// beside the file in the library, named after it as they were. None of them replaces a file
+      /// that's there unless the download itself does, and none of them fails the download.
+      /// </summary>
+      /// <param name="sidecars">The files left beside the downloaded one.</param>
+      /// <param name="arrivedStem">The name the downloaded file arrived with, without its extension.</param>
+      /// <param name="stem">The name it has in the library, without its extension.</param>
+      /// <param name="path">The folder it's in.</param>
+      /// <param name="overwrite">Whether a file that's there is replaced.</param>
+      private void MoveSidecars(IEnumerable<string> sidecars, string arrivedStem, string stem, string path, bool overwrite)
       {
-         IDownloadService? mediaFileDownloadService = _services.GetService<IDownloadService>();
-
-         if (mediaFileDownloadService == null)
+         foreach (var sidecar in sidecars)
          {
-            return Problem(title: "Download service is unavailable.");
+            try
+            {
+               var name = stem + Path.GetFileName(sidecar).Normalize(System.Text.NormalizationForm.FormC)[arrivedStem.Length..];
+               var target = Path.Combine(path, name);
+
+               if ((new FileInfo(sidecar).LinkTarget != null) || !IsNameValid(name) || name.Any(char.IsControl) || !IsPathAllowed(target))
+               {
+                  _logger.LogWarning("Left Out What Was Downloaded Beside A File: {}", sidecar);
+
+                  continue;
+               }
+
+               if (System.IO.Directory.Exists(target) || (!overwrite && System.IO.File.Exists(target)))
+               {
+                  _logger.LogWarning("Left Out What Was Downloaded Beside A File: {}, As It's There Already: {}", sidecar, target);
+
+                  continue;
+               }
+
+               System.IO.File.Move(sidecar, target, overwrite);
+            }
+            catch (Exception ex)
+            {
+               _logger.LogWarning("Failed To Keep What Was Downloaded Beside A File: {}, Because: {}", sidecar, ex.Message);
+            }
          }
+      }
 
-         bool downloading = mediaFileDownloadService.Downloading(url, path);
+      /// <summary>Keeps a claim to be let go of with the others, or tells it wasn't had.</summary>
+      private static bool Claim(IDisposable? claim, List<IDisposable> claims)
+      {
+         if (claim is null) return false;
 
-         return downloading ? Ok() : NotFound();
+         claims.Add(claim);
+
+         return true;
       }
 
       // GET: /api/library/metadata/{id}

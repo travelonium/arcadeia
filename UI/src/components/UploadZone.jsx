@@ -25,11 +25,73 @@ import { Component } from 'react';
 import { connect } from "react-redux";
 import { toast } from 'react-toastify';
 import Badge from 'react-bootstrap/Badge';
-import { checksum, findExisting } from '../checksum';
+import { readUploadLines, readDirectoryEntries } from '../uploadStream';
+import { checksum, findExisting, findByFullPath, findUploaded } from '../checksum';
 import { extract, withRouter, encodePath } from '../utils';
 import { Container, Row, Col } from 'react-bootstrap';
-import { selectAll, selectActive, selectQueued, selectSucceeded, selectFailed, selectReupload, selectConflict } from '../features/ui/selectors';
-import { queueUpload, startUploadThunk, updateUpload, switchUploadState, switchUploadStateThunk } from '../features/ui/slice';
+import { selectAll, selectActive, selectQueued, selectFailed, selectReupload, selectConflict } from '../features/ui/selectors';
+import { queueUpload, startUploadThunk, updateUpload, clearUploadProgress, removeUploads, switchUploadState, switchUploadStateThunk, pauseUploads } from '../features/ui/slice';
+
+// The URL downloads this page is reading the progress of, which carry on while the upload zone is
+// unmounted (e.g. for the settings) and aren't to be watched another way when it's mounted again,
+// each with what stops reading it when it's cancelled
+const streaming = new Map();
+
+// The files this page is uploading, from being checked against the library until the server has them,
+// each with what stops it when it's cancelled. One that's active and not here was lost with the page.
+const sending = new Map();
+
+// The upload zone that's mounted, if any, which the URL downloads read since an earlier one hand over
+// to when their progress is lost, as the one that started them isn't there to ask after them
+let mounted = null;
+
+// How far the clocks of the page and of the server may be apart, when what the server did is told
+// apart from what it did before an upload started
+const CLOCK_SKEW = 2 * 60 * 1000;
+
+// The file uploads and URL downloads taken off the list while the server carried on with them, by what
+// stops them, which have nothing left to tell the list
+const dismissed = new WeakSet();
+
+// How long the address of the index is waited for, to tell whether a lost file upload made it
+const SETTLE_ATTEMPTS = 10;
+const SETTLE_INTERVAL = 1000;
+
+// How many times and how often a lost file upload is looked for in the library, as the server may
+// still be adding it
+const SETTLE_LOOKUPS = 24;
+const SETTLE_LOOKUP_INTERVAL = 5000;
+
+// How often a URL download this page has lost the progress of is asked after, how much longer apart
+// at most while there's no telling, and how many times in a row there may be none before it's given up
+const WATCH_INTERVAL = 5000;
+const WATCH_INTERVAL_MAX = 60000;
+const WATCH_ATTEMPTS = 10;
+
+// What tells the queue is paused, shown once at a time
+const PAUSED_TOAST = "uploads-paused";
+
+// The images and videos a dropped link may be of, by their MIME type, with the extension of each
+const MEDIA_EXTENSIONS = {
+    'image/jpeg': '.jpg',
+    'image/png': '.png',
+    'image/gif': '.gif',
+    'image/bmp': '.bmp',
+    'image/svg+xml': '.svg',
+    'image/webp': '.webp',
+    'image/tiff': '.tiff',
+    'image/heic': '.heic',
+    'video/mp4': '.mp4',
+    'video/mpeg': '.mpeg',
+    'video/quicktime': '.mov',
+    'video/webm': '.webm',
+    'video/ogg': '.ogv',
+    'video/x-msvideo': '.avi',
+    'video/x-ms-wmv': '.wmv',
+    'video/3gpp': '.3gp',
+    'video/3gpp2': '.3g2',
+    'video/x-matroska': '.mkv'
+};
 
 export class UploadZone extends Component {
 
@@ -38,6 +100,11 @@ export class UploadZone extends Component {
     constructor(props) {
         super(props);
         this.uploadTimeout = null;
+        // the URL downloads being asked after, by their key, each with its timer
+        this.watching = new Map();
+
+        // and of the file uploads lost with the page, waiting for the address of the index
+        this.settling = new Map();
         // the files taken from the queue so far in their order, as the ones on their way to the server
         // or just arrived aren't in the index yet
         this.taken = [];
@@ -62,10 +129,6 @@ export class UploadZone extends Component {
 
     get all() {
         return this.props.ui.uploads.all.filter(item => item.timestamp >= this.state.timestamp);
-    }
-
-    get started() {
-        return this.props.ui.uploads.all.filter(item => (item.timestamp >= this.state.timestamp) && (item.state !== 'queued'));
     }
 
     get queued() {
@@ -105,6 +168,7 @@ export class UploadZone extends Component {
     }
 
     async componentDidMount() {
+        mounted = this;
         const started = await this.sessionStartedTimestamp();
         const active = this.props.ui.uploads.active.filter(item => item.timestamp < started);
         const queued = this.props.ui.uploads.queued.filter(item => item.timestamp < started);
@@ -116,17 +180,23 @@ export class UploadZone extends Component {
             // start a fresh batch so the previously finished uploads don't count toward its total
             timestamp: Math.min(Date.now(), ...running.map(item => item.timestamp), ...waiting.map(item => item.timestamp))
         }, () => {
-            // go through the list of active uploads and set the stale items to failed
-            active.forEach((item) => {
-                if (item.url) {
-                    this.isUploading(item.url, item.path)
-                        .then((uploading) => {
-                            if (!uploading) {
-                                const key = item.path + item.url;
-                                // set the item's state to 'failed'
-                                this.props.dispatch(switchUploadState({ key: key, to: 'failed' }));
-                            }
-                        });
+            // the URL downloads whose progress was lost with the page, of an earlier session or of this
+            // one, are asked after until the server is done with them
+            [...active, ...running].forEach((item) => {
+                if (item.url && !streaming.has(item.path + item.url)) this.watch(item);
+            });
+            // the file uploads lost with the page are found in the library, or failed
+            this.props.ui.uploads.active.forEach((item) => {
+                if (!item.url && !sending.has(item.key)) {
+                    // nor is how far it had been sent how far it is
+                    this.props.dispatch(clearUploadProgress({ key: item.key }));
+                    this.settle(item);
+                }
+            });
+            // and the queued files have nothing left to send once the page was closed
+            this.props.ui.uploads.queued.forEach((item) => {
+                if (!item.url && !(item.file instanceof File)) {
+                    this.fail(item.key, "The page was closed before it was uploaded, so the file is to be picked again.");
                 }
             });
             // update the timestamps of the queued items to enable them to be processed
@@ -142,6 +212,299 @@ export class UploadZone extends Component {
         });
     }
 
+    componentWillUnmount() {
+        if (mounted === this) mounted = null;
+        this.watching.forEach(entry => clearTimeout(entry.timer));
+        this.watching.clear();
+        this.settling.forEach(timer => clearTimeout(timer));
+        this.settling.clear();
+    }
+
+    /**
+     * Ask after a URL download whose progress this page lost, e.g. with a reload or a broken
+     * connection, until the server is done with it, and leave it as it ended there.
+     * @param {string} lost What's said of it when the server knows nothing of it, if not that its
+     * progress was lost.
+     */
+    watch(item, lost = undefined) {
+        const key = item.path + item.url;
+        if (this.watching.has(key)) return;
+        // what tells this watch from one of the same download started after it, e.g. by a cancellation
+        // that came too late, so that an answer still on its way to this one doesn't go on asking
+        const entry = { timer: null, failures: 0 };
+        const end = (outcome) => {
+            this.watching.delete(key);
+            this.conclude(key, item.path, outcome);
+            // its slot is free again
+            this.upload(null, true);
+        };
+        const check = () => {
+            this.downloadStatus(item.url, item.path).then((outcome) => {
+                // unmounted, watched no longer or watched anew
+                if (this.watching.get(key) !== entry) return;
+                if (outcome === null) {
+                    // a blip mustn't fail it, so it's asked again, later each time and not forever
+                    if (++entry.failures >= WATCH_ATTEMPTS) return end({ state: 'unreachable' });
+                    entry.timer = setTimeout(check, Math.min(WATCH_INTERVAL * 2 ** (entry.failures - 1), WATCH_INTERVAL_MAX));
+                    return;
+                }
+                entry.failures = 0;
+                if (outcome.state === 'running') {
+                    this.props.dispatch(updateUpload({ key: key, value: { status: "Running on the Server..." } }));
+                    entry.timer = setTimeout(check, WATCH_INTERVAL);
+                    return;
+                }
+                outcome = this.attempt(item, outcome);
+                end((outcome.state === 'unknown' && lost) ? { ...outcome, reason: lost } : outcome);
+            });
+        };
+        this.watching.set(key, entry);
+        // how far it was when it was last heard of isn't how far it is, which the server doesn't tell
+        this.props.dispatch(clearUploadProgress({ key }));
+        check();
+    }
+
+    /**
+     * How the attempt of an item at a URL download ended by what the server says of the URL, which
+     * is of an unknown state when that's how an earlier attempt ended.
+     */
+    attempt(item, outcome) {
+        const earlier = outcome.endedAt && (Date.parse(outcome.endedAt) < item.timestamp - CLOCK_SKEW);
+        return earlier ? { state: 'unknown' } : outcome;
+    }
+
+    /**
+     * Leave an upload failed, saying why.
+     * @param {string} status What it's shown to be at, if not what it was at last.
+     */
+    fail(key, error, status = undefined) {
+        this.props.dispatch(switchUploadState({ key, to: 'failed' }));
+        this.props.dispatch(updateUpload({ key, value: status ? { status, error } : { error } }));
+    }
+
+    /**
+     * Leave an upload skipped for the file of the library that has its content.
+     */
+    skip(key, existing) {
+        this.props.dispatch(switchUploadState({ key, to: 'skipped' }));
+        this.props.dispatch(updateUpload({ key, value: { existing, status: "Already in the Library" } }));
+    }
+
+    /**
+     * Leave an upload succeeded, by the name it has in the library if that's known.
+     */
+    succeed(key, name = undefined) {
+        this.props.dispatch(switchUploadState({ key, to: 'succeeded' }));
+        this.props.dispatch(updateUpload({ key, value: { status: "Upload Complete", ...(name ? { name } : {}) } }));
+    }
+
+    /**
+     * Have the grid reloaded for a file that arrived in the current folder or one right under it.
+     */
+    arrived(path, name) {
+        if ((path === this.path) || pb.normalize(pb.dirname(path) + "/") === this.path) this.props.onUploadComplete?.(name);
+    }
+
+    /**
+     * Leave an upload as the server says it ended.
+     * @param {object} outcome The state it ended in, with the reason it failed or the file it's in the
+     * library as, or one of an unknown state when nothing's known of it.
+     */
+    conclude(key, path, outcome) {
+        switch (outcome.state) {
+            case 'succeeded':
+                this.succeed(key, outcome.name);
+                this.arrived(path, outcome.name);
+                break;
+            case 'skipped':
+                this.skip(key, { name: outcome.name, path: outcome.path, fullPath: outcome.fullPath });
+                break;
+            case 'cancelled':
+                this.fail(key, "Cancelled.", "Cancelled");
+                break;
+            case 'failed':
+                this.fail(key, outcome.reason || "It failed on the server.");
+                break;
+            case 'unreachable':
+                this.fail(key, "The server couldn't be asked how it ended. A retry skips it if it made it to the library.");
+                break;
+            default:
+                this.fail(key, outcome.reason || "Its progress was lost with the page, and the server no longer knows how it ended. A retry skips it if it made it to the library.");
+                break;
+        }
+    }
+
+    /**
+     * Settle a file upload whose progress was lost with the page, which can't go on as the file is gone
+     * with it: it made it if the library has a file of its size written to its folder since, whatever
+     * the server named it, otherwise it failed. The server may still be adding it, so it's looked for
+     * a while before it's given up on.
+     */
+    settle(item, attempt = 0, lookup = 0) {
+        const key = item.key;
+        const solr = this.props.settings?.Solr?.URL;
+        // the settings may not be in yet when the page is opened
+        if (!solr && attempt < SETTLE_ATTEMPTS) {
+            this.settling.set(key, setTimeout(() => this.settle(item, attempt + 1), SETTLE_INTERVAL));
+            return;
+        }
+        this.settling.delete(key);
+        const fail = (error) => {
+            this.fail(key, error);
+            this.upload(null, true);
+        };
+        if (!solr || !item.name || !item.path) return fail("The page was closed before it was known whether it was uploaded.");
+        // whether it's still this one's to settle: not unmounted, and neither cancelled nor taken off
+        // the list while it was looked for
+        const pending = () => (mounted === this) && this.props.ui.uploads.active.some(active => active.key === key);
+        // looked for again unless that's been done long enough
+        const again = (error) => {
+            if (lookup + 1 >= SETTLE_LOOKUPS) return fail(error);
+            this.props.dispatch(updateUpload({ key: key, value: { status: "Looking for It in the Library..." } }));
+            this.settling.set(key, setTimeout(() => this.settle(item, attempt, lookup + 1), SETTLE_LOOKUP_INTERVAL));
+        };
+        const since = item.timestamp - CLOCK_SKEW;
+        // by the name it was sent with, which a file that was there before it isn't the one uploaded,
+        // then by its size as the server gave it another name when there was one, if its size was kept
+        findByFullPath(pb.join(item.path, item.name), solr)
+        .then(found => (Date.parse(found?.dateModified) >= since) ? found : null)
+        .then(found => (found || !(item.size > 0)) ? found : findUploaded({ path: item.path, name: item.name, size: item.size, since }, solr))
+        .then((found) => {
+            if (!pending()) return;
+            if (!found) return again("The page was closed before it was uploaded, unless it's still being added to the library.");
+            this.succeed(key, found.name ?? item.name);
+            this.upload(null, true);
+        })
+        .catch((error) => {
+            console.warn("Failed to look the file up in the library:", error);
+            if (!pending()) return;
+            again("The page was closed before it was known whether it was uploaded.");
+        });
+    }
+
+    /**
+     * Cancel everything that's active and can still be stopped, as each is by {@link cancel}.
+     */
+    cancelAll() {
+        // the queued ones would start in the slots freed, so they wait to be resumed, which is said as
+        // what's added later waits behind them
+        if (this.props.ui.uploads.queued.length > 0) {
+            this.props.dispatch(pauseUploads(true));
+            this.tellPaused();
+        }
+        this.props.ui.uploads.active
+            .filter(item => !item.status?.startsWith("Processing"))
+            .forEach(item => this.cancel(item.key));
+    }
+
+    /**
+     * Tell that the queue is paused, for whoever has left the Uploads dialog where it's resumed.
+     */
+    tellPaused() {
+        toast.info("The queued uploads are paused. Resume them in the Uploads dialog.", { toastId: PAUSED_TOAST });
+    }
+
+    /**
+     * Stop following an active upload on this page, be it read, sent, asked after or looked for.
+     * @param {boolean} abort Whether its request is dropped too, rather than left as it is.
+     * @returns What stops its request, if it has one.
+     */
+    release(item, abort = true) {
+        const key = item.key;
+        const requests = item.url ? streaming : sending;
+        const controller = requests.get(key);
+        if (abort) controller?.abort();
+        requests.delete(key);
+        if (item.url) {
+            clearTimeout(this.watching.get(key)?.timer);
+            this.watching.delete(key);
+        } else {
+            clearTimeout(this.settling.get(key));
+            this.settling.delete(key);
+        }
+        return controller;
+    }
+
+    /**
+     * The address a URL download is asked after or cancelled at.
+     */
+    downloadTarget(url, path) {
+        const target = new URL("/api/downloads", window.location.origin);
+        target.searchParams.set('path', path);
+        target.searchParams.set('url', url);
+        return target.toString();
+    }
+
+    /**
+     * Take an active upload off the list whatever it's at, e.g. one nothing more is heard of or that
+     * the server won't cancel. A file still being sent is stopped, as it wouldn't be heard of again;
+     * what the server has is left to it: a file sent in whole or a URL download, which it carries on with.
+     */
+    dismiss(key) {
+        const item = this.props.ui.uploads.active.find(item => item.key === key);
+        if (!item) return;
+        const controller = (item.url ? streaming : sending).get(key);
+        if (controller) dismissed.add(controller);
+        // reading the progress of a URL download is all that's stopped, and a file sent in whole has
+        // its request left as it is for the server to add it to the library
+        this.release(item, !!item.url || !item.status?.startsWith("Processing"));
+        this.taken = this.taken.filter(taken => taken.key !== key);
+        this.props.dispatch(removeUploads({ key: key }));
+        // its slot is free again
+        this.upload(null, true);
+    }
+
+    /**
+     * Cancel an upload: stop sending a file, which leaves nothing on the server as it only takes it
+     * in whole, or stop following a URL download and have the server stop it, and leave it failed
+     * saying why.
+     */
+    async cancel(key) {
+        const item = this.props.ui.uploads.active.find(item => item.key === key);
+        if (!item) return;
+        if (!item.url) {
+            // sent in whole, it's the server's to add to the library, which dropping the request
+            // now may or may not stop
+            if (item.status?.startsWith("Processing")) return;
+            this.release(item);
+            this.taken.filter(taken => taken.key === key).forEach(taken => taken.finish?.(null));
+            this.taken = this.taken.filter(taken => taken.key !== key);
+            this.fail(key, "Cancelled.", "Cancelled");
+            this.upload(null, true);
+            return;
+        }
+        this.release(item);
+        let error = "Cancelled.";
+        try {
+            const response = await fetch(this.downloadTarget(item.url, item.path), { method: "DELETE" });
+            if (response.status === 409) {
+                // its file is being added to the library, which isn't stopped half-way: it's followed
+                // as one whose progress was lost, as reading it was stopped already
+                this.props.dispatch(updateUpload({ key: key, value: { status: "Too Late to Cancel..." } }));
+                this.watch(item);
+                return;
+            }
+            if (response.status === 404) {
+                // the server never had it or had just finished with it, in which case it's left as it
+                // ended there rather than cancelled, as reading how it ended was stopped already
+                const outcome = await this.downloadStatus(item.url, item.path);
+                const ended = outcome ? this.attempt(item, outcome) : null;
+                if (ended?.state === 'running') return this.watch(item);
+                if (['succeeded', 'skipped', 'failed'].includes(ended?.state)) {
+                    this.conclude(key, item.path, ended);
+                    this.upload(null, true);
+                    return;
+                }
+            } else if (!response.ok) throw new Error(response.statusText);
+        } catch (e) {
+            console.error("Failed to cancel the download on the server:", e);
+            error = "Cancelled here, but the server couldn't be told and may finish it anyway.";
+        }
+        this.fail(key, error, "Cancelled");
+        // its slot is free again
+        this.upload(null, true);
+    }
+
     isValidHttpUrl(string) {
         let url;
         try {
@@ -152,24 +515,21 @@ export class UploadZone extends Component {
         return url.protocol === "http:" || url.protocol === "https:";
     }
 
-    async isUploading(url, path) {
+    /**
+     * Where the server is at with a URL download: running, or how it ended, of an unknown state when
+     * it knows nothing of it, or null when there's no telling, e.g. offline.
+     */
+    async downloadStatus(url, path) {
         try {
-            const target = new URL("/api/library/upload", window.location.origin);
-            target.searchParams.set('path', path);
-            target.searchParams.set('url', url);
-            const response = await fetch(target.toString(), {
-                method: "HEAD"
-            });
-            if (response.ok) {
-                return true;
-            } else if (response.status === 404) {
-                return false;
-            } else {
-                throw new Error(response.statusText);
-            }
+            const response = await fetch(this.downloadTarget(url, path), { headers: { 'Accept': 'application/json' } });
+            if (response.ok) return await response.json();
+            if (response.status === 404) return { state: 'unknown' };
+            // signed out or not allowed, which asking again doesn't change
+            if (response.status === 401 || response.status === 403) return { state: 'unreachable' };
+            throw new Error(response.statusText);
         } catch (error) {
             console.error(error.message);
-            return false;
+            return null;
         }
     }
 
@@ -205,11 +565,15 @@ export class UploadZone extends Component {
                         key: pb.join(path, item.name),
                         value: {
                             name: item.name,
+                            // kept to find it in the library by, should it be lost with the page
+                            size: item.size,
                             file: item,
                             path: path,
                         }
                     }));
                 }
+                // it won't start until the queue is resumed
+                if (this.props.ui.uploads.paused) this.tellPaused();
                 this.upload(null, true);
             }
             let process = (item, path) => {
@@ -232,11 +596,9 @@ export class UploadZone extends Component {
                 } else if (item.isDirectory) {
                     let dirReader = item.createReader();
                     const subPath = pb.normalize(pb.join(path, item.name) + "/");
-                    dirReader.readEntries(entries => {
-                        entries.forEach(entry => {
-                            traverse(entry, subPath);
-                        });
-                    });
+                    readDirectoryEntries(dirReader, entries => {
+                        entries.forEach(entry => traverse(entry, subPath));
+                    }).catch(error => toast.error(`Could not read folder ${item.name}: ${error.message}`));
                 }
             };
             items.forEach(item => {
@@ -307,7 +669,10 @@ export class UploadZone extends Component {
         const value = await checksum(file, onProgress);
         for (const item of earlier) {
             item.checksum ??= await checksum(item.file);
-            if (item.checksum === value) return { name: item.file.name, path: item.path, fullPath: pb.join(item.path, item.file.name) };
+            if (item.checksum === value) {
+                const uploaded = await item.completion;
+                if (uploaded) return uploaded;
+            }
         }
         return null;
     }
@@ -317,10 +682,13 @@ export class UploadZone extends Component {
      * @param {boolean} force Whether to upload it even then.
      */
     uploadFile(file, key, path, force = false) {
-        const taken = { file, path, skipped: false };
+        const taken = { file, path, key, skipped: false };
+        taken.completion = new Promise(resolve => { taken.finish = resolve; });
         this.taken.push(taken);
-        if (force || this.props.ui.uploads.reupload) return this.sendFile(file, key, path);
-        const index = this.started.length;
+        const controller = new AbortController();
+        sending.set(key, controller);
+        const send = () => this.sendFile(file, key, path, controller).then(taken.finish, () => taken.finish(null));
+        if (force || this.props.ui.uploads.reupload) return send();
         this.props.dispatch(updateUpload({
             key: key,
             value: {
@@ -328,19 +696,22 @@ export class UploadZone extends Component {
                 path: path
             }
         }));
-        this.onUploadProgress(key, index, "Checking...", file.name, 0.0);
-        this.findExisting(file, this.onUploadProgress.bind(this, key, index, "Checking...", file.name))
+        this.onUploadProgress(key, "Checking...", file.name, 0.0);
+        this.findExisting(file, this.onUploadProgress.bind(this, key, "Checking...", file.name))
         .catch((error) => {
             // it's uploaded like any other when there's no telling
             console.warn("Failed to look the file up in the library:", error);
             return null;
         })
         .then((existing) => {
-            if (!existing) return this.sendFile(file, key, path);
+            // cancelled while it was being checked, which has seen to the item itself
+            if (controller.signal.aborted) { taken.finish(null); return; }
+            if (!existing) return send();
+            sending.delete(key);
             console.log("Already in the Library:", file.name, "as", existing.fullPath);
             taken.skipped = true;
-            this.props.dispatch(switchUploadState({ key: key, to: 'skipped' }));
-            this.props.dispatch(updateUpload({ key: key, value: { existing, status: "Already in the Library" } }));
+            taken.finish(existing);
+            this.skip(key, existing);
             // next!
             this.upload(null, true);
         });
@@ -348,9 +719,8 @@ export class UploadZone extends Component {
         this.upload(null, true);
     }
 
-    sendFile(file, key, path) {
-        const fileName = file.name;
-        const index = this.started.length;
+    sendFile(file, key, path, controller = new AbortController()) {
+        sending.set(key, controller);
         let data = new FormData();
         data.append('files', file, pb.join(path, file.name));
         this.props.dispatch(updateUpload({
@@ -360,7 +730,7 @@ export class UploadZone extends Component {
                 path: path
             }
         }));
-        this.onUploadProgress(key, index, "Uploading...", file.name, 0.0);
+        this.onUploadProgress(key, "Uploading...", file.name, 0.0);
         let subtitle = file.name;
         let config = {
             headers: {
@@ -369,54 +739,57 @@ export class UploadZone extends Component {
             validateStatus: (status) => {
                 return (status === 200);
             },
-            onUploadProgress: this.onUploadFileProgress.bind(this, key, index, "Uploading...", subtitle),
+            onUploadProgress: this.onUploadFileProgress.bind(this, key, "Uploading...", subtitle),
+            signal: controller.signal,
         };
         const onShowUploadProgress = (item, fullPath, progress) => {
-            if (item === key) {
-                this.onUploadFileProgress(key, index, "Processing...", pb.basename(fullPath), progress)
-            };
+            if (item === key && !dismissed.has(controller)) {
+                this.onUploadFileProgress(key, "Processing...", pb.basename(fullPath), progress);
+            }
         };
-        this.props.signalRConnection?.on("ShowUploadProgress", onShowUploadProgress.bind(this));
+        const connection = this.props.signalRConnection;
+        connection?.on("ShowUploadProgress", onShowUploadProgress);
         const target = new URL("/api/library" + encodePath(path), window.location.origin);
         target.searchParams.set('conflict', this.props.ui.uploads.conflict);
-        axios.post(target.toString(), data, config)
+        const request = axios.post(target.toString(), data, config)
         .then((response) => {
-            subtitle = extract(file.name, response, 'data', 0, 'name');
-            this.onUploadFileProgress(key, index, "Upload Complete", subtitle, 1.0);
-            // set the successfully uploaded item's state to 'succeeded'
-            this.props.dispatch(switchUploadState({ key: key, to: 'succeeded' }));
-            // reload the grid items if the uploaded file's path is the current path or is in a subdirectory of the current path
-            if ((path === this.path) || pb.normalize(pb.dirname(path) + "/") === this.path) {
-                if (this.props.onUploadComplete !== undefined) this.props.onUploadComplete(fileName);
+            const uploaded = response.data?.[0];
+            if (!uploaded?.name || !uploaded?.fullPath) throw new Error("The server did not confirm the uploaded file.");
+            // taken off the list meanwhile, where another of its key may be by now
+            if (dismissed.has(controller)) {
+                this.arrived(path, uploaded.name);
+                return uploaded;
             }
+            subtitle = uploaded.name;
+            this.onUploadFileProgress(key, "Upload Complete", subtitle, 1.0);
+            this.props.dispatch(switchUploadState({ key: key, to: 'succeeded' }));
+            this.arrived(path, uploaded.name);
             // next!
             this.upload(null, true);
+            return uploaded;
         })
         .catch(error => {
+            // cancelled or taken off the list, which has seen to the item itself
+            if (controller.signal.aborted || dismissed.has(controller)) return;
             console.error(error);
             let message = "Upload Failed";
-            if (error.response) {
-                // the client was given an error response (5xx, 4xx)
-                let title = extract(null, error.response, 'data', 'title');
-                if (title) message += " (" + title + ")";
-            } else if (error.request) {
-                // the client never received a response, and the request was never left
-            } else {
-                // well, something else must've happened
-            }
-            this.onUploadFileProgress(key, null, message, subtitle, null);
+            // the title of the error response the client was given (5xx, 4xx), if it was given one
+            const title = error.response ? extract(null, error.response, 'data', 'title') : null;
+            if (title) message += " (" + title + ")";
+            this.onUploadFileProgress(key, message, subtitle, null);
             // it didn't make it to the library, so the files after it aren't left out for it
             this.taken = this.taken.filter(item => item.file !== file);
-            // set the failed upload item's state to 'failed'
-            this.props.dispatch(switchUploadState({ key: key, to: 'failed' }));
+            this.fail(key, message);
             // process any remaining queued items
             this.upload(null, true);
         })
         .finally(() => {
-            this.props.signalRConnection?.off("ShowUploadProgress", onShowUploadProgress);
+            if (sending.get(key) === controller) sending.delete(key);
+            connection?.off("ShowUploadProgress", onShowUploadProgress);
         });
         // process any remaining queued items
         this.upload(null, true);
+        return request;
     }
 
     /**
@@ -426,7 +799,6 @@ export class UploadZone extends Component {
      * @param {boolean} force Whether to upload it again even then.
      */
     uploadUrl(url, key, path, force = false) {
-        const index = this.started.length;
         this.props.dispatch(updateUpload({
             key: key,
             value: {
@@ -434,112 +806,120 @@ export class UploadZone extends Component {
                 path: path
             }
         }));
-        this.onUploadProgress(key, index, "Resolving...", url, 0.0);
+        this.onUploadProgress(key, "Resolving...", url, 0.0);
         let title;
-        // eslint-disable-next-line
+        // what the server says it's in the library as, without which it isn't known to have made it
         let result;
         let fileName;
         let subtitle = url;
         let progress = null;
         let existing = null;
+        // what the server said went wrong, more telling than the failure it ends with
+        let reason = null;
         const target = new URL("/api/library/upload", window.location.origin);
         target.searchParams.set('reupload', force || this.props.ui.uploads.reupload);
         target.searchParams.set('conflict', this.props.ui.uploads.conflict);
         target.searchParams.set('path', path);
         target.searchParams.set('url', url);
-        fetch(target.toString())
-        .then((response) => {
+        const controller = new AbortController();
+        streaming.set(key, controller);
+        fetch(target.toString(), { signal: controller.signal })
+        .then(async (response) => {
+            if (response.ok === false) {
+                // the server says why in a line of its own, which what a proxy answers with isn't
+                let why = null;
+                try {
+                    why = (await response.text?.())?.split('\n').map(line => line.trim().match(/^Failed:\s(.+)$/)?.[1]).find(Boolean) ?? null;
+                } catch { /* nothing more is known than the status */ }
+                throw Object.assign(new Error(why ?? `Upload request failed (${response.status}).`), { told: true });
+            }
             let show = true;
-            const reader = response.body.getReader();
-            const process = ({ done, value: chunk }) => {
-                if (done && existing) {
-                    console.log("Already in the Library:", url, "as", existing.fullPath);
-                    this.props.dispatch(switchUploadState({ key: key, to: 'skipped' }));
-                    this.props.dispatch(updateUpload({ key: key, value: { existing, status: "Already in the Library" } }));
-                    // next!
-                    this.upload(null, true);
-                    return;
-                }
-                if (done) {
-                    progress = 1.0;
-                    title = "Upload Complete";
-                    this.onUploadProgress(key, index, title, subtitle, progress);
-                    // set the successfully uploaded item's state to 'succeeded'
-                    this.props.dispatch(switchUploadState({ key: key, to: 'succeeded' }));
-                    // reload the grid items if the uploaded file's path is the current path or is in a subdirectory of the current path
-                    if ((path === this.path) || pb.normalize(pb.dirname(path) + "/") === this.path) {
-                        if (this.props.onUploadComplete !== undefined) this.props.onUploadComplete(fileName);
-                    }
-                    // next!
-                    this.upload(null, true);
-                    return;
-                }
-                const lines = new TextDecoder('utf-8').decode(chunk).trim().split('\n');
-                for (const line of lines) {
-                    const regex = /^([\w\s]+):\s(.+)$/;
-                    const match = line.trim().match(regex);
-                    if (match) {
-                        const k = match[1].trim();
-                        const v = match[2].trim();
-                        if (k === 'Name') {
-                            progress = 0;
-                            title = "Starting...";
-                            subtitle = fileName = v;
-                        } else if (k === 'Downloading') {
-                            title = "Downloading...";
-                            if (!isNaN(v)) {
-                                progress = parseFloat(v) !== 1.0 ? parseFloat(v) : 0;
-                            }
-                        } else if (k === 'Merging') {
-                            progress = 0;
-                            title = "Merging...";
-                            subtitle = fileName = v;
-                        } else if (k === 'Moving') {
-                            progress = 0;
-                            title = "Moving...";
-                            subtitle = fileName = v;
-                        } else if (k === 'Processing') {
-                            title = "Processing...";
-                            if (!isNaN(v)) {
-                                progress = parseFloat(v);
-                            }
-                        } else if (k === 'Result') {
-                            progress = 1.0;
-                            title = "Complete";
-                            result = JSON.parse(v);
-                            show = false;
-                        } else if (k === 'Skipped') {
-                            existing = JSON.parse(v);
-                            show = false;
-                        } else if (k === 'Error') {
-                            console.warn("Error Uploading:", url, v);
-                            // update the failed upload item's error
-                            this.props.dispatch(updateUpload({
-                                key: key,
-                                value: {
-                                    error: v,
-                                }
-                            }));
-                        } else if (k === 'Failed') {
-                            // reject the promise to propagate the error
-                            return Promise.reject(new Error(v));
+            for await (const line of readUploadLines(response.body)) {
+                const regex = /^([\w\s]+):\s(.+)$/;
+                const match = line.trim().match(regex);
+                if (match) {
+                    const k = match[1].trim();
+                    const v = match[2].trim();
+                    if (k === 'Name' || k === 'Merging' || k === 'Moving') {
+                        // a stage of it that starts over, with the name of the file as it is by then
+                        progress = 0;
+                        title = (k === 'Name') ? "Starting..." : `${k}...`;
+                        subtitle = fileName = v;
+                    } else if (k === 'Starting') {
+                        // nothing was learnt of the URL ahead of its download, which has begun anyway
+                        progress = 0;
+                        title = "Starting...";
+                    } else if (k === 'Downloading') {
+                        title = "Downloading...";
+                        if (!isNaN(v)) {
+                            progress = parseFloat(v) !== 1.0 ? parseFloat(v) : 0;
                         }
-                        // update the progress
-                        if (show) this.onUploadProgress(key, index, title, subtitle, progress);
+                    } else if (k === 'Processing') {
+                        // what went wrong on the way didn't keep it from arriving
+                        reason = null;
+                        title = "Processing...";
+                        if (!isNaN(v)) {
+                            progress = parseFloat(v);
+                        }
+                    } else if (k === 'Result') {
+                        progress = 1.0;
+                        title = "Complete";
+                        result = JSON.parse(v);
+                        show = false;
+                    } else if (k === 'Skipped') {
+                        existing = JSON.parse(v);
+                        show = false;
+                    } else if (k === 'Error') {
+                        console.warn("Error Uploading:", url, v);
+                        reason = v;
+                        // update the failed upload item's error
+                        this.props.dispatch(updateUpload({
+                            key: key,
+                            value: {
+                                error: v,
+                            }
+                        }));
+                    } else if (k === 'Failed') {
+                        // reject the promise to propagate the error, as one the server told
+                        return Promise.reject(Object.assign(new Error(v), { told: true }));
                     }
-                };
-                return reader.read().then(process);
-            };
-            return reader.read().then(process);
+                    // update the progress
+                    if (show) this.onUploadProgress(key, title, subtitle, progress);
+                }
+            }
+
+            if (controller.signal.aborted) return;
+            if (existing) {
+                this.skip(key, existing);
+            } else {
+                if (!result) throw new Error("The connection to the server was lost.");
+                this.onUploadProgress(key, "Upload Complete", result.name || subtitle, 1.0);
+                this.props.dispatch(switchUploadState({ key, to: 'succeeded' }));
+                this.arrived(path, result.name || fileName);
+            }
+            this.upload(null, true);
         })
         .catch(error => {
+            // cancelled, which has seen to the item itself
+            if (controller.signal.aborted) return;
             console.error(error);
-            title = error.message;
-            this.onUploadProgress(key, null, title, subtitle, null);
-            // set the failed upload item's state to 'failed'
-            this.props.dispatch(switchUploadState({ key: key, to: 'failed' }));
+            if (!error.told) {
+                // its progress was lost on the way here, which isn't the download failing: the server
+                // may be carrying on with it, so it's asked how it ends, by the upload zone that's there
+                // now. With none, that's left for the next one, which asks after every download that
+                // isn't read any more as it's mounted.
+                const zone = mounted;
+                const item = zone?.props.ui.uploads.active.find(item => item.key === key);
+                if (item) zone.watch(item, `${error.message || "The connection to the server was lost."} The server doesn't know how it ended. A retry skips it if it made it to the library.`);
+                return;
+            }
+            this.onUploadProgress(key, error.message, subtitle, null);
+            this.fail(key, reason ?? error.message);
             // process any remaining queued items
             this.upload(null, true);
+        })
+        .finally(() => {
+            if (streaming.get(key) === controller) streaming.delete(key);
         });
         // process any remaining queued items
         this.upload(null, true);
@@ -586,27 +966,6 @@ export class UploadZone extends Component {
                         try {
                             const response = await fetch(url);
                             const blob = await response.blob();
-                            // MIME to extension mapping for images and videos
-                            const extensions = {
-                                'image/jpeg': '.jpg',
-                                'image/png': '.png',
-                                'image/gif': '.gif',
-                                'image/bmp': '.bmp',
-                                'image/svg+xml': '.svg',
-                                'image/webp': '.webp',
-                                'image/tiff': '.tiff',
-                                'image/heic': '.heic',
-                                'video/mp4': '.mp4',
-                                'video/mpeg': '.mpeg',
-                                'video/quicktime': '.mov',
-                                'video/webm': '.webm',
-                                'video/ogg': '.ogv',
-                                'video/x-msvideo': '.avi',
-                                'video/x-ms-wmv': '.wmv',
-                                'video/3gpp': '.3gp',
-                                'video/3gpp2': '.3g2',
-                                'video/x-matroska': '.mkv'
-                            };
                             // attempt to extract a filename from the URL
                             const components = new URL(url);
                             let filename = pb.basename(components.pathname).toLowerCase();
@@ -615,18 +974,13 @@ export class UploadZone extends Component {
                             if (blob.type.match('^text/html')) {
                                 items.push(url);
                             } else {
-                                // nope, not an html file
-                                if (extension && Object.values(extensions).includes(extension)) {
-                                    // the filename includes an extension and it is supported
-                                    const file = new File([blob], filename, { type: blob.type });
+                                // nope, not an html file: its extension is to be a supported one, or is
+                                // inferred from its MIME type when that's supported
+                                const supported = extension && Object.values(MEDIA_EXTENSIONS).includes(extension);
+                                if (!supported && (extension = MEDIA_EXTENSIONS[blob.type])) filename += extension;
+                                if (supported || extension) {
                                     // pass it on to the uploader as a file
-                                    items.push(file);
-                                } else if ((extension = extensions[blob.type])) {
-                                    // no extension in filename, but the MIME type is supported, infer the extension
-                                    filename += extension;
-                                    const file = new File([blob], filename, { type: blob.type });
-                                    // pass it on to the uploader as a file
-                                    items.push(file);
+                                    items.push(new File([blob], filename, { type: blob.type }));
                                 } else {
                                     // nope, it's an unsupported file type, ignore it
                                     const title = "Unsupported Media Type";
@@ -642,17 +996,17 @@ export class UploadZone extends Component {
                             items.push(url);
                         }
                         // process the list of items to be uploaded
-                        if (items) this.upload(items);
+                        this.upload(items);
                     });
                 } else {
                     items.push(item);
                 }
             }
-            if (items) this.upload(items);
+            this.upload(items);
         });
     }
 
-    onUploadFileProgress(key, index, title, subtitle, progressEvent) {
+    onUploadFileProgress(key, title, subtitle, progressEvent) {
         let progress = 0.0;
         if (typeof progressEvent === 'object' && progressEvent !== null) {
             if (progressEvent.progress === 1.0) {
@@ -664,13 +1018,13 @@ export class UploadZone extends Component {
         } else {
             progress = progressEvent;
         }
-        this.onUploadProgress(key, index, title, subtitle, progress);
+        this.onUploadProgress(key, title, subtitle, progress);
     }
 
     /**
      * Record the progress of an upload, which the activity panel and the Uploads dialog show.
      */
-    onUploadProgress(key, index, title, subtitle, progress) {
+    onUploadProgress(key, title, subtitle, progress) {
         this.props.dispatch(updateUpload({
             key: key,
             progress: progress,
@@ -729,7 +1083,6 @@ const mapStateToProps = (state) => ({
             all: selectAll(state),
             queued: selectQueued(state),
             active: selectActive(state),
-            succeeded: selectSucceeded(state),
             failed: selectFailed(state)
         },
     },

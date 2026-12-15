@@ -49,7 +49,7 @@ function item(key, state, extra = {}) {
 let root;
 let container;
 
-async function render(items, progress = {}) {
+async function render(items, progress = {}, props = {}) {
     const store = configureStore({
         reducer: { ui: uiReducer },
         preloadedState: {
@@ -62,7 +62,7 @@ async function render(items, progress = {}) {
     document.body.appendChild(container);
     root = createRoot(container);
     await act(async () => {
-        root.render(<Provider store={store}><Uploads ref={ref} animation={false} /></Provider>);
+        root.render(<Provider store={store}><Uploads ref={ref} animation={false} {...props} /></Provider>);
     });
     await act(async () => ref.current.show());
     return store;
@@ -83,6 +83,55 @@ afterEach(() => {
 });
 
 describe('Uploads', () => {
+    it('tells why an upload failed', async () => {
+        await render([item('download', 'failed', { url: 'https://example.test/video', error: 'Cancelled.' }), item('file', 'failed')]);
+
+        expect(row('download.mp4').querySelector('.error').textContent).toBe('Cancelled.');
+        expect(row('file.mp4').querySelector('.error')).toBeNull();
+    });
+
+    it('offers to cancel an active upload or download, and only those', async () => {
+        const onCancel = vi.fn();
+        await render([
+            item('download', 'active', { url: 'https://example.test/video' }),
+            item('file', 'active', { status: 'Uploading...' }),
+            item('queued', 'queued', { url: 'https://example.test/other' }),
+        ], {}, { onCancel });
+
+        const cancel = (name) => [...row(name).querySelectorAll('button')].find(button => button.textContent === 'Cancel');
+        expect(cancel('queued.mp4')).toBeUndefined();
+
+        await act(async () => cancel('download.mp4').click());
+        await act(async () => cancel('file.mp4').click());
+        expect(onCancel).toHaveBeenCalledWith('download');
+        expect(onCancel).toHaveBeenCalledWith('file');
+    });
+
+    it('retries only what can be sent again, not the files lost with the page', async () => {
+        const store = await render([item('download', 'failed', { url: 'https://example.test/video' }), item('file', 'failed', { file: {} })]);
+        await act(async () => [...document.querySelectorAll('.uploads .nav-link')].find(tab => tab.textContent.startsWith('Failed')).click());
+
+        await act(async () => [...document.querySelectorAll('.uploads .tab-pane.active button')].find(button => button.textContent === 'Retry').click());
+
+        const state = (key) => store.getState().ui.uploads.items.find(item => item.key === key).state;
+        expect(state('download')).toBe('queued');
+        expect(state('file')).toBe('failed');
+    });
+
+    it('offers to cancel all the active uploads instead of clearing them', async () => {
+        const onCancelAll = vi.fn();
+        await render([item('download', 'active', { url: 'https://example.test/video' })], {}, { onCancel: vi.fn(), onCancelAll });
+        // the Active tab
+        await act(async () => [...document.querySelectorAll('.uploads .nav-link')].find(tab => tab.textContent.startsWith('Active')).click());
+
+        const buttons = [...document.querySelectorAll('.uploads .tab-pane.active button')].map(button => button.textContent);
+        expect(buttons).toContain('Cancel All');
+        expect(buttons).not.toContain('Clear');
+
+        await act(async () => [...document.querySelectorAll('.uploads .tab-pane.active button')].find(button => button.textContent === 'Cancel All').click());
+        expect(onCancelAll).toHaveBeenCalled();
+    });
+
     it('shows the status and percentage of an active upload', async () => {
         await render([item('clip', 'active', { status: 'Uploading...' })], { clip: { value: 0.42, timestamp: 0 } });
 
@@ -148,6 +197,32 @@ describe('Uploads', () => {
         expect(row('queued.mp4').querySelector('.status')).toBeNull();
         expect(row('done.mp4').querySelector('.status')).toBeNull();
         expect(row('broken.mp4').querySelector('.status')).toBeNull();
+    });
+
+    it('gives failed uploads taller rows to fit why they failed', async () => {
+        await render([item('reason', 'failed', { url: 'https://example.test/a', error: 'Cancelled.' }), item('plain', 'failed')]);
+
+        expect(parseFloat(row('reason.mp4').style.height)).toBeGreaterThan(parseFloat(row('plain.mp4').style.height));
+    });
+
+    it('does not offer to cancel a download being added to the library', async () => {
+        await render([item('download', 'active', { url: 'https://example.test/video', status: 'Processing...' })], {}, { onCancel: vi.fn() });
+
+        expect([...row('download.mp4').querySelectorAll('button')].some(button => button.textContent === 'Cancel')).toBe(false);
+    });
+
+    it('offers to take any active upload off the list, so none can stay for good', async () => {
+        const onDismiss = vi.fn();
+        await render([
+            item('download', 'active', { url: 'https://example.test/video', status: 'Processing...' }),
+            item('file', 'active', { status: 'Uploading...' }),
+        ], {}, { onCancel: vi.fn(), onDismiss });
+
+        const remove = (name) => [...row(name).querySelectorAll('button')].find(button => button.textContent === 'Remove');
+        await act(async () => remove('download.mp4').click());
+        await act(async () => remove('file.mp4').click());
+        expect(onDismiss).toHaveBeenCalledWith('download');
+        expect(onDismiss).toHaveBeenCalledWith('file');
     });
 
     it('gives active uploads taller rows to fit the status', async () => {

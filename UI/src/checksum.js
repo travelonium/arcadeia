@@ -73,3 +73,58 @@ export async function findExisting(file, solrUrl, onProgress = undefined) {
     const { name, path, fullPath } = candidates.find(candidate => candidate.checksum === value) ?? {};
     return fullPath ? { name, path, fullPath } : null;
 }
+
+/**
+ * Find the file of the library at a full path, as the index has it.
+ * @param {string} fullPath The file's full path.
+ * @param {string} solrUrl The address of the index.
+ * @returns The name, the path, the fullPath and when it was last written of the file, or null when there's none.
+ */
+export async function findByFullPath(fullPath, solrUrl) {
+    const input = {
+        q: "*:*",
+        // a term query takes the path as it is, whatever characters it has
+        fq: [`{!term f=fullPath}${fullPath}`, "-flags:Deleted"],
+        fl: "id,name,path,fullPath,dateModified",
+        rows: 1,
+        wt: "json",
+    };
+    const response = await fetch(`${solrUrl}/select?` + querify(input).toString(), {
+        credentials: 'include',
+        headers: {
+            'Accept': 'application/json',
+        },
+    });
+    if (!response.ok) throw new Error("Error querying the Solr index!");
+    const [found] = (await response.json())?.response?.docs ?? [];
+    return found?.fullPath ? { name: found.name, path: found.path, fullPath: found.fullPath, dateModified: found.dateModified } : null;
+}
+
+/**
+ * Find a file that was uploaded to a folder, whatever it was named there: one of the name it was sent
+ * with or, as the server gives it another when there's one of that name already, one of its type.
+ * @param {{ path: string, name: string, size: number, since: number }} upload The folder it was sent to, the name and the size it had, and the time it was written after.
+ * @param {string} solrUrl The address of the index.
+ * @returns The name, the path and the fullPath of the file, or null when there's none.
+ */
+export async function findUploaded({ path, name, size, since }, solrUrl) {
+    const input = {
+        q: "*:*",
+        // a term query takes the path as it is, whatever characters it has
+        fq: [`{!term f=path}${path}`, `size:${size}`, `dateModified:[${new Date(since).toISOString()} TO *]`, "-flags:Deleted"],
+        fl: "id,name,path,fullPath,dateModified",
+        rows: 100,
+        wt: "json",
+    };
+    const response = await fetch(`${solrUrl}/select?` + querify(input).toString(), {
+        credentials: 'include',
+        headers: {
+            'Accept': 'application/json',
+        },
+    });
+    if (!response.ok) throw new Error("Error querying the Solr index!");
+    const candidates = ((await response.json())?.response?.docs ?? []).filter(candidate => candidate.fullPath);
+    const extension = (file) => (/\.[^./]+$/.exec(file ?? "")?.[0] ?? "").toLowerCase();
+    const found = candidates.find(candidate => candidate.name === name) ?? candidates.find(candidate => extension(candidate.name) === extension(name));
+    return found ? { name: found.name, path: found.path, fullPath: found.fullPath, dateModified: found.dateModified } : null;
+}

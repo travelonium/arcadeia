@@ -350,7 +350,11 @@ namespace Arcadeia.Services
          {
             _logger.LogInformation("Enumerating Files...");
 
-            var files = new DirectoryInfo(path).EnumerateFiles("*.*", SearchOption.AllDirectories)
+            // What an upload or a URL download is put together in isn't scanned, and is removed once
+            // it's been left behind, e.g. by a restart, as nothing else ever would
+            var staging = new System.Collections.Concurrent.ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
+
+            var files = UploadStaging.Without(new DirectoryInfo(path).EnumerateFiles("*.*", SearchOption.AllDirectories), staging)
                                                .AsParallel()
                                                .WithCancellation(cancellationToken)
                                                .OrderBy(file =>
@@ -366,6 +370,10 @@ namespace Arcadeia.Services
                                                })
                                                .Select(file => file.FullName)
                                                .ToList();
+
+            var ytDlp = _services.GetService<IOptionsMonitor<Settings>>()?.CurrentValue.YtDlp;
+
+            UploadStaging.Sweep(staging.Keys.Where(library.Contains), UploadStaging.MaxAge((long)(ytDlp?.DownloadTimeoutSeconds ?? 0) + (ytDlp?.LookupTimeoutSeconds ?? 0)), _logger);
 
             _logger.LogDebug("Counting Files...");
 
@@ -966,8 +974,11 @@ namespace Arcadeia.Services
       /// Queues what's to be done about a path that has changed for every library it's in, as a
       /// folder may be of several users.
       /// </summary>
+      internal static bool IsUploadStagingPath(string path) => UploadStaging.Contains(path);
+
       private void QueueChange(string path, Action<IMediaLibrary, string> change)
       {
+         if (IsUploadStagingPath(path)) return;
          foreach (var library in _libraries.All.Where(library => library.Contains(path)))
          {
             _taskQueue.Queue(Key(library, path), cancellationToken =>

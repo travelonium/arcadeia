@@ -29,6 +29,16 @@ namespace Arcadeia.Tests
     /// </summary>
     public class ScannerServiceFolderTests
     {
+        [Theory]
+        [InlineData("/library/.0123456789abcdef0123456789abcdef.upload/clip.mp4", true)]
+        [InlineData("/library/.0123456789abcdef0123456789abcdef.upload", true)]
+        [InlineData("/library/clip.mp4", false)]
+        [InlineData("/library/family.upload/clip.mp4", false)]
+        public void UploadStaging_IsNeverIndexed(string path, bool staging)
+        {
+            Assert.Equal(staging, ScannerService.IsUploadStagingPath(path));
+        }
+
         // A path as the platform writes it in full, which is as it is on all but Windows
         private static string Full(string path) => Path.GetFullPath(path);
 
