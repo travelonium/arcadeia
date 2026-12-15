@@ -11,6 +11,7 @@ stages:
   - github
   - build
   - test
+  - image
   - deploy
 
 before_script:
@@ -81,7 +82,7 @@ deploy:demo:
   needs:
     - job: build:demo
       artifacts: true
-    - job: deploy:latest
+    - job: image:latest
       artifacts: false
   stage: deploy
   script:
@@ -107,12 +108,12 @@ deploy:demo:
 
 deploy:production:
   image: $CI_REGISTRY/dockerhub/ubuntu:latest
-  # the image is built by deploy:latest on master and by deploy:test on the other branches
+  # the image is built by image:latest on master and by image:branch on the other branches
   needs:
-    - job: deploy:latest
+    - job: image:latest
       artifacts: false
       optional: true
-    - job: deploy:test
+    - job: image:branch
       artifacts: false
       optional: true
   stage: deploy
@@ -205,22 +206,48 @@ test:frontend:
       - Apache/usr/local/apache2/conf/httpd.conf
       - Apache/usr/local/apache2/conf/extra/vhosts/default.conf
 
-deploy:test:
+# The image:* jobs build the Docker image and push it to the registry; they deploy nothing to a server.
+# Only the deploy:* jobs above do that.
+
+# The image of any branch but master, tagged test and after the branch
+image:branch:
   extends:
     - .deploy-test
     - .deploy-artifacts
+  stage: image
   variables:
     # The test tag is shared by every branch, so the last one built wins. The template expands this
     # unquoted after the image name, which lets it carry a second tag named after the branch for the
     # same build, the one deploy:production pulls when a branch is deployed.
     CONTAINER_TEST_SUFFIX: "test -t $CI_REGISTRY_IMAGE:$CI_COMMIT_REF_SLUG"
 
-deploy:latest:
+# The image of master, tagged latest
+image:latest:
   extends:
     - .deploy-latest
     - .deploy-artifacts
+  stage: image
 
-deploy:tagged:
+# The image of a release, tagged after its git tag
+image:release:
   extends:
     - .deploy-tagged
     - .deploy-artifacts
+  stage: image
+
+# The template's own jobs, named deploy:* though they only build the image, are replaced by the image:* ones
+deploy:test:
+  except: null
+  rules:
+    - when: never
+
+deploy:latest:
+  only: null
+  except: null
+  rules:
+    - when: never
+
+deploy:tagged:
+  only: null
+  rules:
+    - when: never
