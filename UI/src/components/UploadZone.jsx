@@ -929,6 +929,15 @@ export class UploadZone extends Component {
         event.preventDefault();
     }
 
+    /**
+     * Keep a click in the zone from opening the file picker, its label's input. A click in what's
+     * rendered elsewhere, e.g. in a dialog, which a portal bubbles up to here nonetheless, is left
+     * be: cancelling it would undo the ticking of a checkbox in it.
+     */
+    onLabelClick(event) {
+        if (event.currentTarget.contains(event.target)) event.preventDefault();
+    }
+
     onDrag(event) {
         event.preventDefault();
         event.stopPropagation();
@@ -1046,7 +1055,7 @@ export class UploadZone extends Component {
                 onDrop={this.onDrop.bind(this)}
             >
                 <input type="file" id="upload-zone-input" className="d-none" name="files" webkitdirectory="true" multiple={true} onChange={this.onChange.bind(this)} />
-                <label id="upload-zone-label" htmlFor="upload-zone-input" className="d-flex position-relative flex-grow-1" onClick={(event) => event.preventDefault()}>
+                <label id="upload-zone-label" htmlFor="upload-zone-input" className="d-flex position-relative flex-grow-1" onClick={this.onLabelClick.bind(this)}>
                     <Container className={cx("upload-zone-overlay justify-content-center align-items-center", this.state.dragging ? "dragging" : "d-none")} fluid>
                         <Badge className="upload-zone-overlay-badge d-flex align-items-center animate__animated animate__fadeIn animate__zoomIn" bg="light">
                             <Row className="align-items-center gx-0 pt-5">
